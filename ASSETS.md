@@ -4,10 +4,8 @@
 
 - **自有设计资产**（logo、图标、设备线稿、界面截图）：作者 狐莉（Kitsunori），随本仓库的 LICENSE（MIT + MITNC-1.1）发布。
 - **第三方 / 外来资产**：保留其**所有权归原权利人**，本仓库不据此主张权利：
-  - 口袋玲珑（Linglong）设备、OEM 壁纸、系统镜像、名称与标识 —— 所有权归玲珑 / 上海首界科技（ARFirst）及其许可方。**OEM 壁纸、BreezeBlack 主题、账户头像属于完整系统配置（nixos/assets），未包含在本公开仓库中**；文档与截图里出现的相关画面仅作说明。
-  - BreezeBlack 主题与预览图 —— 来自 KDE `breeze` 6.8.4（KDE 上游），按原许可。
-  - 参考照片（KitGuru 等）—— 未入库。
-  - 下文原表中的 `nixos/assets/...` 路径属于私有主机配置，不在本公开仓库。
+  - 口袋玲珑（Linglong）设备、OEM 壁纸、系统镜像、名称与标识 —— 所有权归玲珑 / 上海首界科技（ARFirst）及其许可方。
+  - BreezeBlack 主题与预览图 —— [NixKits · breeze-black](https://github.com/Kihara777/NixKits/blob/main/docs/zh/breeze-black.md)。
 
 本声明列出本仓库中图片 / 矢量设计资产的**设计与改进者**。时间与模型名依据 git 提交与 Kitsunome 日记（2026-12-27、2026-12-28）。
 
@@ -29,15 +27,9 @@
 | 资产 | 路径 | 来源 / 设计者 |
 |---|---|---|
 | OEM 壁纸 `linglong-oem.jpg` | `nixos/assets/wallpaper/linglong-oem.jpg` | 玲珑原装 Windows 恢复分区 `Recovery/OEM/Backup/img0.jpg`（3840×2160，sha256 `789874c0…`）；设计者为玲珑（OEM） |
-| BreezeBlack 主题与预览图 | `nixos/assets/plasma/org.kde.breezeblack.desktop/`（含 `contents/previews/preview.png`、`fullscreenpreview.jpg`） | KDE `breeze` 6.8.4 自带（`org.kde.breezeblack.desktop`）；KDE 上游 |
-| 运行时系统图标 | 无仓库文件 | KDE 图标主题（`QIcon::fromTheme`），随系统主题提供，不随本仓库分发 |
-
-## 外部参考（未入库）
-
-- 参考照片（玲珑折叠键盘主机）：KitGuru 文章配图 `https://www.kitguru.net/wp-content/uploads/2024/07/6_o.jpg`（2024-07），仅作为 Gemini 首稿的参考，未随仓库分发。
-- 狐莉拍摄的口袋玲珑六面实拍：会话附件，未入库。
+| BreezeBlack 主题与预览图 | `nixos/assets/plasma/org.kde.breezeblack.desktop/`（含 `contents/previews/preview.png`、`fullscreenpreview.jpg`） | [NixKits · breeze-black](https://github.com/Kihara777/NixKits/blob/main/docs/zh/breeze-black.md) |
 
 ## 许可
 
 本仓库采用 **MITNC-1.1**（MIT + No Capture License），文本见根 `LICENSE`（与 `liblinghu/LICENSE` 相同，来自 NixKits）。
-第三方资产按各自许可（KDE Breeze 为 GPL/BSD 系；原厂壁纸为玲珑 OEM 资产，仅用于本机复刻）；自有设计资产随仓库按 MITNC-1.1 分发。
+第三方资产按各自许可（原厂壁纸为玲珑 OEM 资产，仅用于本机复刻）；自有设计资产随仓库按 MITNC-1.1 分发。
