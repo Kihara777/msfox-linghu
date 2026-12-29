@@ -1,6 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="24" fill="#090B13"/>
-  <circle cx="64" cy="60" r="34" fill="none" stroke="#B998FF" stroke-width="9"/>
-  <circle cx="64" cy="60" r="34" fill="none" stroke="#65DFFF" stroke-width="9" stroke-dasharray="70 144" stroke-linecap="round"/>
-  <path d="M46 106 L64 88 L82 106" fill="none" stroke="#F4F5FF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <!-- 主体渐变：取壁纸霓虹环品红 → 电紫 → 青蓝，压稳半档兼顾白底文档与深色面板 -->
+    <linearGradient id="msfox-mark-main" x1="96" y1="0" x2="416" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f03ae8"/>
+      <stop offset="0.48" stop-color="#7c40f2"/>
+      <stop offset="1" stop-color="#12b0f0"/>
+    </linearGradient>
+    <!-- 唯一强调方块：致敬首界 ARFirst 徽标橙红单块 (#ff5135) -->
+    <linearGradient id="msfox-mark-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff4338"/>
+      <stop offset="1" stop-color="#ff5c35"/>
+    </linearGradient>
+  </defs>
+  <!-- 5×4 网格（cell=64, x:96..416, y:160..416）+ 顶部 64×64 狐耳（y:96..160），整体 320×320 绝对居中，32px 下全边对齐整像素 -->
+  <g fill="url(#msfox-mark-main)">
+    <!-- 左侧连通体：左狐耳 + 左竖列0（m/M 左柱）+ (1,1) 斜肩凸起 -->
+    <path d="M96,96 L160,160 V224 H224 V288 H160 V416 H96 Z"/>
+    <!-- 顶行中格 (0,2)：F 顶横左端，与 (1,1) 对角顶点相接 -->
+    <rect x="224" y="160" width="64" height="64"/>
+    <!-- 右侧顶块：右狐耳 + (0,4) F 顶横右端 / M 右肩 -->
+    <path d="M352,160 L416,96 V224 H352 Z"/>
+    <!-- 中下倒 L 连通体：(2,2)-(2,3) F 中横 + (3,2) 共用竖脚，与 (1,1) 对角顶点相接 -->
+    <path d="M224,288 H352 V352 H288 V416 H224 Z"/>
+    <!-- 右下孤块 (3,4)：与 (2,3) 对角顶点相接，呼应首界右下结构与狐尾/X 下脚 -->
+    <rect x="352" y="352" width="64" height="64"/>
+  </g>
+  <!-- 唯一橙红强调方块：(0,3) F 顶横内格，避免压断右耳并形成冷暖对撞 -->
+  <rect x="288" y="160" width="64" height="64" fill="url(#msfox-mark-accent)"/>
 </svg>
