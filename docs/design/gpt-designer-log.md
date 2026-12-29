@@ -11,3 +11,4 @@
 | 7 | 2026-12-29 08:56 | gpt_design_delegate | gpt-6.3-astra | 第三轮复核（成功；final4 八页） | docs/design/ui-review-v3.md | — | **成功**：还差一点、不需整体设计。高= p1 功耗单位「24.1 V」疑似被裁；中= p5 短页滚动/空白、p2 GTT 箭头小、p5 Sunshine 状态色；低= p1 专家卡孤行 |
 | 8 | 2026-12-29 09:08 | gpt_design_delegate | gpt-6.3-astra | 第四轮确认复核（final5 八页 + GTT 特写） | docs/design/ui-review-v4.md | — | **成功：可以签「产品级且足够好」（视觉定稿）**。剩余：p7 CPU「16 核」应写 8 核 16 线程（数据准确性，中）；GTT 文字左 padding、p1 说明字重（低） |
 | 9 | 2026-12-29 13:36 | gpt_design_delegate | gpt-6.3-astra | 公开仓首页 README 设计（attachments: README + 4 张真机截图） | —（未执行） | — | 120 秒确认超时：未调用 OpenAI、未发送文件；请求停在界面等确认 |
+| 10 | 2026-12-29 13:41 | gpt_design_delegate | gpt-6.3-astra | 公开仓首页 README 设计（重试成功） | README.md（采用） | 采纳全文 | 成功：全新 README（首屏分流 NixOS/AppImage、安装示例显式关 sunshine/assistant/comfyui、组件表、适用范围、许可）；副产出：发现 install.md 用 inputs.linglong、architecture.md 过时、模块 hostUser 无默认 |

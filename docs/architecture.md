@@ -31,9 +31,8 @@
 | `linghud/` | 共用服务：`linghud.c`、`llctl.c`、`default.nix`、`README.md` |
 | `dsh-plugin/` | DSH Host-only 插件包（`linglong` 工具，校验依赖后调 linghud） |
 | `qt-app/` | Qt Widgets 前端（`main.cpp`、`default.nix`） |
-| `nixos/` | Linglong 的 NixOS 配置（hosts、system、home、hardware、assets） |
-| `research/` | 逆向与硬件协议记录（EC、WMI、蓝牙键盘、功耗模式设计……） |
-| `flake.nix` | 根 flake：`nixosConfigurations.linglong` + `packages.{liblinghu,linghud,linghu-qt,iso,raw-efi}` |
+| `nixos/` | 只含 `system/linghud.nix`（nixosModules.linghu / services.linghu）；整机 host 配置不在公开仓库 |
+| `flake.nix` | 公开 flake：`nixosModules.linghu` + `packages.{liblinghu,linghud,linghu-qt,linghu-plasmoid,bt-keyboard,linghu-qt-appimage,linghu-suite,linghu-tarball}` |
 
 ## 依赖校验契约（消费方必须遵守）
 

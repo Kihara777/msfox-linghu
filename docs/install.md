@@ -6,11 +6,11 @@
 2. 在系统配置里引入模块并打开可选组件：
 
 ```nix
-{ inputs, ... }: {
-  imports = [ inputs.linglong.nixosModules.linghu ];
+{ config, inputs, ... }: {
+  imports = [ inputs.linghu.nixosModules.linghu ];
   services.linghu = {
     enable = true;     # linghud 服务 + linglong 组 + <user> 入组
-    plasmoid = true;   # Plasma 6 小组件 + plasma5support
+    # qtApp 同捆 Plasma 6 小组件（无独立 plasmoid 开关）
     qtApp = true;      # linghu-qt 控制面板（带托盘图标 + .desktop）
     autostart = false; # 登录后自启动 linghu-qt 到托盘
     btKeyboard = false; # 蓝牙键盘（BLE HOGP 外设）服务 linghu-btkbd（Fn+F3 控制；需 bluetoothd）

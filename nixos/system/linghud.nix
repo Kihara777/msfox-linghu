@@ -1,6 +1,6 @@
 # 玲狐（Linglong Host）系统服务与套件声明式配置：services.linghu.*
 #   linghud（root 服务）/ linglong-qt（含同捆 Plasma 小组件）/ linghu-btkbd（可选）/ autostart
-{ config, lib, pkgs, hostUser, ... }:
+{ config, lib, pkgs, hostUser ? "kix", ... }:
 let
   cfg = config.services.linghu;
   liblinghu = pkgs.callPackage ../../liblinghu { };
