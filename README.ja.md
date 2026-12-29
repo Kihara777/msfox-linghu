@@ -4,7 +4,7 @@
 
 <h1 align="center">玲狐 Linghu</h1>
 
-[中文](README.md) | [English](README.en.md) | 日本語 | [偽中国語](README.pcn.md)
+<p align="center"><a href="README.md">中文</a> | <a href="README.en.md">English</a> | 日本語 | <a href="README.pcn.md">偽中国語</a></p>
 
 <p align="center">
   <strong>ポケット玲瓏の Linux コントロールパネル</strong>
