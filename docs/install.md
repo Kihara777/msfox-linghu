@@ -37,8 +37,8 @@
 ## 其它系统（非 NixOS）
 
 **AppImage（推荐，前端）**：`nix build github:Kihara777/msfox-linghu#linghu-qt-appimage`
-→ `linghu-qt-0.1.0-x86_64.AppImage`（自包含：Qt 平台插件、字体、glibc、liblinghu.so 都在包内，不依赖 /nix/store）。
-NixOS / FUSE 受限环境用 `APPIMAGE_EXTRACT_AND_RUN=1 ./linghu-qt-0.1.0-x86_64.AppImage`。
+→ `linghu-qt-0.2.0-x86_64.AppImage`（自包含：Qt 平台插件、字体、glibc、liblinghu.so 都在包内，不依赖 /nix/store）。
+NixOS / FUSE 受限环境用 `APPIMAGE_EXTRACT_AND_RUN=1 ./linghu-qt-0.2.0-x86_64.AppImage`。
 **注意它是 linghu-qt 前端**：需要 `linghud` 服务（root）在跑才有数据；NixOS 用户用 `services.linghu.enable`，
 其它系统按 `linghud/README.md` 自行构建运行。
 

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Kihara777/msfox-linghu/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-7C40F2?style=flat-square" alt="Release v0.1.0"></a>
+  <a href="https://github.com/Kihara777/msfox-linghu/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-7C40F2?style=flat-square" alt="Release v0.2.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.1-6354B8?style=flat-square" alt="License MITNC-1.1, source-available"></a>
   <br>
   <img src="https://img.shields.io/badge/platform-NixOS%20%2F%20Linux-3979AC?style=flat-square" alt="Target platform NixOS / Linux">
@@ -23,10 +23,10 @@ Linghu provides a Qt control panel and KDE Plasma 6 widgets for **Pocket Linglon
 This is a community project, not an official Linglong product.
 
 - **First install on NixOS** → [Install the service and desktop components with the flake module](#nixos-installation)
-- **`linghud` already running on this machine** → [Download the Qt frontend AppImage (v0.1.0, x86_64)](https://github.com/Kihara777/msfox-linghu/releases/download/v0.1.0/linghu-qt-0.1.0-x86_64.AppImage)
+- **`linghud` already running on this machine** → [Download the Qt frontend AppImage (v0.2.0, x86_64)](https://github.com/Kihara777/msfox-linghu/releases/download/v0.2.0/linghu-qt-0.2.0-x86_64.AppImage)
 
 > [!IMPORTANT]
-> The [v0.1.0 release page](https://github.com/Kihara777/msfox-linghu/releases/tag/v0.1.0) only provides the Qt frontend, not the background service.
+> The [v0.2.0 release page](https://github.com/Kihara777/msfox-linghu/releases/tag/v0.2.0) only provides the Qt frontend, not the background service.
 > **Without a running `linghud`, the panel has no hardware data.** On other Linux distributions, first [set up the background service](docs/install.en.md).
 
 ![Linghu home page: service connected; the system status card shows CPU and GPU temperatures, power draw, fan speed, performance mode and power state; on the right is a line drawing of the Pocket Linglong device, with seven feature entries below.](docs/screenshots/qt-breezeblack/design-p0-home.png)

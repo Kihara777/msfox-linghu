@@ -37,8 +37,8 @@
 ## その他のシステム（NixOS 以外）
 
 **AppImage（推奨、フロントエンド）**：`nix build github:Kihara777/msfox-linghu#linghu-qt-appimage`
-→ `linghu-qt-0.1.0-x86_64.AppImage`（自己完結：Qt プラグイン、フォント、glibc、liblinghu.so をすべて同梱し、/nix/store に依存しない）。
-NixOS / FUSE が制限された環境では `APPIMAGE_EXTRACT_AND_RUN=1 ./linghu-qt-0.1.0-x86_64.AppImage` を使用します。
+→ `linghu-qt-0.2.0-x86_64.AppImage`（自己完結：Qt プラグイン、フォント、glibc、liblinghu.so をすべて同梱し、/nix/store に依存しない）。
+NixOS / FUSE が制限された環境では `APPIMAGE_EXTRACT_AND_RUN=1 ./linghu-qt-0.2.0-x86_64.AppImage` を使用します。
 **注意：これは linghu-qt フロントエンドです**：データを得るには `linghud` サービス（root）が動作している必要があります。NixOS ユーザーは `services.linghu.enable` を、
 その他のシステムでは `linghud/README.md` に従って自分でビルド・実行してください。
 

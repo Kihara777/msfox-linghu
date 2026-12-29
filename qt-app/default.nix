@@ -1,7 +1,7 @@
 { stdenv, lib, cmake, qt6, liblinghu, ... }:
 stdenv.mkDerivation {
   pname = "linghu-qt";
-  version = "0.1.0";
+  version = "0.2.0";
   src = ./.;
   nativeBuildInputs = [ cmake qt6.wrapQtAppsHook ];
   # Qt 前端的非 Qt 依赖只有 liblinghu（liblinghu 自己带外部命令依赖闭包）
@@ -30,9 +30,11 @@ Icon=linghu
 Terminal=false
 Categories=System;
 DESK
-    # 同捆 Plasma 6 小组件（org.kde.linghu.host）
-    mkdir -p $out/share/plasma/plasmoids/org.kde.linghu.host
-    cp -r ${../plasma-plugin}/metadata.json ${../plasma-plugin}/contents $out/share/plasma/plasmoids/org.kde.linghu.host/
+    # 同捆 Plasma 6 小组件（性能 / 玲狐小姐 / 综合）
+    mkdir -p $out/share/plasma/plasmoids/org.kde.linghu.host $out/share/plasma/plasmoids/org.kde.linghu.assistant $out/share/plasma/plasmoids/org.kde.linghu.suite
+    cp -r ${../plasma-plugin}/host/metadata.json ${../plasma-plugin}/host/contents $out/share/plasma/plasmoids/org.kde.linghu.host/
+    cp -r ${../plasma-plugin}/assistant/metadata.json ${../plasma-plugin}/assistant/contents $out/share/plasma/plasmoids/org.kde.linghu.assistant/
+    cp -r ${../plasma-plugin}/suite/metadata.json ${../plasma-plugin}/suite/contents $out/share/plasma/plasmoids/org.kde.linghu.suite/
   '';
   meta = {
     description = "玲狐 (Linghu) — Linglong Host control panel (Qt frontend for linghud)";

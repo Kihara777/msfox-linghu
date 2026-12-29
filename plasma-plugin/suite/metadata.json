@@ -1,0 +1,20 @@
+{
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "kix"
+      }
+    ],
+    "Category": "",
+    "Description": "Linghu — large combined widget: performance panel and Linghu Assistant side by side.",
+    "Description[zh_CN]": "玲狐 — 性能面板与玲狐小姐合体的大号小组件。",
+    "Icon": "linghu",
+    "Id": "org.kde.linghu.suite",
+    "License": "MITNC-1.1",
+    "Name": "Linghu · Suite",
+    "Name[zh_CN]": "玲狐 · 综合",
+    "Version": "0.2.0"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

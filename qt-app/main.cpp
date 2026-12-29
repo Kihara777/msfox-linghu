@@ -2933,10 +2933,10 @@ vStatus->setVisible(true);
     aboutRow->addWidget(logoLabel);
     auto *aboutText = new QVBoxLayout;
     aboutText->setSpacing(3);
-    aboutText->addWidget(mkLabel(T("玲狐（Linghu）v0.1.0"), "sub"));
+    aboutText->addWidget(mkLabel(T("玲狐（Linghu）v0.2.0"), "sub"));
     auto *aboutInfo = mkLabel(T(
         "开源社区项目 · 非玲珑（Linglong）官方产品\n"
-        "组件：linghu-qt 0.1.0 · liblinghu 0.1.0 · linghud 0.1.0\n"
+        "组件：linghu-qt 0.2.0 · liblinghu 0.2.0 · linghud 0.2.0\n"
         "许可：MIT + No Capture License 1.1（MITNC-1.1）\n"
         "源码：Kitsunome · projects/msfox-linghu\n"
         "linghud socket: ") + socketPath(), "dim");
@@ -5885,7 +5885,7 @@ vStatus->setVisible(true);
               << T("- 设备：%1 %2").arg(sysVendor).arg(sysProduct)
               << T("- CPU：%1（%2 核）").arg(sysCpu).arg(sysCores)
               << T("- 内存：%1 GiB").arg(sysMemGb, 0, 'f', 1)
-              << QStringLiteral("- linghud：v0.1 · socket `%1`").arg(socketPath())
+              << QStringLiteral("- linghud：v0.2 · socket `%1`").arg(socketPath())
               << QString()
               << T("## 2. 缺失项（由检测结果自动生成，逐项处理）")
               << QString()

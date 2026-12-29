@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Kihara777/msfox-linghu/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-7C40F2?style=flat-square" alt="発布版 v0.1.0"></a>
+  <a href="https://github.com/Kihara777/msfox-linghu/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-7C40F2?style=flat-square" alt="発布版 v0.2.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.1-6354B8?style=flat-square" alt="許諾 MITNC-1.1、源可視"></a>
   <br>
   <img src="https://img.shields.io/badge/platform-NixOS%20%2F%20Linux-3979AC?style=flat-square" alt="対象平台 NixOS / Linux">
@@ -23,10 +23,10 @@
 本 社区計画 之 物、玲瓏（Linglong）公式製品 非。
 
 - **初回 NixOS 上 導入** → [flake 模組 以 服務 與 机上部品 導入](#nixos-導入)
-- **本機 既存 `linghud` 有** → [Qt 前端 AppImage（v0.1.0、x86_64）下載](https://github.com/Kihara777/msfox-linghu/releases/download/v0.1.0/linghu-qt-0.1.0-x86_64.AppImage)
+- **本機 既存 `linghud` 有** → [Qt 前端 AppImage（v0.2.0、x86_64）下載](https://github.com/Kihara777/msfox-linghu/releases/download/v0.2.0/linghu-qt-0.2.0-x86_64.AppImage)
 
 > [!IMPORTANT]
-> [v0.1.0 発布頁](https://github.com/Kihara777/msfox-linghu/releases/tag/v0.1.0) 只 Qt 前端 提供、後台服務 含不。
+> [v0.2.0 発布頁](https://github.com/Kihara777/msfox-linghu/releases/tag/v0.2.0) 只 Qt 前端 提供、後台服務 含不。
 > **`linghud` 起動中 無 場合、面板 硬体資料 無。** 他 Linux 配布版、先 [後台服務 設定](docs/install.pcn.md) 参照。
 
 ![玲狐首頁：服務 接続済、系統状態札 CPU 與 GPU 温度·功耗·風扇回転数·性能模式·電源状態 表示；右側 口袋玲瓏 機器線画、下方 七 機能入口 有。](docs/screenshots/qt-breezeblack/design-p0-home.png)

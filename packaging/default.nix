@@ -2,7 +2,7 @@
 { stdenvNoCC, lib, liblinghu, linghud, linglongQt }:
 stdenvNoCC.mkDerivation {
   pname = "linghu-suite";
-  version = "0.1.0";
+  version = "0.2.0";
   src = lib.cleanSource ../.;
   dontBuild = true;
   installPhase = ''

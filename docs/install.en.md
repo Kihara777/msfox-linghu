@@ -37,8 +37,8 @@ all can be built individually through the root flake's `packages.x86_64-linux.*`
 ## Other Systems (Non-NixOS)
 
 **AppImage (recommended, frontend)**: `nix build github:Kihara777/msfox-linghu#linghu-qt-appimage`
-→ `linghu-qt-0.1.0-x86_64.AppImage` (self-contained: Qt platform plugins, fonts, glibc and liblinghu.so are all bundled; no dependency on /nix/store).
-On NixOS or in FUSE-restricted environments, use `APPIMAGE_EXTRACT_AND_RUN=1 ./linghu-qt-0.1.0-x86_64.AppImage`.
+→ `linghu-qt-0.2.0-x86_64.AppImage` (self-contained: Qt platform plugins, fonts, glibc and liblinghu.so are all bundled; no dependency on /nix/store).
+On NixOS or in FUSE-restricted environments, use `APPIMAGE_EXTRACT_AND_RUN=1 ./linghu-qt-0.2.0-x86_64.AppImage`.
 **Note that this is the linghu-qt frontend**: it needs a running `linghud` service (root) to have data; NixOS users use `services.linghu.enable`,
 other systems build and run it themselves according to `linghud/README.md`.
 

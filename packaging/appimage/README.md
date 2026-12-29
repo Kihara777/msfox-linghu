@@ -5,7 +5,7 @@
 
 - 构建入口：`packaging/appimage/default.nix`（`packaging/appimage/apprun.c` 是静态启动器）
 - 校验脚本：`packaging/appimage/verify.sh`
-- 产物：`$out/linghu-qt-0.1.0-x86_64.AppImage`
+- 产物：`$out/linghu-qt-0.2.0-x86_64.AppImage`
 
 ## 构建
 
@@ -21,7 +21,7 @@ linghu-qt-appimage = pkgs.callPackage ./packaging/appimage { };
 ```console
 $ nix build .#linghu-qt-appimage
 $ ls result/
-linghu-qt-0.1.0-x86_64.AppImage
+linghu-qt-0.2.0-x86_64.AppImage
 ```
 
 不需要额外参数：`default.nix` 自己在 pkgs 里绑定 `qt6`、`glibc`、`wqy_zenhei`、`pkgsStatic`、
@@ -38,7 +38,7 @@ $ nix --extra-experimental-features 'nix-command flakes' build --impure \
             in p.callPackage $PWD/packaging/appimage {}"
 ```
 
-产物在 `./result/linghu-qt-0.1.0-x86_64.AppImage`。
+产物在 `./result/linghu-qt-0.2.0-x86_64.AppImage`。
 
 ## AppDir 结构
 
@@ -95,7 +95,7 @@ AppDir/
 
 ```console
 $ nix shell nixpkgs#patchelf nixpkgs#binutils --command \
-    bash packaging/appimage/verify.sh /tmp/appimage-build/linghu-qt-0.1.0-x86_64.AppImage
+    bash packaging/appimage/verify.sh /tmp/appimage-build/linghu-qt-0.2.0-x86_64.AppImage
 PASS: AppImage runtime offset = 944632 (AppImage runtime version: https://github.com/AppImage/type2-runtime/commit/fedfad5)
 PASS: AppDir 结构齐全（AppRun/desktop/icon/loader/Qt 平台插件/字体）
 PASS: desktop 为 linghu.desktop（Name=玲狐, Icon=linghu）
@@ -144,7 +144,7 @@ exit=124   # stderr 0 字节
 ### 直接执行（FUSE）在 NixOS 上不行 —— 这是宿主限制，不是 AppImage 的问题
 
 ```console
-$ env -i HOME=/tmp QT_QPA_PLATFORM=offscreen ./linghu-qt-0.1.0-x86_64.AppImage
+$ env -i HOME=/tmp QT_QPA_PLATFORM=offscreen ./linghu-qt-0.2.0-x86_64.AppImage
 Error: $FUSERMOUNT_PROG not set
 open dir error: No such file or directory
 exit=127
@@ -181,5 +181,5 @@ NixOS 没有 AppImage runtime 期望的 `fusermount` 环境。三种跑法都可
 
 ```console
 $ nix shell nixpkgs#patchelf nixpkgs#binutils --command \
-    bash packaging/appimage/verify.sh result/linghu-qt-0.1.0-x86_64.AppImage
+    bash packaging/appimage/verify.sh result/linghu-qt-0.2.0-x86_64.AppImage
 ```

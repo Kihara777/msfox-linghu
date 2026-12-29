@@ -60,7 +60,7 @@ nix shell nixpkgs#python3 --command bash bt-keyboard/tests/run.sh
 
 ```sh
 export NIX_SSHOPTS="-i ~/.ssh/linglong -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-nix copy --no-check-sigs --to ssh-ng://<user>@<device-ip> /nix/store/<hash>-linghu-btkbd-0.1.0
+nix copy --no-check-sigs --to ssh-ng://<user>@<device-ip> /nix/store/<hash>-linghu-btkbd-0.2.0
 ```
 
 设备上没有 `python3`；产物自带解释器闭包（`python3.withPackages [ dbus-next ]`），

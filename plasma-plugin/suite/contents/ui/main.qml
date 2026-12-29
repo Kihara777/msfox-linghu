@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
-// Linglong Host Plasma 小组件：经 llctl（plasma5support executable dataengine）读 linghud 状态
+// 玲狐 · 综合 Plasma 小组件：性能面板 + 玲狐小姐（超大号）
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
@@ -193,83 +193,93 @@ PlasmoidItem {
         }
     }
 
-    fullRepresentation: ColumnLayout {
-        Layout.minimumWidth: 19 * Kirigami.Units.gridUnit
+    fullRepresentation: RowLayout {
+        Layout.minimumWidth: 34 * Kirigami.Units.gridUnit
         Layout.minimumHeight: implicitHeight
         spacing: Kirigami.Units.largeSpacing
-        Kirigami.Heading { level: 2; text: "主机性能" }
-        RowLayout {
-            Layout.fillWidth: true
-            LoadTile { title: "CPU"; load: root.sensors.cpu_usage_pct; temperature: root.sensors.cpu_temp_c }
-            LoadTile { title: "GPU"; load: root.sensors.gpu_usage_pct; temperature: root.sensors.gpu_temp_c }
-        }
-        RowLayout {
-            PC.Label { text: "功耗  " + root.reading(root.sensors.cpu_power_w, " W"); Layout.fillWidth: true }
-            PC.Label { text: "风扇  " + root.reading(root.sensors.fan_rpm, " RPM", 0) }
-        }
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 2
-            PC.Label { Layout.fillWidth: true; text: "内存  " + root.pairText(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
-            Rectangle {
-                Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
-                Rectangle { height: parent.height; radius: 4; color: "#65DFFF"; width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
-            }
-        }
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 2
-            PC.Label { Layout.fillWidth: true; text: "共享显存 GTT  " + root.pairText(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
-            Rectangle {
-                Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
-                Rectangle { height: parent.height; radius: 4; color: "#B998FF"; width: parent.width * root.ratio(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
-            }
-        }
-        Kirigami.Heading { level: 3; text: "性能模式" }
-        Choices {
-            field: "mode"
-            options: [{key: "system", label: "系统"}, {key: "smart", label: "智能"}, {key: "manual", label: "专家"}]
-        }
-        PC.Label { text: "智能模式偏好" }
-        Choices {
-            field: "style"
-            options: [{key: "performance", label: "高性能"}, {key: "battery", label: "长续航"}, {key: "quiet", label: "低噪音"}]
-        }
-        Kirigami.Heading { level: 3; text: "玲狐小姐" }
-        RowLayout {
-            Layout.fillWidth: true
-            PC.TextField {
-                id: assistantInput
+            Layout.alignment: Qt.AlignTop
+            spacing: Kirigami.Units.largeSpacing
+            Kirigami.Heading { level: 2; text: "主机性能" }
+            RowLayout {
                 Layout.fillWidth: true
-                placeholderText: "问玲狐小姐…"
-                onAccepted: root.askAssistant(text)
+                LoadTile { title: "CPU"; load: root.sensors.cpu_usage_pct; temperature: root.sensors.cpu_temp_c }
+                LoadTile { title: "GPU"; load: root.sensors.gpu_usage_pct; temperature: root.sensors.gpu_temp_c }
             }
-            PC.Button {
-                text: root.assistantBusy ? "思考中…" : "发送"
-                enabled: !root.assistantBusy
-                onClicked: root.askAssistant(assistantInput.text)
+            RowLayout {
+                PC.Label { text: "功耗  " + root.reading(root.sensors.cpu_power_w, " W"); Layout.fillWidth: true }
+                PC.Label { text: "风扇  " + root.reading(root.sensors.fan_rpm, " RPM", 0) }
             }
-            PC.Button {
-                text: "清空"
-                onClicked: { root.assistantHistory = []; root.assistantReply = ""; root.assistantError = ""; }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                PC.Label { Layout.fillWidth: true; text: "内存  " + root.pairText(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
+                    Rectangle { height: parent.height; radius: 4; color: "#65DFFF"; width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                PC.Label { Layout.fillWidth: true; text: "共享显存 GTT  " + root.pairText(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
+                    Rectangle { height: parent.height; radius: 4; color: "#B998FF"; width: parent.width * root.ratio(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
+                }
+            }
+            Kirigami.Heading { level: 3; text: "性能模式" }
+            Choices {
+                field: "mode"
+                options: [{key: "system", label: "系统"}, {key: "smart", label: "智能"}, {key: "manual", label: "专家"}]
+            }
+            PC.Label { text: "智能模式偏好" }
+            Choices {
+                field: "style"
+                options: [{key: "performance", label: "高性能"}, {key: "battery", label: "长续航"}, {key: "quiet", label: "低噪音"}]
             }
         }
-        PC.Label {
+        ColumnLayout {
             Layout.fillWidth: true
-            text: root.assistantError || root.assistantReply
-            visible: text.length > 0
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            color: root.assistantError ? "#FF879A" : "#F4F5FF"
+            Layout.alignment: Qt.AlignTop
+            spacing: Kirigami.Units.largeSpacing
+            Kirigami.Heading { level: 3; text: "玲狐小姐" }
+            RowLayout {
+                Layout.fillWidth: true
+                PC.TextField {
+                    id: assistantInput
+                    Layout.fillWidth: true
+                    placeholderText: "问玲狐小姐…"
+                    onAccepted: root.askAssistant(text)
+                }
+                PC.Button {
+                    text: root.assistantBusy ? "思考中…" : "发送"
+                    enabled: !root.assistantBusy
+                    onClicked: root.askAssistant(assistantInput.text)
+                }
+                PC.Button {
+                    text: "清空"
+                    onClicked: { root.assistantHistory = []; root.assistantReply = ""; root.assistantError = ""; }
+                }
+            }
+            PC.Label {
+                Layout.fillWidth: true
+                text: root.assistantError || root.assistantReply
+                visible: text.length > 0
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: root.assistantError ? "#FF879A" : "#F4F5FF"
+            }
+            PC.Label {
+                Layout.fillWidth: true
+                text: root.readError || root.writeError
+                visible: text.length > 0
+                color: "#FF879A"
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            Item { Layout.fillHeight: true }
         }
-        PC.Label {
-            Layout.fillWidth: true
-            text: root.readError || root.writeError
-            visible: text.length > 0
-            color: "#FF879A"
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-        }
-        Item { Layout.fillHeight: true }
     }
 }

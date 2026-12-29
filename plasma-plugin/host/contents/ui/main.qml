@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// 玲狐 · 性能 Plasma 小组件：经 llctl（plasma5support executable dataengine）读 linghud 状态并切换模式
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import org.kde.plasma.plasmoid
+import org.kde.plasma.components as PC
+import org.kde.plasma.plasma5support as P5Support
+
+PlasmoidItem {
+    id: root
+
+    property var sensors: ({})
+    property string mode: "--"
+    property string style: "--"
+    property string readError: ""
+    property string writeError: ""
+    property bool pending: false
+    // 自有深空色板（与 qt-app/tokens.h 一致；不跟 KDE 主题走）
+    Kirigami.Theme.backgroundColor: "#090B13"
+    Kirigami.Theme.textColor: "#F4F5FF"
+    Kirigami.Theme.highlightColor: "#FFC400"
+    Kirigami.Theme.highlightedTextColor: "#15121C"
+    Kirigami.Theme.negativeTextColor: "#FF879A"
+    readonly property string query: "llctl state.get"
+
+    function valid(v) { return typeof v === "number" && isFinite(v) && v >= 0; }
+    function gb(v) { return valid(v) ? (v / 1073741824).toFixed(1) : "—"; }
+    function pairText(u, t) { return valid(u) && valid(t) && t > 0 ? gb(u) + " / " + gb(t) + " GiB" : "—"; }
+    function ratio(u, t) { return valid(u) && valid(t) && t > 0 ? Math.max(0, Math.min(1, u / t)) : 0; }
+    function friendlyError(e) {
+        if (!e) return "";
+        if (/connect|Connection refused|No such file|timed out|not running/i.test(e)) return "服务离线：未连上 linghud";
+        return e;
+    }
+    function reading(v, unit, digits = 1) { return valid(v) ? v.toFixed(digits) + unit : "—"; }
+
+    P5Support.DataSource {
+        id: exec
+        engine: "executable"
+        connectedSources: []
+        onNewData: function (source, data) {
+            disconnectSource(source);
+            const read = source === root.query;
+            let error = "";
+            try {
+                const r = JSON.parse(data.stdout || "{}");
+                if (!r.ok || !r.result || (read && !r.result.sensors)) {
+                    error = r.error || data.stderr || "未收到有效响应";
+                } else if (read) {
+                    root.sensors = r.result.sensors;
+                    root.mode = r.result.mode;
+                    root.style = r.result.style;
+                }
+            } catch (e) {
+                error = "无法解析响应";
+            }
+            if (read) {
+                root.readError = friendlyError(error);
+                if (error) {
+                    root.sensors = ({});
+                    root.mode = root.style = "--";
+                }
+            } else {
+                root.pending = false;
+                root.writeError = friendlyError(error);
+                exec.run(root.query);
+            }
+        }
+        function run(cmd) { connectSource(cmd); }
+    }
+
+    Timer {
+        interval: 2000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: exec.run(root.query)
+    }
+
+    toolTipMainText: "玲狐"
+    toolTipSubText: readError || ("CPU " + reading(sensors.cpu_temp_c, " ℃") + " · GPU " + reading(sensors.gpu_temp_c, " ℃"))
+    compactRepresentation: PC.Label {
+        text: root.reading(root.sensors.cpu_temp_c, "°C", 0)
+        font.bold: true
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        Accessible.name: root.toolTipSubText
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.expanded = !root.expanded
+        }
+    }
+
+    component LoadTile: Rectangle {
+        id: tile
+        required property string title
+        required property var load
+        required property var temperature
+        Layout.fillWidth: true
+        implicitHeight: content.implicitHeight + 2 * Kirigami.Units.largeSpacing
+        radius: Kirigami.Units.smallSpacing * 2
+        color: "#121625"
+        ColumnLayout {
+            id: content
+            anchors.fill: parent
+            anchors.margins: Kirigami.Units.largeSpacing
+            RowLayout {
+                PC.Label { text: tile.title; font.bold: true; Layout.fillWidth: true }
+                PC.Label { text: root.reading(tile.temperature, " ℃") }
+            }
+            Kirigami.Heading { level: 2; text: root.reading(tile.load, "%") }
+            PC.ProgressBar {
+                Layout.fillWidth: true
+                Accessible.name: tile.title + " 利用率"
+                to: 100
+                value: root.valid(tile.load) ? tile.load : 0
+                enabled: root.valid(tile.load)
+            }
+        }
+    }
+
+    component Choices: RowLayout {
+        id: row
+        required property string field
+        required property var options
+        Layout.fillWidth: true
+        enabled: !root.pending && !root.readError && root.mode !== "--"
+        Repeater {
+            model: row.options
+            PC.Button {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                text: modelData.label
+                checked: root[row.field] === modelData.key
+                onClicked: {
+                    root.pending = true;
+                    const params = {};
+                    params[row.field] = modelData.key;
+                    exec.run("llctl " + row.field + ".set '" + JSON.stringify(params) + "'");
+                }
+            }
+        }
+    }
+
+    fullRepresentation: ColumnLayout {
+        Layout.minimumWidth: 19 * Kirigami.Units.gridUnit
+        Layout.minimumHeight: implicitHeight
+        spacing: Kirigami.Units.largeSpacing
+        Kirigami.Heading { level: 2; text: "主机性能" }
+        RowLayout {
+            Layout.fillWidth: true
+            LoadTile { title: "CPU"; load: root.sensors.cpu_usage_pct; temperature: root.sensors.cpu_temp_c }
+            LoadTile { title: "GPU"; load: root.sensors.gpu_usage_pct; temperature: root.sensors.gpu_temp_c }
+        }
+        RowLayout {
+            PC.Label { text: "功耗  " + root.reading(root.sensors.cpu_power_w, " W"); Layout.fillWidth: true }
+            PC.Label { text: "风扇  " + root.reading(root.sensors.fan_rpm, " RPM", 0) }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            PC.Label { Layout.fillWidth: true; text: "内存  " + root.pairText(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
+            Rectangle {
+                Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
+                Rectangle { height: parent.height; radius: 4; color: "#65DFFF"; width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            PC.Label { Layout.fillWidth: true; text: "共享显存 GTT  " + root.pairText(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
+            Rectangle {
+                Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
+                Rectangle { height: parent.height; radius: 4; color: "#B998FF"; width: parent.width * root.ratio(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
+            }
+        }
+        Kirigami.Heading { level: 3; text: "性能模式" }
+        Choices {
+            field: "mode"
+            options: [{key: "system", label: "系统"}, {key: "smart", label: "智能"}, {key: "manual", label: "专家"}]
+        }
+        PC.Label { text: "智能模式偏好" }
+        Choices {
+            field: "style"
+            options: [{key: "performance", label: "高性能"}, {key: "battery", label: "长续航"}, {key: "quiet", label: "低噪音"}]
+        }
+    }
+}

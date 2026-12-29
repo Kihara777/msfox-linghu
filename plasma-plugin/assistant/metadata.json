@@ -1,0 +1,20 @@
+{
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "kix"
+      }
+    ],
+    "Category": "",
+    "Description": "Linghu Assistant — local AI chat via the assistant endpoint (127.0.0.1:8080).",
+    "Description[zh_CN]": "玲狐小姐 — 本地 AI 助手对话。",
+    "Icon": "linghu",
+    "Id": "org.kde.linghu.assistant",
+    "License": "MITNC-1.1",
+    "Name": "Linghu Assistant",
+    "Name[zh_CN]": "玲狐小姐",
+    "Version": "0.2.0"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

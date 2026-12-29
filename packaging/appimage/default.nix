@@ -3,7 +3,7 @@
 # 接入 flake.nix（packages.${system} 里加一行）：
 #   linghu-qt-appimage = pkgs.callPackage ./packaging/appimage { };
 #
-# 产物：$out/linghu-qt-0.1.0-x86_64.AppImage
+# 产物：$out/linghu-qt-0.2.0-x86_64.AppImage
 #
 # 做法：
 #   1. 取 linghu-qt 的未包装二进制（.linghu-qt-wrapped，跳过 wrapQtAppsHook 写死的 /nix/store 路径）
@@ -29,7 +29,7 @@
 }:
 
 let
-  version = "0.1.0"; # 与 qt-app/default.nix 的 version 同步
+  version = "0.2.0"; # 与 qt-app/default.nix 的 version 同步
 
   qtApp = callPackage ../../qt-app { inherit liblinghu; };
   liblinghu = callPackage ../../liblinghu { };

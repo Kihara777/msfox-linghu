@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Kihara777/msfox-linghu/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-7C40F2?style=flat-square" alt="リリース v0.1.0"></a>
+  <a href="https://github.com/Kihara777/msfox-linghu/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-7C40F2?style=flat-square" alt="リリース v0.2.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.1-6354B8?style=flat-square" alt="ライセンス MITNC-1.1、ソース公開"></a>
   <br>
   <img src="https://img.shields.io/badge/platform-NixOS%20%2F%20Linux-3979AC?style=flat-square" alt="対象プラットフォーム NixOS / Linux">
@@ -23,10 +23,10 @@
 これはコミュニティプロジェクトであり、玲瓏（Linglong）の公式製品ではありません。
 
 - **NixOS に初めてインストールする場合** → [flake モジュールでサービスとデスクトップコンポーネントをインストール](#nixos-インストール)
-- **`linghud` が既に動作している場合** → [Qt フロントエンド AppImage をダウンロード（v0.1.0、x86_64）](https://github.com/Kihara777/msfox-linghu/releases/download/v0.1.0/linghu-qt-0.1.0-x86_64.AppImage)
+- **`linghud` が既に動作している場合** → [Qt フロントエンド AppImage をダウンロード（v0.2.0、x86_64）](https://github.com/Kihara777/msfox-linghu/releases/download/v0.2.0/linghu-qt-0.2.0-x86_64.AppImage)
 
 > [!IMPORTANT]
-> [v0.1.0 リリースページ](https://github.com/Kihara777/msfox-linghu/releases/tag/v0.1.0) は Qt フロントエンドのみを提供し、バックエンドサービスは含みません。
+> [v0.2.0 リリースページ](https://github.com/Kihara777/msfox-linghu/releases/tag/v0.2.0) は Qt フロントエンドのみを提供し、バックエンドサービスは含みません。
 > **`linghud` が動作していなければ、パネルにはハードウェアのデータが表示されません。** 他の Linux ディストリビューションでは、先に[バックエンドサービスを設定](docs/install.ja.md)してください。
 
 ![玲狐のホーム画面：サービス接続済み。システム状態カードに CPU と GPU の温度、消費電力、ファン回転数、パフォーマンスモード、電源状態を表示。右側にポケット玲瓏のデバイス線画、下部に 7 つの機能入口がある。](docs/screenshots/qt-breezeblack/design-p0-home.png)

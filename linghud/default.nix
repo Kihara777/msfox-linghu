@@ -1,7 +1,7 @@
 { stdenv, lib, liblinghu }:
 stdenv.mkDerivation {
   pname = "linghud";
-  version = "0.1.0";
+  version = "0.2.0";
   src = ./.;
   buildInputs = [ liblinghu ];
   buildPhase = "make clean && make all LIBDIR=${liblinghu}/lib LINGHU_INC=${liblinghu}/include RPATH=";

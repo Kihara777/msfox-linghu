@@ -1,6 +1,6 @@
 {
   "name": "@kihara777/dsh-linghu",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Linghu: control a Linglong Host through the shared linghud service — info/config/test tools aligned with linghu-qt, local or remote (tcp / ssh tunnel), bundled skill, and the Ms. Linghu local assistant.",
   "license": "SEE LICENSE IN ../LICENSE",

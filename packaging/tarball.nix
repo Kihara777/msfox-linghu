@@ -2,12 +2,12 @@
 { stdenvNoCC, xz, linghu-suite }:
 stdenvNoCC.mkDerivation {
   pname = "linghu-suite-tarball";
-  version = "0.1.0";
+  version = "0.2.0";
   dontUnpack = true;
   nativeBuildInputs = [ xz ];
   buildCommand = ''
     mkdir -p $out
-    tar -C ${linghu-suite} -cJf $out/linghu-suite-0.1.0-x86_64-linux.tar.xz .
+    tar -C ${linghu-suite} -cJf $out/linghu-suite-0.2.0-x86_64-linux.tar.xz .
   '';
   meta = {
     description = "Portable tarball of the Linglong suite";

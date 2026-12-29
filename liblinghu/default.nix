@@ -1,7 +1,7 @@
 { stdenv, lib, ryzenadj, networkmanager, kmod, sunshine, ... }:
 stdenv.mkDerivation {
   pname = "liblinghu";
-  version = "0.1.0";
+  version = "0.2.0";
   src = ./.;
   buildPhase = "make clean && make all";
   installPhase = "make install PREFIX=$out";
