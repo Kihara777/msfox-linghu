@@ -1,20 +1,33 @@
-/** Linglong Host control tool, backed by the shared linghud service. */
+/** 玲狐（Linghu）DSH 插件：与 qt-app 功能对齐的三类工具 + 连接管理 + 内嵌技能。
+ *
+ * 工具：
+ *   linghu_info      信息收集展示（state / sensors / sysinfo / deps / mode / profiles / tdp / gpu / vdisplay / sunshine / hotspot / btkeyboard / touchpad / events）
+ *   linghu_config    功能配置（mode.set / style.set / profile.set / tdp.set / fan.set / led.set / touchpad.set / vdisplay.set / hotspot.start|stop / btkeyboard.set / gpu.set|apply / policy.apply / events.set）
+ *   linghu_test      运行测试（doctor / calibrate.* / gpu.verify* / power.probe* / events.simulate）
+ *   linghu_assistant 玲狐小姐（本地 llama-server OpenAI 兼容：chat / models / health）
+ *   linghu_connect   玲珑检测 + 连接方式（本机 socket / 远程 tcp / 远程 ssh 隧道）
+ *   linghu_install   安装说明（NixOS / generic / AppImage 安装服务）
+ *   linghu           通用原始调用（向下兼容）
+ *
+ * 内嵌技能：linghu（skills/linghu/SKILL.md），说明工具用法、连接配置与安全边界。
+ */
 import { connect } from 'node:net';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 
 export const name = 'linghu';
-export const inject = ['tools'];
+export const inject = ['tools', 'skills'];
 
-const METHODS = [
-  'deps.get', 'state.get', 'sensors.get', 'mode.get', 'mode.set', 'style.set',
-  'profiles.get', 'profile.set', 'policy.apply', 'fan.set', 'led.set',
-  'touchpad.set', 'tdp.get', 'tdp.set',
-];
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SKILL_NAME = 'linghu';
+const SKILL_FILE = join(HERE, 'skills', SKILL_NAME, 'SKILL.md');
+const SKILL_BODY = () => readFileSync(SKILL_FILE, 'utf8');
 
-/** 每个方法需要哪些 feature（对应 dep.features 里的标签）。 */
+/** 每个方法需要哪些 feature（对应 deps.get 的 dep.features 标签）。 */
 const METHOD_FEATURES = {
   'sensors.get': ['sensors'],
   'state.get': ['sensors'],
@@ -26,61 +39,190 @@ const METHOD_FEATURES = {
   'mode.set': ['tdp', 'ec', 'fan'],
   'style.set': ['tdp', 'ec', 'fan'],
   'policy.apply': ['tdp', 'ec', 'fan'],
+  'vdisplay.set': ['vdisplay'],
+  'hotspot.start': ['hotspot'],
+  'hotspot.stop': ['hotspot'],
+  'btkeyboard.get': [],
+  'btkeyboard.set': [],
+  'events.get': ['events'],
+  'events.set': ['events'],
+  'events.simulate': ['events'],
+  'calibrate.start': ['tdp', 'ec', 'fan', 'sensors'],
+  'power.probe': ['tdp', 'ec', 'fan'],
 };
 
-function parseTarget(spec) {
-  if (spec.startsWith('/') || spec.endsWith('.sock')) return { path: spec, label: spec };
+const INFO_METHODS = {
+  state: 'state.get',
+  sensors: 'sensors.get',
+  sysinfo: 'sysinfo.get',
+  deps: 'deps.get',
+  mode: 'mode.get',
+  profiles: 'profiles.get',
+  tdp: 'tdp.get',
+  gpu: 'gpu.get',
+  vdisplay: 'vdisplay.get',
+  sunshine: 'sunshine.get',
+  hotspot: 'hotspot.get',
+  btkeyboard: 'btkeyboard.get',
+  touchpad: 'touchpad.get',
+  events: 'events.get',
+};
+
+const CONFIG_ACTIONS = [
+  'mode.set', 'style.set', 'profile.set', 'tdp.set', 'fan.set', 'led.set',
+  'touchpad.set', 'vdisplay.set', 'hotspot.start', 'hotspot.stop',
+  'btkeyboard.set', 'gpu.set', 'gpu.apply', 'policy.apply', 'events.set',
+];
+
+const TEST_ACTIONS = [
+  'doctor', 'calibrate.start', 'calibrate.status', 'calibrate.apply',
+  'calibrate.discard', 'calibrate.cancel', 'gpu.verify', 'gpu.verify.status',
+  'power.probe', 'power.probe.status', 'events.simulate',
+];
+
+const ALL_METHODS = [
+  'deps.get', 'state.get', 'sensors.get', 'mode.get', 'mode.set', 'style.set',
+  'profiles.get', 'profile.set', 'policy.apply', 'fan.set', 'led.set',
+  'touchpad.set', 'tdp.get', 'tdp.set', 'vdisplay.get', 'vdisplay.set',
+  'hotspot.get', 'hotspot.start', 'hotspot.stop', 'btkeyboard.get', 'btkeyboard.set',
+  'sunshine.get', 'sysinfo.get', 'gpu.get', 'gpu.set', 'gpu.apply', 'gpu.verify',
+  'gpu.verify.status', 'calibrate.start', 'calibrate.status', 'calibrate.apply',
+  'calibrate.discard', 'calibrate.cancel', 'power.probe', 'power.probe.status',
+  'events.get', 'events.set', 'events.simulate', 'sensors.subscribe', 'sensors.unsubscribe',
+];
+
+// ---------------------------------------------------------------------------
+// 连接配置
+// ---------------------------------------------------------------------------
+
+function parseHostPort(spec) {
+  if (spec.startsWith('/') || spec.endsWith('.sock')) return { transport: 'socket', socket: spec };
   const i = spec.lastIndexOf(':');
-  return { host: spec.slice(0, i) || '127.0.0.1', port: Number(spec.slice(i + 1)), label: spec };
+  if (i > 0) return { transport: 'tcp', host: spec.slice(0, i) || '127.0.0.1', port: Number(spec.slice(i + 1)) };
+  return { transport: 'socket', socket: spec };
 }
 
-/** 目标：LINGHUD_ADDR / LINGHUD_TCP → ~/.config/linghud/addr → LINGHUD_SOCKET → 默认 unix socket。
- *  addr 文件写 "host:port" 即切到 TCP（远程测试用），写 /path 即 unix socket。 */
+function configFile() { return join(homedir(), '.config/linghu/connection.json'); }
+
+function readConfigFile() {
+  for (const p of [configFile(), join(homedir(), '.config/linghud/addr')]) {
+    try {
+      const s = readFileSync(p, 'utf8').trim();
+      if (!s) continue;
+      const o = JSON.parse(s);
+      if (o && typeof o === 'object') {
+        if (o.transport === 'tcp' && o.host && o.port) return { transport: 'tcp', host: String(o.host), port: Number(o.port), source: p };
+        if (o.transport === 'socket' && o.socket) return { transport: 'socket', socket: String(o.socket), source: p };
+        if (o.transport === 'ssh' && o.host) {
+          return {
+            transport: 'ssh', host: String(o.host), user: o.user ? String(o.user) : undefined,
+            port: o.port ?? o.sshPort ?? 22, identityFile: o.identityFile ? String(o.identityFile) : undefined,
+            remoteSocket: o.remoteSocket ? String(o.remoteSocket) : '/run/linghud.sock', source: p,
+          };
+        }
+      }
+    } catch { /* 非法 JSON 或文件缺失：取下一处 */ }
+    try {
+      const s = readFileSync(p, 'utf8').trim();
+      if (s) { const t = parseHostPort(s); t.source = p; return t; }
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+/** 当前生效的连接目标。优先级：env LINGHUD_ADDR/LINGHUD_TCP → 配置文件 → LINGHUD_SOCKET → /run/linghud.sock。 */
 function target() {
   const env = process.env.LINGHUD_ADDR || process.env.LINGHUD_TCP;
-  if (env) return parseTarget(env);
-  try {
-    const cfg = readFileSync(join(homedir(), '.config/linghud/addr'), 'utf8').trim();
-    if (cfg) return parseTarget(cfg);
-  } catch {}
-  return parseTarget(process.env.LINGHUD_SOCKET || '/run/linghud.sock');
+  if (env) { const t = parseHostPort(env); t.source = 'env'; return t; }
+  const cfg = readConfigFile();
+  if (cfg) return cfg;
+  return { transport: 'socket', socket: process.env.LINGHUD_SOCKET || '/run/linghud.sock', source: 'default' };
 }
 
-function callDaemon(method, params = {}, timeoutMs = 5000) {
+function describeTarget(t) {
+  if (t.transport === 'socket') return `unix:${t.socket}`;
+  if (t.transport === 'tcp') return `tcp:${t.host}:${t.port}`;
+  if (t.transport === 'ssh') return `ssh:${t.user ? t.user + '@' : ''}${t.host}:${t.port} → ${t.remoteSocket}`;
+  return JSON.stringify(t);
+}
+
+/** 玲珑硬件检测（本机）：DMI 产品名 ARB33P（系统/主板）+ vendor SU 是玲珑的标识。 */
+function detectLocal() {
+  const read = (p) => { try { return readFileSync(p, 'utf8').trim(); } catch { return ''; } };
+  const product = read('/sys/class/dmi/id/product_name');
+  const vendor = read('/sys/class/dmi/id/sys_vendor');
+  const board = read('/sys/class/dmi/id/board_name');
+  const isLinglong = /ARB33P/i.test(product) || /ARB33P/i.test(board);
+  return { isLinglong, dmi: { product, vendor, board } };
+}
+
+// ---------------------------------------------------------------------------
+// linghud 调用（unix socket / tcp / ssh 隧道）
+// ---------------------------------------------------------------------------
+
+function rawCall(sock, method, params, timeoutMs) {
   return new Promise((resolve) => {
-    const t = target();
-    const sock = t.path ? connect(t.path) : connect(t.port, t.host);
+    const s = sock.path ? connect(sock.path) : connect(sock.port, sock.host);
     let buf = '';
     let done = false;
     const finish = (value) => {
       if (done) return;
       done = true;
-      sock.destroy();
+      s.destroy();
       resolve(value);
     };
-    sock.setTimeout(timeoutMs, () =>
-      finish({ ok: false, error: `linghud timeout after ${timeoutMs}ms` }));
-    sock.on('error', (err) =>
-      finish({ ok: false, error: `cannot reach linghud (${t.label}): ${err.code ?? err.message}` }));
-    sock.on('connect', () => {
-      sock.write(JSON.stringify({ id: 1, method, ...params }) + '\n');
-    });
-    sock.on('data', (chunk) => {
+    s.setTimeout(timeoutMs, () => finish({ ok: false, error: `linghud timeout after ${timeoutMs}ms` }));
+    s.on('error', (err) => finish({ ok: false, error: `cannot reach linghud (${sock.label}): ${err.code ?? err.message}` }));
+    s.on('connect', () => { s.write(JSON.stringify({ id: 1, method, ...params }) + '\n'); });
+    s.on('data', (chunk) => {
       buf += chunk.toString('utf8');
       const nl = buf.indexOf('\n');
       if (nl >= 0) {
         const line = buf.slice(0, nl);
-        try {
-          finish(JSON.parse(line));
-        } catch {
-          finish({ ok: false, error: `linghud sent non-JSON: ${line.slice(0, 200)}` });
-        }
+        try { finish(JSON.parse(line)); }
+        catch { finish({ ok: false, error: `linghud sent non-JSON: ${line.slice(0, 200)}` }); }
       }
     });
-    sock.on('close', () => {
-      if (!done) finish({ ok: false, error: 'linghud closed the connection before replying' });
-    });
+    s.on('close', () => { if (!done) finish({ ok: false, error: 'linghud closed the connection before replying' }); });
   });
+}
+
+function killQuiet(child) {
+  try { child.kill('SIGTERM'); } catch { /* ignore */ }
+}
+
+async function callViaSsh(t, method, params, timeoutMs) {
+  const local = join(tmpdir(), `linghu-ssh-${process.pid}-${Math.random().toString(36).slice(2, 8)}.sock`);
+  const args = ['-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-N', '-L',
+    `${local}:${t.remoteSocket || '/run/linghud.sock'}`];
+  if (t.port) args.push('-p', String(t.port));
+  if (t.identityFile) args.push('-i', t.identityFile);
+  args.push(t.user ? `${t.user}@${t.host}` : t.host);
+  const child = spawn('ssh', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+  try {
+    let ready = false;
+    for (let i = 0; i < 60; i++) {
+      if (child.exitCode !== null) break;
+      if (existsSync(local)) { ready = true; break; }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!ready) {
+      return { ok: false, error: `ssh tunnel failed (${t.user ? t.user + '@' : ''}${t.host}): ${stderr.trim() || 'local socket never appeared'}` };
+    }
+    return await rawCall({ path: local, label: `ssh:${t.host}` }, method, params, Math.min(timeoutMs, 5000));
+  } finally {
+    killQuiet(child);
+    try { unlinkSync(local); } catch { /* ignore */ }
+  }
+}
+
+async function callDaemon(method, params = {}, timeoutMs = 5000) {
+  const t = target();
+  if (t.transport === 'ssh') return callViaSsh(t, method, params, timeoutMs);
+  if (t.transport === 'tcp') return rawCall({ host: t.host, port: t.port, label: `tcp:${t.host}:${t.port}` }, method, params, timeoutMs);
+  return rawCall({ path: t.socket, label: `unix:${t.socket}` }, method, params, timeoutMs);
 }
 
 function featureMissing(depsResult, features) {
@@ -96,92 +238,352 @@ function featureMissing(depsResult, features) {
   return missing;
 }
 
-const NIXOS_SNIPPET = [
-  '{ inputs, ... }: {',
-  '  imports = [ inputs.linglong.nixosModules.linghud ];',
-  '  kix.linghud = { enable = true; plasmoid = true; qtApp = true; };',
-  '  boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];',
-  '  boot.kernelModules = [ "ryzen_smu" ];',
-  '}',
-].join('\n');
+/** 调硬件方法前检查依赖；缺就明确拒绝（不静默通过）。 */
+async function callWithDeps(method, params) {
+  const features = METHOD_FEATURES[method];
+  if (features && features.length > 0) {
+    const deps = await callDaemon('deps.get');
+    if (!deps.ok) return deps;
+    const missing = featureMissing(deps, features);
+    if (missing.length > 0) {
+      return { ok: false, error: 'missing dependencies', method, features, missing };
+    }
+  }
+  return callDaemon(method, params);
+}
 
-const GENERIC_STEPS = [
-  'nix build <project-root>#linghu-suite 得到包含 libexec/linghud、bin/llctl、bin/linghu-qt、lib/liblinghu.so 的目录（依赖 /nix/store）。',
-  '创建 linglong 组并把登录用户加入：groupadd linglong && usermod -aG linglong <user>。',
-  '写 systemd 单元：[Service] ExecStart=<suite>/libexec/linghud / Environment=LINGHUD_GROUP=linglong / Restart=on-failure；[Install] WantedBy=multi-user.target。',
-  'systemctl daemon-reload && systemctl enable --now linghud，再用 llctl deps.get 检查依赖（缺 ryzen_smu / ryzenadj / /dev/port / root 会明确报告）。',
-  '真正的通用自包含包（AppImage 捆绑 Qt 依赖）尚未实现——当前目录包依赖 Nix store。',
-];
+// ---------------------------------------------------------------------------
+// 玲狐小姐（本地 llama-server，OpenAI 兼容）
+// ---------------------------------------------------------------------------
+
+function assistantBase() {
+  return (process.env.LINGHU_ASSISTANT_URL || 'http://127.0.0.1:8080').replace(/\/+$/, '');
+}
+
+async function assistantJson(path, init = {}, timeoutMs = 60000) {
+  try {
+    const res = await fetch(assistantBase() + path, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    const text = await res.text();
+    let body;
+    try { body = JSON.parse(text); } catch { body = text; }
+    if (!res.ok) return { ok: false, httpStatus: res.status, error: `llama-server HTTP ${res.status}`, body };
+    return { ok: true, body };
+  } catch (err) {
+    return { ok: false, error: `cannot reach llama-server at ${assistantBase()} (${err.name === 'TimeoutError' ? 'timeout' : err.message})` };
+  }
+}
+
+const jsonOutput = {
+  schema: { type: 'json' },
+  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+};
+
+// ---------------------------------------------------------------------------
+// 技能 provider
+// ---------------------------------------------------------------------------
+
+const SKILL_CANDIDATE = {
+  name: SKILL_NAME,
+  description: '使用玲狐（Linghu）插件控制口袋玲珑（Linglong Host）硬件：查看传感器/状态，配置性能模式、TDP、风扇、LED、触控板、核显、虚拟显示器、热点、键盘模式、Fn 事件，运行校准/GPU 验证/功耗探测，以及用玲狐小姐本地助手。包含连接配置（本机 socket / 远程 tcp / 远程 ssh 隧道）与依赖缺失时的正确做法；在调用 linghu_* 工具前先加载。',
+  invocation: { modelInvocable: true, userInvocable: true },
+  provider: 'linghu',
+  source: 'custom',
+  resourceBase: { kind: 'directory', path: HERE },
+  rank: 600,
+  locator: SKILL_FILE,
+};
+
+const skillProvider = {
+  name: 'linghu',
+  list: () => Promise.resolve([SKILL_CANDIDATE]),
+  async get() {
+    return {
+      name: SKILL_CANDIDATE.name,
+      description: SKILL_CANDIDATE.description,
+      invocation: SKILL_CANDIDATE.invocation,
+      provider: SKILL_CANDIDATE.provider,
+      source: SKILL_CANDIDATE.source,
+      resourceBase: SKILL_CANDIDATE.resourceBase,
+      content: SKILL_BODY(),
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------
+// 插件入口
+// ---------------------------------------------------------------------------
 
 export function apply(ctx) {
+  // 内嵌技能：DSH 的 skills 服务注册 provider
+  if (ctx.skills && typeof ctx.skills.registerProvider === 'function') {
+    ctx.skills.registerProvider(() => skillProvider);
+  }
+
+  // ---- 连接管理 ----
   ctx.tools.register(defineTool({
-    name: 'linghu',
+    name: 'linghu_connect',
     host: 'independent',
     description:
-      'Control a Linglong Host (口袋玲珑) through the shared linghud service: read sensors/state/deps, ' +
-      'set fan/TDP/LED/touchpad, and switch power mode/style (smart|manual|system + performance|battery|quiet). ' +
-      'Before acting it checks the dependencies needed by the method and reports missing ones explicitly. ' +
-      'Requires linghud running (socket /run/linghud.sock or $LINGHUD_SOCKET).',
+      'Inspect or configure the connection to linghud (the Linghu daemon): local hardware check (Linglong DMI ARB33P), ' +
+      'the effective target (unix socket / tcp host:port / ssh tunnel), reachability and a device sysinfo probe. ' +
+      'If this machine is not a Linglong Host, configure a remote target with action="set" ' +
+      '(transport "tcp" host+port, or transport "ssh" host [+user, port, identityFile, remoteSocket]). ' +
+      'Writes ~/.config/linghu/connection.json. action="clear" removes it.',
     parameters: {
-      method: {
-        type: 'string',
-        required: true,
-        enum: METHODS,
-        description: 'linghud JSON-line method to invoke.',
-      },
-      params: {
-        type: 'object',
-        additionalProperties: true,
-        description: 'Additional request fields merged into the JSON line (e.g. {"mode":"smart"} or {"enable":true,"percent":50}).',
-      },
+      action: { type: 'string', required: true, enum: ['status', 'set', 'clear'], description: 'status: probe and report; set: write connection config; clear: delete connection config.' },
+      transport: { type: 'string', enum: ['socket', 'tcp', 'ssh'], description: 'transport for set.' },
+      socket: { type: 'string', description: 'unix socket path (transport=socket).' },
+      host: { type: 'string', description: 'remote host (transport=tcp|ssh).' },
+      port: { type: 'number', description: 'TCP port (transport=tcp: linghud LINGHUD_TCP port; transport=ssh: ssh port).' },
+      user: { type: 'string', description: 'ssh user (transport=ssh).' },
+      identityFile: { type: 'string', description: 'ssh identity file (transport=ssh).' },
+      remoteSocket: { type: 'string', description: 'remote linghud unix socket for ssh tunnel (default /run/linghud.sock).' },
     },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    output: jsonOutput,
     async execute(args) {
-      const params = args.params ?? {};
-      const features = METHOD_FEATURES[args.method];
-      if (features) {
-        const deps = await callDaemon('deps.get');
-        if (!deps.ok) return deps;
-        const missing = featureMissing(deps, features);
-        if (missing.length > 0) {
-          return { ok: false, error: 'missing dependencies', method: args.method, features, missing };
+      const cfgPath = configFile();
+      if (args.action === 'set') {
+        let cfg;
+        if (args.transport === 'socket') {
+          if (!args.socket) return { ok: false, error: 'transport=socket requires socket' };
+          cfg = { transport: 'socket', socket: args.socket };
+        } else if (args.transport === 'tcp') {
+          if (!args.host || !args.port) return { ok: false, error: 'transport=tcp requires host and port' };
+          cfg = { transport: 'tcp', host: args.host, port: Number(args.port) };
+        } else if (args.transport === 'ssh') {
+          if (!args.host) return { ok: false, error: 'transport=ssh requires host' };
+          cfg = {
+            transport: 'ssh', host: args.host, user: args.user,
+            port: Number(args.port ?? 22), identityFile: args.identityFile,
+            remoteSocket: args.remoteSocket || '/run/linghud.sock',
+          };
+        } else {
+          return { ok: false, error: 'transport must be socket, tcp or ssh' };
         }
+        mkdirSync(dirname(cfgPath), { recursive: true });
+        writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
+        return { ok: true, path: cfgPath, target: describeTarget(cfg), note: 'written; call linghu_connect action=status to verify' };
       }
-      return callDaemon(args.method, params);
+      if (args.action === 'clear') {
+        try { unlinkSync(cfgPath); return { ok: true, removed: cfgPath }; }
+        catch { return { ok: true, removed: false, note: 'no connection config file' }; }
+      }
+      // status
+      const t = target();
+      const local = detectLocal();
+      const state = await callDaemon('state.get');
+      const out = {
+        ok: state.ok === true,
+        local,
+        target: describeTarget(t),
+        targetSource: t.source,
+        reachable: state.ok === true,
+        error: state.ok ? undefined : state.error,
+      };
+      if (state.ok) {
+        out.state = state.result;
+        const si = await callDaemon('sysinfo.get');
+        if (si.ok) {
+          out.sysinfo = si.result;
+          out.remoteIsLinglong = /ARB33P/i.test(String(si.result?.product ?? '')) || /^SU$/i.test(String(si.result?.vendor ?? ''));
+        }
+      } else if (!local.isLinglong) {
+        out.hint = 'This machine does not look like a Linglong Host and linghud is not reachable. Configure a remote target: linghu_connect action="set" transport="tcp"|"ssh" host=... [port=...]';
+      } else {
+        out.hint = 'Local Linglong hardware detected but linghud is not reachable. Install/start linghud (linghu_install) or configure a connection.';
+      }
+      return out;
     },
   }));
 
+  // ---- 信息收集展示 ----
+  ctx.tools.register(defineTool({
+    name: 'linghu_info',
+    host: 'independent',
+    description:
+      'Read Linghu device information (one-to-one with the linghu-qt pages): state (dashboard: sensors + mode + style + fan + tdp), ' +
+      'sensors, sysinfo, deps, mode, profiles, tdp, gpu (iGPU tuning page), vdisplay + sunshine (virtual display page), ' +
+      'hotspot (Wi-Fi hotspot page), btkeyboard + touchpad + events (keyboard mode page). Read-only.',
+    parameters: {
+      query: { type: 'string', required: true, enum: Object.keys(INFO_METHODS), description: 'Which information to read.' },
+    },
+    output: jsonOutput,
+    async execute(args) {
+      const method = INFO_METHODS[args.query];
+      if (!method) return { ok: false, error: `unknown query: ${args.query}` };
+      return callDaemon(method);
+    },
+  }));
+
+  // ---- 功能配置 ----
+  ctx.tools.register(defineTool({
+    name: 'linghu_config',
+    host: 'independent',
+    description:
+      'Configure the Linghu device (hardware methods; dependency-checked). Actions map to linghu-qt controls: ' +
+      'mode.set {mode: smart|manual|system}, style.set {style: performance|battery|quiet}, ' +
+      'profile.set {which, stapm_mw?, fast_mw?, slow_mw?, fan_percent?, temp_limit?}, ' +
+      'tdp.set {stapm_mw, fast_mw, slow_mw}, fan.set {enable, percent?}, led.set {index:1|2, on}, ' +
+      'touchpad.set {enabled}, vdisplay.set {enable}, hotspot.start {ifname, ssid, psk?}, hotspot.stop, ' +
+      'btkeyboard.set {enable}, gpu.set {profile, pl?, gtt_pages?, auto_apply?}, gpu.apply {profile}, ' +
+      'policy.apply, events.set {enabled}. Put method arguments into params.',
+    parameters: {
+      action: { type: 'string', required: true, enum: CONFIG_ACTIONS, description: 'Configuration method to invoke.' },
+      params: { type: 'object', additionalProperties: true, description: 'Arguments for the method (e.g. {"mode":"smart"} or {"enable":true,"percent":50}).' },
+    },
+    output: jsonOutput,
+    async execute(args) {
+      const method = args.action;
+      if (!CONFIG_ACTIONS.includes(method)) return { ok: false, error: `unknown action: ${method}` };
+      return callWithDeps(method, args.params ?? {});
+    },
+  }));
+
+  // ---- 运行测试 ----
+  ctx.tools.register(defineTool({
+    name: 'linghu_test',
+    host: 'independent',
+    description:
+      'Run tests/diagnostics on the Linghu device: "doctor" (connectivity + deps + state sysinfo summary), ' +
+      'calibrate.start {step_ms?, steps?, source: ac|dc, styles?} / calibrate.status / calibrate.apply / calibrate.discard / calibrate.cancel, ' +
+      'gpu.verify {profile} / gpu.verify.status (GPU load verification via ffmpeg VAAPI), ' +
+      'power.probe {source} / power.probe.status, events.simulate {scan} (test a Fn hotkey).',
+    parameters: {
+      action: { type: 'string', required: true, enum: TEST_ACTIONS, description: 'Test action to run.' },
+      params: { type: 'object', additionalProperties: true, description: 'Arguments for the method.' },
+    },
+    output: jsonOutput,
+    async execute(args) {
+      const method = args.action;
+      if (method === 'doctor') {
+        const local = detectLocal();
+        const t = target();
+        const deps = await callDaemon('deps.get');
+        const out = { local, target: describeTarget(t), reachable: deps.ok === true };
+        if (!deps.ok) { out.error = deps.error; return out; }
+        const depsArr = deps.result?.deps ?? [];
+        out.missingDeps = depsArr.filter((d) => !d.satisfied).map((d) => ({ id: d.id, kind: d.kind, required: d.required, features: d.features, detail: d.detail }));
+        const state = await callDaemon('state.get');
+        if (state.ok) out.state = state.result;
+        const si = await callDaemon('sysinfo.get');
+        if (si.ok) out.sysinfo = si.result;
+        out.verdict = out.missingDeps.length > 0
+          ? `linghud reachable, ${out.missingDeps.length} dependency(ies) missing`
+          : 'linghud reachable, all dependencies satisfied';
+        return out;
+      }
+      if (!TEST_ACTIONS.includes(method)) return { ok: false, error: `unknown action: ${method}` };
+      return callWithDeps(method, args.params ?? {});
+    },
+  }));
+
+  // ---- 玲狐小姐 ----
+  ctx.tools.register(defineTool({
+    name: 'linghu_assistant',
+    host: 'independent',
+    description:
+      'Use the local 「玲狐小姐」(Ms. Linghu) assistant served by llama-server (OpenAI-compatible, default http://127.0.0.1:8080, ' +
+      'override with $LINGHU_ASSISTANT_URL): action "models" lists models, action "health" checks the server, ' +
+      'action "chat" sends {message, system?, model?} and returns the reply text.',
+    parameters: {
+      action: { type: 'string', required: true, enum: ['models', 'health', 'chat'], description: 'assistant operation' },
+      message: { type: 'string', description: 'user message for chat' },
+      system: { type: 'string', description: 'optional system prompt' },
+      model: { type: 'string', description: 'optional model id (defaults to the first model reported by /v1/models)' },
+    },
+    output: jsonOutput,
+    async execute(args) {
+      if (args.action === 'health') {
+        const r = await assistantJson('/health', {}, 3000);
+        return { ok: r.ok, url: assistantBase() + '/health', ...r };
+      }
+      if (args.action === 'models') {
+        const r = await assistantJson('/v1/models', {}, 5000);
+        if (!r.ok) return r;
+        const models = (r.body?.data ?? []).map((m) => m.id ?? m.name).filter(Boolean);
+        return { ok: true, url: assistantBase() + '/v1/models', models };
+      }
+      if (!args.message) return { ok: false, error: 'chat requires message' };
+      let model = args.model;
+      if (!model) {
+        const ml = await assistantJson('/v1/models', {}, 5000);
+        if (!ml.ok) return ml;
+        model = (ml.body?.data ?? [])[0]?.id ?? (ml.body?.data ?? [])[0]?.name;
+      }
+      const messages = [];
+      if (args.system) messages.push({ role: 'system', content: args.system });
+      messages.push({ role: 'user', content: args.message });
+      const r = await assistantJson('/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, messages, stream: false }),
+      });
+      if (!r.ok) return r;
+      const content = r.body?.choices?.[0]?.message?.content ?? '';
+      return { ok: true, model, content, usage: r.body?.usage };
+    },
+  }));
+
+  // ---- 安装说明 ----
+  const NIXOS_SNIPPET = [
+    '{ inputs, ... }: {',
+    '  imports = [ inputs.linghu.nixosModules.linghu ];',
+    '  services.linghu = { enable = true; qtApp = true; assistant = false; sunshine = false; comfyui = false; };',
+    '  specialArgs.hostUser = "<user>";',
+    '}',
+  ].join('\n');
+  const GENERIC_STEPS = [
+    '下载并在本机运行 linghu AppImage（含 Qt 前端与内置 linghud 后台服务）。',
+    '在应用里点「安装服务」→ 输入管理员密码（pkexec）：把服务装到 /opt/linghu、建 linghu 组、启用 systemd 服务 linghud.service。',
+    '也可以命令行：sudo <AppImage> --install-service（同样的效果）。',
+    '安装后重新登录一次（让 linghu 组生效），再从应用里「重新检测」。',
+    '检查：systemctl is-active linghud；/run/linghud.sock 存在且属组 linghu。',
+  ].join('\n');
   ctx.tools.register(defineTool({
     name: 'linghu_install',
     host: 'independent',
     description:
-      'Describe how to install the Linghu components (linghud service, Plasma widget, Qt app and this DSH plugin) ' +
-      'for NixOS (declarative flake snippet) or for another Linux distribution (linghu-suite folder + systemd unit). ' +
-      'Returns installation steps only; it does not modify the system.',
+      'Describe how to install the Linghu backend (linghud service) and frontend: target "nixos" (flake module snippet), ' +
+      '"appimage" (AppImage bundled linghud + in-app install button / --install-service), or "generic" (steps). ' +
+      'Returns instructions only; it does not modify the system.',
     parameters: {
-      target: {
-        type: 'string',
-        required: true,
-        enum: ['nixos', 'generic'],
-        description: 'Target platform: nixos for the flake module snippet, generic for the directory + systemd unit steps.',
-      },
+      target: { type: 'string', required: true, enum: ['nixos', 'appimage', 'generic'], description: 'Target platform.' },
     },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    output: jsonOutput,
     async execute(args) {
       if (args.target === 'nixos') {
         return { target: 'nixos', snippet: NIXOS_SNIPPET, notes: [
           'linghud 需要 root（/dev/port）与 ryzen_smu 模块（ryzenadj 在 PATH 里）。',
-          'Plasma 小组件与 linglong-qt 由 kix.linghud.{plasmoid,qtApp} 控制。',
-          'DSH 插件本身通过 Plugins → Add plugin 选 dsh-plugin/ 目录安装。',
+          'Plasma 小组件与 linghu-qt 由 services.linghu.{qtApp,btKeyboard,assistant,sunshine,comfyui} 控制。',
+          'DSH 插件通过 NixKits 插件索引安装，或把 dsh-plugin/ 作为本地插件加载。',
         ] };
       }
-      return { target: 'generic', steps: GENERIC_STEPS };
+      if (args.target === 'appimage') {
+        return { target: 'appimage', steps: GENERIC_STEPS.split('\n'), notes: [
+          'AppImage 自带 linghud、ryzenadj 与 liblinghu；不依赖 /nix/store。',
+          '外部依赖：NetworkManager 的 nmcli（热点）、kmod 的 modprobe（虚拟显示器）、ffmpeg（GPU 负载验证，可选）。',
+          'NixOS 上请用 flake 模块，而不是 AppImage 的安装脚本（脚本会检测 /etc/NIXOS 并拒绝）。',
+        ] };
+      }
+      return { target: 'generic', steps: GENERIC_STEPS.split('\n') };
+    },
+  }));
+
+  // ---- 通用原始调用（向下兼容） ----
+  ctx.tools.register(defineTool({
+    name: 'linghu',
+    host: 'independent',
+    description:
+      'Call a linghud JSON-line method directly (low-level; prefer linghu_info / linghu_config / linghu_test). ' +
+      'Checks required dependencies first and returns an explicit "missing dependencies" error when unsatisfied. ' +
+      'Connection: linghu_connect (local unix socket / tcp / ssh tunnel).',
+    parameters: {
+      method: { type: 'string', required: true, enum: ALL_METHODS, description: 'linghud method' },
+      params: { type: 'object', additionalProperties: true, description: 'Additional request fields merged into the JSON line.' },
+    },
+    output: jsonOutput,
+    async execute(args) {
+      return callWithDeps(args.method, args.params ?? {});
     },
   }));
 }

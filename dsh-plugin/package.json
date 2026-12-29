@@ -3,13 +3,26 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Linghu: control a Linglong Host through the shared linghud service (sensors, TDP, fan, LED, touchpad, power policy).",
+  "description": "Linghu: control a Linglong Host through the shared linghud service — info/config/test tools aligned with linghu-qt, local or remote (tcp / ssh tunnel), bundled skill, and the Ms. Linghu local assistant.",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg"],
-  "engines": { "dsh": "^0.4.0-rc.1 || ^0.3.0-rc.5" },
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "skills"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-rc.1 || ^0.3.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
 }

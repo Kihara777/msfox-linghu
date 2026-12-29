@@ -1,18 +1,35 @@
+# dsh-plugin — 玲狐（Linghu）DSH 插件
 
-## 安装（注意链接/拷贝的坑）
+通过共享的 `linghud` 守护进程控制口袋玲珑（Linglong Host）。工具与 `linghu-qt` 页面一一对应，
+分**信息收集展示 / 功能配置 / 运行测试**三类，外加「玲狐小姐」本地助手、连接管理与内嵌技能。
 
-- `dsh plugin --profile <name> add <dir>` 用 pnpm 会生成 `node_modules/<pkg>` 符号链接到本仓库；Node 解析
-  `@deepseek-ai/dsh-tools` 会从**真实路径**（本仓库）往上找 → 找不到 → 插件 import 失败
-  （`ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/dsh-tools'`）。
-- 可行做法：把本目录 **拷贝**进 `~/.dsh/profiles/<name>/node_modules/dsh-linghu`（真实目录），
-  profile 的 `cordis.patch.yml` 里加 `- id: dsh-linghu / name: dsh-linghu / config: {}`；
-  解析会爬到 `~/.dsh/node_modules/@deepseek-ai`（dsh 安装的 symlink）成功。
-- pnpm 的 `add` 还会把 profile 里不在 package.json 的旧包挪到 `node_modules/.ignored/`（本机上就把 `dsh-sentinel` 挪走了，得手动搬回）。
-- 装好后用 `/run/dsh/current/lib/.../bin.js` 那样同参数的 node 起一个临时 DSH_HOME 实例可以看 `failed to import`
-  来判断加载是否成功。
+| 工具 | 做什么 |
+|---|---|
+| `linghu_info` | 读：state / sensors / sysinfo / deps / mode / profiles / tdp / gpu / vdisplay / sunshine / hotspot / btkeyboard / touchpad / events |
+| `linghu_config` | 改：mode.set / style.set / profile.set / tdp.set / fan.set / led.set / touchpad.set / vdisplay.set / hotspot.start|stop / btkeyboard.set / gpu.set|apply / policy.apply / events.set |
+| `linghu_test` | 测：doctor / calibrate.* / gpu.verify* / power.probe* / events.simulate |
+| `linghu_assistant` | 玲狐小姐：本地 llama-server（OpenAI 兼容）：health / models / chat |
+| `linghu_connect` | 玲珑检测 + 连接：本机 unix socket / 远程 TCP / 远程 ssh 隧道（写 `~/.config/linghu/connection.json`） |
+| `linghu_install` | 安装说明（nixos / appimage / generic；不改系统） |
+| `linghu` | 底层通用方法调用（向下兼容） |
 
-## 远程测试连接
+内嵌技能 `linghu`（`skills/linghu/SKILL.md`）：连接配置、参数、与 qt 页面对照、依赖缺失处理。
 
-- linghud 侧：`LINGHUD_TCP=0.0.0.0:7777`（NixOS：`services.linghu.testTcp = "0.0.0.0:7777"`，并开防火墙端口）。默认关闭。
-- DSH 插件侧：环境变量 `LINGHUD_ADDR=host:port` 或文件 `~/.config/linghud/addr` 写 `<device-ip>:7777`；
-  否则走本地 unix socket（`$LINGHUD_SOCKET` 或 `/run/linghud.sock`）。
+## 安装
+
+- NixKits 插件索引：`dsh-linghu`（`git` 源，指向本仓库 `dsh-plugin/`）。
+- 本地开发：见仓库 `docs/install.md`「DSH 插件」节；关键是插件目录里要有 `@deepseek-ai/dsh-tools` 可达（profile 的 node_modules）。
+
+## 连接
+
+- 本机：linghud 的 unix socket（`/run/linghud.sock`，或 `LINGHUD_SOCKET`）。
+- 远程 TCP：`LINGHUD_ADDR=host:port`（对端 `LINGHUD_TCP=host:port`，NixOS：`services.linghu.testTcp`）。
+- 远程 ssh：`linghu_connect action="set" transport="ssh" host=… user=… [identityFile=…]` —— 插件起 `ssh -N -L <本地 socket>:/run/linghud.sock`。
+
+## 测试
+
+```sh
+DSH_NODE_MODULES=<dsh 的 node_modules> node tests/smoke.mjs
+```
+
+用 mock linghud（unix socket JSON-line）验证：工具注册、三类工具、连接配置、内嵌技能、断连明确报错。

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Linghu (Linglong Host control)",
-    "description": "Reads sensors and controls TDP, fan, LED, touchpad and power policy on a Linglong Host through the shared linghud service; checks required dependencies before acting.",
+    "description": "Control a Linglong Host through the shared linghud service: info / config / test tools aligned one-to-one with the linghu-qt pages, the Ms. Linghu local assistant, local-or-remote connections (unix socket, TCP, ssh tunnel), and a bundled skill.",
     "detail": "docs/DETAIL.md"
   }
 }

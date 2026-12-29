@@ -1,8 +1,8 @@
 // dsh-plugin 冒烟测试。
-// 用法: DSH_NODE_MODULES=<dsh 的 node_modules 路径> [LINGHUD_BIN=<linghud 路径>] node tests/smoke.mjs
-// 需要 dsh 安装里的 @deepseek-ai/dsh-tools（用软链提供，不改仓库）。
-import { cpSync, mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+// 用法: DSH_NODE_MODULES=<dsh 的 node_modules 路径> node tests/smoke.mjs
+// 用一个假的 linghud（unix socket JSON-line mock）验证工具注册、三类工具、连接配置与内嵌技能。
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, existsSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,46 +13,113 @@ const dshModules = process.env.DSH_NODE_MODULES;
 if (!dshModules) { console.error('need DSH_NODE_MODULES'); process.exit(2); }
 
 const work = mkdtempSync(join(tmpdir(), 'dsh-plugin-smoke-'));
-process.env.HOME = work; // 隔离 ~/.config/linghud/addr，保证 down 测试走本地 socket
+process.env.HOME = work;
+process.env.LINGHU_ASSISTANT_URL = 'http://127.0.0.1:1';
 
 let failed = false;
 const fail = (m) => { console.error('FAIL:', m); failed = true; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ok = (cond, m) => { if (!cond) fail(m); };
+
+// --- mock linghud ---
+const sockPath = join(work, 'mock-linghud.sock');
+const server = createServer((sock) => {
+  let buf = '';
+  sock.on('data', (d) => {
+    buf += d.toString('utf8');
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+      let req = {};
+      try { req = JSON.parse(line); } catch { /* ignore */ }
+      const method = req.method;
+      let result = { echoed: method };
+      if (method === 'deps.get') result = { deps: [
+        { id: 'ryzenadj', kind: 'binary', required: false, satisfied: true, features: 'tdp', detail: 'mock' },
+        { id: 'librt', kind: 'libc', required: true, satisfied: true, features: 'all', detail: 'mock' },
+      ] };
+      if (method === 'state.get') result = { mode: 'smart', style: 'performance', sensors: { cpu_temp_c: 42.5 }, tdp: { available: true } };
+      if (method === 'sysinfo.get') result = { hostname: 'Linglong', vendor: 'SU', product: 'ARB33P', os: 'mock' };
+      sock.write(JSON.stringify({ id: req.id ?? 1, ok: true, result }) + '\n');
+    }
+  });
+});
+await new Promise((r) => server.listen(sockPath, r));
 
 try {
   cpSync(join(pluginDir, 'index.js'), join(work, 'index.js'));
   cpSync(join(pluginDir, 'package.json'), join(work, 'package.json'));
-  symlinkSync(dshModules, join(work, 'node_modules'));
+  cpSync(join(pluginDir, 'skills'), join(work, 'skills'), { recursive: true });
+  symlinkSync(dshModules, join(work, 'node_modules'), 'dir');
+
   const mod = await import(join(work, 'index.js'));
   const tools = {};
-  mod.apply({ tools: { register: (t) => { tools[t.name] = t; } } });
-  if (!tools.linghu || !tools.linghu_install) fail('tools not registered: ' + Object.keys(tools));
+  let provider = null;
+  mod.apply({
+    tools: { register: (t) => { tools[t.name] = t; } },
+    skills: { registerProvider: (fn) => { provider = fn(); } },
+  });
+  const want = ['linghu', 'linghu_install', 'linghu_connect', 'linghu_info', 'linghu_config', 'linghu_test', 'linghu_assistant'];
+  for (const w of want) ok(!!tools[w], `tool not registered: ${w}`);
+  ok(!!provider, 'skill provider not registered');
 
+  // info（经 mock 的 state.get）
+  process.env.LINGHUD_SOCKET = sockPath;
+  const st = await tools.linghu_info.execute({ query: 'state' }, {});
+  ok(st.ok === true && st.result?.sensors?.cpu_temp_c === 42.5, 'linghu_info state failed: ' + JSON.stringify(st).slice(0, 200));
+
+  // config：依赖检查通过 → 走 mock
+  const cf = await tools.linghu_config.execute({ action: 'tdp.set', params: { stapm_mw: 10000, fast_mw: 15000, slow_mw: 12000 } }, {});
+  ok(cf.ok === true && cf.result?.echoed === 'tdp.set', 'linghu_config tdp.set failed: ' + JSON.stringify(cf).slice(0, 200));
+
+  // test: doctor
+  const doc = await tools.linghu_test.execute({ action: 'doctor' }, {});
+  ok(doc.reachable === true && Array.isArray(doc.missingDeps) && doc.missingDeps.length === 0, 'doctor failed: ' + JSON.stringify(doc).slice(0, 300));
+
+  // 通用调用保留
+  const raw = await tools.linghu.execute({ method: 'sensors.get' }, {});
+  ok(raw.ok === true, 'raw linghu method failed');
+
+  // connect status：mock 上可达；本机 DMI 检测给出布尔
+  const cs = await tools.linghu_connect.execute({ action: 'status' }, {});
+  ok(cs.reachable === true && typeof cs.local?.isLinglong === 'boolean' && cs.remoteIsLinglong === true, 'connect status: ' + JSON.stringify(cs).slice(0, 300));
+
+  // connect set → 写配置；再 clear
+  const setr = await tools.linghu_connect.execute({ action: 'set', transport: 'tcp', host: '10.1.2.3', port: 7777 }, {});
+  ok(setr.ok === true && setr.target === 'tcp:10.1.2.3:7777', 'connect set tcp failed');
+  const cfg = JSON.parse(readFileSync(join(work, '.config/linghu/connection.json'), 'utf8'));
+  ok(cfg.transport === 'tcp' && cfg.host === '10.1.2.3' && cfg.port === 7777, 'connection.json content wrong: ' + JSON.stringify(cfg));
+  const setssh = await tools.linghu_connect.execute({ action: 'set', transport: 'ssh', host: 'dev.lan', user: 'kix', identityFile: '/tmp/key' }, {});
+  ok(setssh.ok === true && setssh.target.startsWith('ssh:kix@dev.lan'), 'connect set ssh failed');
+  const cleared = await tools.linghu_connect.execute({ action: 'clear' }, {});
+  ok(cleared.ok === true && !existsSync(join(work, '.config/linghu/connection.json')), 'connect clear failed');
+
+  // install
   const nixos = await tools.linghu_install.execute({ target: 'nixos' }, {});
-  if (!nixos.snippet?.includes('kix.linghud')) fail('nixos snippet');
-  const generic = await tools.linghu_install.execute({ target: 'generic' }, {});
-  if (!Array.isArray(generic.steps) || generic.steps.length < 3) fail('generic steps');
+  ok(typeof nixos.snippet === 'string' && nixos.snippet.includes('nixosModules.linghu'), 'nixos snippet');
+  const appimg = await tools.linghu_install.execute({ target: 'appimage' }, {});
+  ok(Array.isArray(appimg.steps) && appimg.steps.join(' ').includes('--install-service'), 'appimage steps');
 
-  // 连不上 linghud 时必须明确报错（不静默通过）
+  // assistant 不可达时必须明确报错（不静默通过）
+  const as = await tools.linghu_assistant.execute({ action: 'health' }, {});
+  ok(as.ok === false && as.error, 'assistant down should return ok:false');
+
+  // 技能
+  const list = await provider.list();
+  ok(list.length === 1 && list[0].name === 'linghu', 'skill list');
+  const def = await provider.get(list[0]);
+  ok(def.content.includes('linghu_config') && def.content.includes('linghu_connect'), 'skill content');
+
+  // 连不上 linghud 时必须明确报错
   process.env.LINGHUD_SOCKET = join(work, 'no-such.sock');
   const down = await tools.linghu.execute({ method: 'state.get' }, {});
-  if (down.ok !== false || !down.error) fail('down daemon should return ok:false');
-
-  const lld = process.env.LINGHUD_BIN;
-  if (lld) {
-    const sock = join(work, 's.sock');
-    const daemon = spawn(lld, [], { env: { ...process.env, LINGHUD_SOCKET: sock, LINGHUD_STATE: join(work, 'state'), LINGHUD_DRYRUN: '1' }, stdio: 'ignore' });
-    process.env.LINGHUD_SOCKET = sock;
-    for (let i = 0; i < 50; i++) { try { const r = await tools.linghu.execute({ method: 'deps.get' }, {}); if (r.ok) break; } catch {} await sleep(100); }
-    const st = await tools.linghu.execute({ method: 'state.get' }, {});
-    if (!st.ok || typeof st.result?.sensors !== 'object') fail('state.get via daemon');
-    try { daemon.kill('SIGTERM'); } catch {}
-  }
-  console.log(failed ? 'DSH-PLUGIN: FAIL' : 'DSH-PLUGIN: OK');
+  ok(down.ok === false && down.error, 'down daemon should return ok:false');
+  const downInfo = await tools.linghu_info.execute({ query: 'state' }, {});
+  ok(downInfo.ok === false && downInfo.error, 'down info should return ok:false');
 } catch (e) {
-  console.error('error:', e?.stack || e);
-  failed = true;
+  fail('exception: ' + (e?.stack ?? e));
 } finally {
+  server.close();
   rmSync(work, { recursive: true, force: true });
-  process.exit(failed ? 1 : 0);
 }
+if (failed) process.exit(1);
+console.log('smoke ok');

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "玲狐",
-    "description": "通过共用服务 linghud 读取传感器，控制 TDP、风扇、指示灯、触控板与功耗模式；执行前检查所需依赖并明确报告缺失项。",
+    "title": "玲狐（Linglong Host 控制）",
+    "description": "通过共享的 linghud 服务控制口袋玲珑：与 linghu-qt 页面一一对应的信息 / 配置 / 测试三类工具、玲狐小姐本地助手、本机或远程连接（unix socket / TCP / ssh 隧道），并内嵌使用技能。",
     "detail": "docs/DETAIL.md"
   }
 }

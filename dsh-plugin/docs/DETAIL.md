@@ -1,19 +1,39 @@
-# Linghu — Linglong host control
+# 玲狐（Linghu）— DSH 插件
 
-Provides the `linglong` tool, which talks to the shared `linghud` service over
-the JSON-lines socket: UNIX `/run/linghud.sock` (override `$LINGHUD_SOCKET`) by default, or TCP for remote testing
-(env `LINGHUD_ADDR=host:port` or file `~/.config/linghud/addr` containing `host:port`; linghud side enables it with `$LINGHUD_TCP=host:port`).
+通过共享的 `linghud` 守护进程（JSON-lines，unix socket `/run/linghud.sock` 或 TCP）控制口袋玲珑（Linglong Host）。
 
-Also registers `linghu_install` (target `nixos` | `generic`): returns installation instructions
-(NixOS flake module snippet / linghu-suite folder + systemd unit).
+## 工具
 
-Methods: `deps.get`, `state.get`, `sensors.get`, `fan.set`, `led.set`,
-`touchpad.set`, `tdp.get`, `tdp.set`, `mode.get`/`mode.set`,
-`style.set`, `profiles.get`/`profile.set`, `policy.apply`.
+与 `linghu-qt` 的页面一一对应，分三类：
 
-Before invoking a hardware method the plugin queries `deps.get` and refuses with
-an explicit `missing dependencies` result when a dependency for that feature is
-not satisfied. No silent pass-through.
+| 工具 | 类别 | 覆盖 |
+|---|---|---|
+| `linghu_info` | 信息收集展示 | `state` / `sensors` / `sysinfo` / `deps` / `mode` / `profiles` / `tdp` / `gpu` / `vdisplay` / `sunshine` / `hotspot` / `btkeyboard` / `touchpad` / `events` |
+| `linghu_config` | 功能配置 | `mode.set` / `style.set` / `profile.set` / `tdp.set` / `fan.set` / `led.set` / `touchpad.set` / `vdisplay.set` / `hotspot.start|stop` / `btkeyboard.set` / `gpu.set|apply` / `policy.apply` / `events.set` |
+| `linghu_test` | 运行测试 | `doctor` / `calibrate.*` / `gpu.verify*` / `power.probe*` / `events.simulate` |
+| `linghu_assistant` | 玲狐小姐 | 本地 llama-server（OpenAI 兼容，默认 `http://127.0.0.1:8080`）：`health` / `models` / `chat` |
+| `linghu_connect` | 连接 | 玲珑检测（DMI `ARB33P`）+ 连接配置：本机 socket / 远程 TCP / 远程 ssh 隧道 |
+| `linghu_install` | 安装 | `nixos` / `appimage` / `generic` 说明（不改系统） |
+| `linghu` | 底层 | 任意 linghud 方法（向下兼容） |
 
-Limits: requires a running linghud (root) and the host hardware; all real
-hardware access happens in linghud, not in this plugin.
+调用硬件方法前，插件先查 `deps.get`；依赖不满足时返回 `{ok:false, error:"missing dependencies", missing:[…]}`，不静默通过。
+
+## 连接（玲珑检测与远程）
+
+- 优先级：环境变量 `LINGHUD_ADDR` / `LINGHUD_TCP` → `~/.config/linghu/connection.json` → `~/.config/linghud/addr` → `LINGHUD_SOCKET` → `/run/linghud.sock`。
+- 本机不是玲珑（`/sys/class/dmi/id/{product_name,board_name}` 不是 `ARB33P`）时，用 `linghu_connect action="set"` 配远程：
+  - **端口**：`transport="tcp" host=<ip> port=<port>`；对端 linghud 打开 TCP（NixOS：`services.linghu.testTcp = "0.0.0.0:7777"`，或环境 `LINGHUD_TCP`；默认关闭）。
+  - **ssh**：`transport="ssh" host=<ip> user=<user> [port=22] [identityFile=<key>] [remoteSocket=/run/linghud.sock]`。
+    插件每次调用起 `ssh -N -L <本地 socket>:<远端 socket>`，走远端 unix socket。
+- `linghu_connect action="status"` 返回 `local.isLinglong`、`target`、`reachable`、`sysinfo` 与 `remoteIsLinglong`。
+
+## 内嵌技能
+
+`skills/linghu/SKILL.md`（skill 名 `linghu`）——插件通过 DSH 的 `skills.registerProvider` 注册。
+内容：连接配置、三类工具与参数、与 qt 页面对照、依赖缺失处理、安全边界。
+
+## 限制
+
+- 硬件访问全部在 `linghud`（root）；插件只做 JSON-line 客户端。
+- 需要外部命令：`nmcli`（热点）、`modprobe`（虚拟显示器）、`ffmpeg`（GPU 负载验证）、`ryzenadj`（TDP，AppImage 自带）。
+- `linghu_assistant` 直连 `LINGHU_ASSISTANT_URL`（默认本机 8080），不支持经 ssh 隧道转发。
