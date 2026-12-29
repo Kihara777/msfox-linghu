@@ -27,6 +27,11 @@ let
       mapfile -t a < "$DECL"
       exec llama-server "''${a[@]}"
     fi
+    # router 模式也扫模型目录（「本地模型」页下载的模型会出现在「模型」下拉）
+    MDO=/home/${hostUser}/.local/share/linghu/models
+    if [ -d "$MDO" ]; then
+      exec llama-server --models-preset ${assistantPresetFile} --models-dir "$MDO" --host 127.0.0.1 --port 8080
+    fi
     exec llama-server --models-preset ${assistantPresetFile} --host 127.0.0.1 --port 8080
   '';
   assistantPresetFile = pkgs.writeText "linghu-assistant-model-presets.ini" (builtins.replaceStrings

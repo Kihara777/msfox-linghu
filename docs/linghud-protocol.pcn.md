@@ -50,7 +50,8 @@
 | `sensors.subscribe` | `interval_ms`(≥100、既定 1000) | `{"subscribed":true,"interval_ms":N}`；以後 継続的 `{"event":"sensors","data":{...}}` 推送 |
 | `sensors.unsubscribe` | — | `{"ok":true}` |
 | `assistant.apply` | `args`（llama-server argv 配列；各項 ≤511 byte、改行 無） | `{"ok":true}`（`/var/lib/linghu/assistant/args` 書込＋`systemctl restart linghu-assistant` 実行；成功＝準備完了 非） |
-| `assistant.get` | — | `{configured, active, pid, args, running_args}`（`args`＝目標引数書類、`running_args`＝`/proc/<MainPID>/cmdline` 再読込） |
+| `assistant.get` | — | `{configured, declared, active, pid, args, declared_args, running_args}`（`args`＝実行時引数 書類、`declared_args`＝宣言的既定 `/etc/linghu/assistant/args`；`running_args`＝`/proc/<MainPID>/cmdline` 再読込） |
+| `assistant.reset` | — | `{"ok":true}`（`/var/lib/linghu/assistant/args` 削除 再起動：宣言的既定 或 `--models-preset` router 模式 戻） |
 | `shutdown` | — | `{"ok":true}`（終了；測試用） |
 
 ### sensors object

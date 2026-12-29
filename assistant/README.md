@@ -19,4 +19,4 @@ NixOS 模块同捆 SearXNG：`services.linghu.webSearch = true`（默认；`fals
 
 ## llama-server 参数的优先级
 
-运行时 `assistant.apply` 写 `/var/lib/linghu/assistant/args` 并 `systemctl restart linghu-assistant`，**优先**于声明式默认；声明式默认由 NixOS `services.linghu.assistantArgs` 写 `/etc/linghu/assistant/args`，只在没有运行时参数时使用；都没有则退回 `--models-preset` router 模式。「本地模型」页每次应用即时生效，不需要 nixos-rebuild。`assistant.get` 的 `declared` / `declared_args` 反映声明式默认是否存在；清除运行时覆盖（恢复默认）可删 `/var/lib/linghu/assistant/args` 后 `systemctl restart linghu-assistant`。
+运行时 `assistant.apply` 写 `/var/lib/linghu/assistant/args` 并 `systemctl restart linghu-assistant`，**优先**于声明式默认；声明式默认由 NixOS `services.linghu.assistantArgs` 写 `/etc/linghu/assistant/args`，只在没有运行时参数时使用；都没有则退回 `--models-preset` router 模式。「本地模型」页每次应用即时生效，不需要 nixos-rebuild。`assistant.get` 的 `declared` / `declared_args` 反映声明式默认是否存在；清除运行时覆盖（恢复默认）可调用 linghud 的 `assistant.reset`（删 `/var/lib/linghu/assistant/args` 并重启），或在「本地模型」页的「玲珑官方模型预设」tab 底部点「切回默认（model preset）」；也可以手动删 `/var/lib/linghu/assistant/args` 后 `systemctl restart linghu-assistant`。router 模式带 `--models-dir ~/.local/share/linghu/models`，因此「官方预设」下载到该目录的模型会出现在「模型」下拉里。

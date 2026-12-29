@@ -4823,6 +4823,41 @@ vStatus->setVisible(true);
                 QTimer::singleShot(400, btn, [btn]() { btn->click(); });
             }
         }
+        auto *resetRow = new QHBoxLayout;
+        resetRow->addStretch(1);
+        auto *resetBtn = new QPushButton(T("切回默认（model preset）"));
+        resetBtn->setAccessibleName(T("切回默认模型参数"));
+        resetBtn->setAutoDefault(false);
+        resetRow->addWidget(resetBtn);
+        dv->addLayout(resetRow);
+        QObject::connect(resetBtn, &QPushButton::clicked, [&]() {
+            const auto ans = QMessageBox::question(&win, T("切回默认"),
+                T("将清除运行时的模型参数并重启 llama-server（回到声明式默认或 model preset router 模式）。继续？"),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (ans != QMessageBox::Yes) return;
+            const QJsonObject r = callDaemon("assistant.reset");
+            if (!r.value("ok").toBool()) {
+                QMessageBox::warning(&win, T("切回默认"), T("切换失败：%1").arg(r.value("error").toString()));
+                return;
+            }
+            auto *rt = new QTimer(&win);
+            auto rtries = std::make_shared<int>(0);
+            auto rbusy = std::make_shared<bool>(false);
+            QObject::connect(rt, &QTimer::timeout, &win, [&, rt, rtries, rbusy]() {
+                if (++(*rtries) > 30) { rt->stop(); rt->deleteLater(); return; }
+                if (*rbusy) return;
+                *rbusy = true;
+                const QJsonObject g = callDaemon("assistant.get");
+                const QJsonObject res = g.value("result").toObject();
+                *rbusy = false;
+                if (res.value("active").toString() == QStringLiteral("active") && !res.value("configured").toBool()) {
+                    rt->stop();
+                    rt->deleteLater();
+                    QMessageBox::information(&win, T("切回默认"), T("已切回默认（model preset router）。"));
+                }
+            });
+            rt->start(2000);
+        });
         return dlg;
     };
     auto showModelManager = [&] {

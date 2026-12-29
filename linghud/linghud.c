@@ -2403,6 +2403,31 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     return;
   }
 
+  if (strcmp(method, "assistant.reset") == 0) {
+    /* 清掉运行时参数覆盖：有声明式默认则回到它，否则回到 --models-preset router 模式 */
+    if (unlink(ASSISTANT_ARGS_FILE) != 0 && errno != ENOENT) {
+      char e[300], eb[400], body[440];
+      snprintf(e, sizeof e, "删除 %s 失败：%s", ASSISTANT_ARGS_FILE, strerror(errno));
+      json_escape_str(eb, sizeof eb, e);
+      snprintf(body, sizeof body, "\"%s\"", eb);
+      reply(out, outlen, id, false, body);
+      return;
+    }
+    char *st[] = {"systemctl", "restart", "linghu-assistant", NULL};
+    char so[256];
+    int rc = run_capture(st, so, sizeof so);
+    if (rc != 0) {
+      char e[400], eb[500], body[540];
+      snprintf(e, sizeof e, "systemctl restart linghu-assistant 失败 rc=%d %s", rc, so);
+      json_escape_str(eb, sizeof eb, e);
+      snprintf(body, sizeof body, "\"%s\"", eb);
+      reply(out, outlen, id, false, body);
+      return;
+    }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
   if (strcmp(method, "assistant.get") == 0) {
     char args[128][512]; int n = 0;
     int configured = assistant_args_read(args, 128, &n) == 0 && n > 0;

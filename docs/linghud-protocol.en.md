@@ -50,7 +50,8 @@ NaN in numbers is output as JSON `null`.
 | `sensors.subscribe` | `interval_ms`(≥100, default 1000) | `{"subscribed":true,"interval_ms":N}`; afterwards it continuously pushes `{"event":"sensors","data":{...}}` |
 | `sensors.unsubscribe` | — | `{"ok":true}` |
 | `assistant.apply` | `args` (llama-server argv array; each entry <=511 bytes, no newlines) | `{"ok":true}` (writes `/var/lib/linghu/assistant/args` and runs `systemctl restart linghu-assistant`; success is not readiness) |
-| `assistant.get` | — | `{configured, active, pid, args, running_args}` (`args` = target args file; `running_args` = `/proc/<MainPID>/cmdline` readback) |
+| `assistant.get` | — | `{configured, declared, active, pid, args, declared_args, running_args}` (`args` = runtime args file, `declared_args` = declarative default `/etc/linghu/assistant/args`; `running_args` = `/proc/<MainPID>/cmdline` readback) |
+| `assistant.reset` | — | `{"ok":true}` (delete `/var/lib/linghu/assistant/args` and restart: falls back to the declarative default or the `--models-preset` router mode) |
 | `shutdown` | — | `{"ok":true}` (exit; for testing) |
 
 ### sensors Object
