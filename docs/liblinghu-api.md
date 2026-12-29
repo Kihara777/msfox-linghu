@@ -62,4 +62,4 @@ bool ll_feature_available(const char *feature);  /* sensors|tdp|ec|fan|led|touch
 ```
 
 实测（玲珑，sudo）：`sensors cpu=47.5C gpu=43.0C cpuW=4.65 gpuW=20.06 fan=4626 rpm ac=1 bat=2.73A 76%`；
-`tdp stapm=28000 fast=34000 slow=30000 mW`；依赖 9 项全 ok；宿主机上 `ryzen_smu`/`ryzenadj`/`/dev/port`/`root` MISSING。
+`tdp stapm=28000 fast=34000 slow=30000 mW`；依赖 13 项全 ok；宿主机上 `ryzen_smu`/`ryzenadj`/`/dev/port`/`root` MISSING。
