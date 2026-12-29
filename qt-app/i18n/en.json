@@ -688,5 +688,11 @@
   "平均速度按累计输出词元数除以已统计各轮总用时计算，包含等待时间。这里展示的是会话速度，不是模型跑分。": "Average speed is total output tokens divided by the measured generation time of recorded turns, including wait time. This is session speed, not a model benchmark.",
   "会话统计，当前窗口 %1 / %2，累计处理 %3，%4 轮，%5 步，生成速度 %6，缓存命中率 %7，查看详情": "Session statistics, window %1 / %2, processed %3, %4 turns, %5 steps, speed %6, cache hit %7, view details",
   "生成 %1": "Gen %1",
-  "缓存命中 %1": "Cache hit %1"
+  "缓存命中 %1": "Cache hit %1",
+  "管理": "Manage",
+  "管理会话": "Manage session",
+  "导出将包含标题和 %1 组问答文本（纯文本），不含统计、工具、配置。\n文件可能含私人信息，请保存到可信位置。": "Export includes the title and %1 Q&A pairs (plain text), without statistics, tools, or settings.\nThe file may contain private information; save it in a trusted location.",
+  "历史已压缩：只能导出现存内容。": "History was compressed: only the content that still exists can be exported.",
+  "将导入：%1\n标题：%2\n问答组：%3\n仅导入标题与问答文本，不含统计、工具与设置。": "Import: %1\nTitle: %2\nQ&A pairs: %3\nOnly the title and Q&A text are imported; no statistics, tools, or settings.",
+  "确认导入为副本？": "Import as a copy?"
 }

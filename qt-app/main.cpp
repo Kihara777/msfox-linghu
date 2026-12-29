@@ -2162,6 +2162,7 @@ int main(int argc, char **argv)
     bool lmAutotest = false;
     bool sessionManagerFlag = false;
     bool statsDetailFlag = false;
+    QString importSessionPath;
     bool webSelftest = false;
     QString catalogDump;
     for (int i = 1; i < argc; ++i) {
@@ -2190,6 +2191,7 @@ int main(int argc, char **argv)
         else if (a == "--lm-autotest") lmAutotest = true;
         else if (a == "--session-manager") sessionManagerFlag = true;
         else if (a == "--stats-detail") statsDetailFlag = true;
+        else if (a == "--import-session" && i + 1 < argc) importSessionPath = QString::fromLocal8Bit(argv[++i]);
         else if (a == "--web-selftest") webSelftest = true;
         else if (a == "--catalog-dump" && i + 1 < argc) catalogDump = QString::fromLocal8Bit(argv[++i]);
     }
@@ -3823,6 +3825,7 @@ vStatus->setVisible(true);
     QString assistSessionId;
     QString assistSessionTitleText;
     bool assistTitleManual = false;
+    QString assistLastTitleTurn;
     QProcess *assistActiveProc = nullptr;
     int assistState = 0;   // 0 检查中 / 1 就绪 / 2 未就绪 / 3 思考中 / 4 错误
     QString lastAssistReply;
@@ -4023,6 +4026,7 @@ vStatus->setVisible(true);
                       {QStringLiteral("role"), assistMode->currentText()},
                       {QStringLiteral("title"), assistSessionTitleText.isEmpty() ? T("新对话") : assistSessionTitleText},
                       {QStringLiteral("titleMode"), assistTitleManual ? QStringLiteral("manual") : QStringLiteral("auto")}};
+        if (!assistLastTitleTurn.isEmpty()) o.insert(QStringLiteral("lastTitleTurn"), assistLastTitleTurn);
         if (!assistGoal.isEmpty()) o.insert(QStringLiteral("goal"), assistGoal);
         QFile f(assistantSessionsDir() + QLatin1Char('/') + assistSessionId + QStringLiteral(".json"));
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -4044,6 +4048,7 @@ vStatus->setVisible(true);
         const QString model = o.value(QStringLiteral("model")).toString();
         assistSessionTitleText = o.value(QStringLiteral("title")).toString();
         assistTitleManual = o.value(QStringLiteral("titleMode")).toString() != QStringLiteral("auto");
+        assistLastTitleTurn = o.value(QStringLiteral("lastTitleTurn")).toString();
         if (!role.isEmpty()) {
             const QSignalBlocker b(assistMode);
             const int ri = assistMode->findText(role);
@@ -4180,6 +4185,7 @@ vStatus->setVisible(true);
         assistHistory = QJsonArray();
         assistSessionTitleText.clear();
         assistTitleManual = false;
+        assistLastTitleTurn.clear();
         assistGoal = QJsonObject();
         refreshGoalCard();
         lastAssistReply.clear();
@@ -4911,7 +4917,13 @@ vStatus->setVisible(true);
                                                                      {QStringLiteral("window"), turnWindowUsed}});
                 assistHistory.append(finalMsg);
                 lastAssistReply = content;
-                if (!assistTitleManual) assistSessionTitleText = assistantSessionTitle(assistHistory);
+                {
+                    const QString turnId = QString::number(turnStartMs);
+                    if (!assistTitleManual && assistLastTitleTurn != turnId) {
+                        assistSessionTitleText = assistantSessionTitle(assistHistory);
+                        assistLastTitleTurn = turnId;
+                    }
+                }
                 saveSession();
                 if (pendingRow) {
                     pendingRow->setText(content);
@@ -5361,6 +5373,7 @@ vStatus->setVisible(true);
         if (!lastAssistReply.isEmpty()) QGuiApplication::clipboard()->setText(lastAssistReply);
     });
     QObject::connect(assistClear, &QPushButton::clicked, [&] { newSession(); updateWelcome(); });
+    std::function<void(const QString &)> assistImportFromPath;
     auto openSessionManager = [&]() {
         QEventLoop loop;
         QWidget *dlg = new QWidget(&win);
@@ -5458,25 +5471,34 @@ vStatus->setVisible(true);
                 int turns = 0;
                 for (const QJsonValue &hv : h) {
                     const QJsonObject ho = hv.toObject();
-                    if (ho.value(QStringLiteral("role")).toString() == QStringLiteral("assistant") && ho.contains(QStringLiteral("stats"))) ++turns;
+                    if (ho.value(QStringLiteral("role")).toString() == QStringLiteral("assistant") && !ho.contains(QStringLiteral("tool_calls"))) ++turns;
                 }
                 auto *item = new QListWidgetItem(list);
                 auto *w = new QWidget;
                 auto *hl = new QHBoxLayout(w);
                 hl->setContentsMargins(6, 4, 6, 4);
                 hl->setSpacing(8);
+                const bool narrowRow = panelW < 560;
                 auto *tb = new QPushButton((id == assistSessionId ? T("当前") + QStringLiteral(" · ") : QString()) + title);
                 tb->setFlat(true); tb->setAutoDefault(false);
                 tb->setStyleSheet(QStringLiteral("text-align: left; border: none; background: transparent; color: %1; font-weight: 600;").arg(Tok::qs(Tok::TextPrimary)));
-                hl->addWidget(tb, 1);
                 auto *meta = new QLabel(QStringLiteral("%1 %2 · %3").arg(turns).arg(T("轮")).arg(manual ? T("手动标题") : T("自动标题")));
                 meta->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
-                hl->addWidget(meta);
+                if (narrowRow) {
+                    auto *nl = new QVBoxLayout;
+                    nl->setSpacing(2);
+                    nl->addWidget(tb);
+                    nl->addWidget(meta);
+                    hl->addLayout(nl, 1);
+                } else {
+                    hl->addWidget(tb, 1);
+                    hl->addWidget(meta);
+                }
                 if (!archived) {
                     auto *rb = new QPushButton(T("重命名"));
                     auto *eb = new QPushButton(T("导出"));
                     auto *ab = new QPushButton(T("归档"));
-                    for (QPushButton *b : {rb, eb, ab}) { b->setAutoDefault(false); hl->addWidget(b); }
+                    for (QPushButton *b : {rb, eb, ab}) b->setAutoDefault(false);
                     QObject::connect(rb, &QPushButton::clicked, [&, id, title]() {
                         bool ok = false;
                         const QString nt = QInputDialog::getText(dlg, T("重命名"), T("会话标题"), QLineEdit::Normal, title, &ok).trimmed().left(80);
@@ -5511,6 +5533,15 @@ vStatus->setVisible(true);
                                         {QStringLiteral("title"), so.value(QStringLiteral("title")).toString()},
                                         {QStringLiteral("titleMode"), so.value(QStringLiteral("titleMode")).toString()},
                                         {QStringLiteral("messages"), msgs}};
+                        bool compressed = false;
+                        for (const QJsonValue &hv : h) {
+                            const QJsonObject ho = hv.toObject();
+                            if (ho.value(QStringLiteral("role")).toString() == QStringLiteral("user") &&
+                                ho.value(QStringLiteral("content")).toString().startsWith(T("[此前对话摘要] "))) compressed = true;
+                        }
+                        QString risk = T("导出将包含标题和 %1 组问答文本（纯文本），不含统计、工具、配置。\n文件可能含私人信息，请保存到可信位置。").arg(msgs.size());
+                        if (compressed) risk += QStringLiteral("\n") + T("历史已压缩：只能导出现存内容。");
+                        if (QMessageBox::question(dlg, T("导出会话"), risk, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
                         const QString path = QFileDialog::getSaveFileName(dlg, T("导出会话"), QDir::homePath() + QStringLiteral("/linghu-session.json"), T("JSON 文件 (*.json)"));
                         if (path.isEmpty()) return;
                         QSaveFile sf(path);
@@ -5527,6 +5558,40 @@ vStatus->setVisible(true);
                         if (id == assistSessionId) newSession();
                         reload();
                     });
+                    if (narrowRow) {
+                        auto *mb = new QPushButton(T("管理"));
+                        mb->setAutoDefault(false);
+                        mb->setAccessibleName(T("管理会话"));
+                        hl->addWidget(mb);
+                        QObject::connect(mb, &QPushButton::clicked, [&, id, title, rb, eb, ab, dlg]() {
+                            QDialog md(dlg);
+                            md.setWindowTitle(T("管理会话"));
+                            auto *mv2 = new QVBoxLayout(&md);
+                            mv2->setContentsMargins(20, 16, 20, 16);
+                            mv2->setSpacing(10);
+                            auto *tl = new QLabel(title);
+                            tl->setWordWrap(true);
+                            mv2->addWidget(tl);
+                            auto *bRename = new QPushButton(T("重命名"));
+                            auto *bExport = new QPushButton(T("导出"));
+                            auto *bArchive = new QPushButton(T("归档"));
+                            auto *bBack = new QPushButton(T("返回"));
+                            for (QPushButton *b : {bRename, bExport, bArchive, bBack}) { b->setAutoDefault(false); mv2->addWidget(b); }
+                            int act = 0;
+                            QObject::connect(bRename, &QPushButton::clicked, [&]() { act = 1; md.accept(); });
+                            QObject::connect(bExport, &QPushButton::clicked, [&]() { act = 2; md.accept(); });
+                            QObject::connect(bArchive, &QPushButton::clicked, [&]() { act = 3; md.accept(); });
+                            QObject::connect(bBack, &QPushButton::clicked, &md, &QDialog::reject);
+                            md.exec();
+                            if (act == 1) rb->click();
+                            else if (act == 2) eb->click();
+                            else if (act == 3) ab->click();
+                        });
+                    } else {
+                        hl->addWidget(rb);
+                        hl->addWidget(eb);
+                        hl->addWidget(ab);
+                    }
                 } else {
                     auto *restoreBtn = new QPushButton(T("恢复"));
                     restoreBtn->setAutoDefault(false);
@@ -5556,8 +5621,7 @@ vStatus->setVisible(true);
         QObject::connect(recentBtn, &QPushButton::clicked, [&]() { showArchived = false; recentBtn->setChecked(true); archivedBtn->setChecked(false); reload(); });
         QObject::connect(archivedBtn, &QPushButton::clicked, [&]() { showArchived = true; archivedBtn->setChecked(true); recentBtn->setChecked(false); reload(); });
         QObject::connect(backBtn, &QPushButton::clicked, [&]() { closePanel(); });
-        QObject::connect(importBtn, &QPushButton::clicked, [&]() {
-            const QString path = QFileDialog::getOpenFileName(dlg, T("导入会话"), QDir::homePath(), T("JSON 文件 (*.json)"));
+        auto importFromPath = [&](const QString &path) {
             if (path.isEmpty()) return;
             QFile f(path);
             if (!f.open(QIODevice::ReadOnly)) { QMessageBox::warning(dlg, T("会话管理"), T("导入失败：%1").arg(f.errorString())); return; }
@@ -5573,26 +5637,38 @@ vStatus->setVisible(true);
             const QJsonArray msgs = o.value(QStringLiteral("messages")).toArray();
             if (msgs.size() > 1000) { QMessageBox::warning(dlg, T("会话管理"), T("导入失败：%1").arg(T("格式或版本不支持"))); return; }
             QJsonArray h;
+            int pairs = 0;
             for (const QJsonValue &mvv : msgs) {
                 const QJsonArray pair = mvv.toArray();
                 if (pair.size() < 2) continue;
                 h.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), pair.at(0).toString()}});
                 h.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), pair.at(1).toString()}});
+                ++pairs;
             }
             QString title = o.value(QStringLiteral("title")).toString().trimmed().left(80);
             if (title.isEmpty()) title = T("导入会话");
+            const QString preview = T("将导入：%1\n标题：%2\n问答组：%3\n仅导入标题与问答文本，不含统计、工具与设置。")
+                .arg(QFileInfo(path).fileName(), title).arg(pairs) + QStringLiteral("\n\n") + T("确认导入为副本？");
+            if (QMessageBox::question(dlg, T("导入会话"), preview, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
             const QString id = QString::number(QDateTime::currentMSecsSinceEpoch());
             QJsonObject no{{QStringLiteral("version"), 1}, {QStringLiteral("history"), h}, {QStringLiteral("model"), QString()},
                            {QStringLiteral("role"), T("自由对话")}, {QStringLiteral("title"), title},
                            {QStringLiteral("titleMode"), o.value(QStringLiteral("titleMode")).toString() == QStringLiteral("auto") ? QStringLiteral("auto") : QStringLiteral("manual")},
                            {QStringLiteral("archived"), false}};
-            QFile nf(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
-            if (!nf.open(QIODevice::WriteOnly | QIODevice::Truncate)) { QMessageBox::warning(dlg, T("会话管理"), T("导入失败：%1").arg(nf.errorString())); return; }
-            nf.write(QJsonDocument(no).toJson(QJsonDocument::Compact)); nf.close();
+            QSaveFile nf(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
+            if (!nf.open(QIODevice::WriteOnly)) { QMessageBox::warning(dlg, T("会话管理"), T("导入失败：%1").arg(nf.errorString())); return; }
+            const QByteArray bytes = QJsonDocument(no).toJson(QJsonDocument::Compact);
+            if (nf.write(bytes) != bytes.size() || !nf.commit()) { QMessageBox::warning(dlg, T("会话管理"), T("导入失败：%1").arg(nf.errorString())); return; }
             QMessageBox::information(dlg, T("会话管理"), T("已导入副本。"));
             reload();
+        };
+        assistImportFromPath = importFromPath;
+        QObject::connect(importBtn, &QPushButton::clicked, [&]() {
+            const QString path = QFileDialog::getOpenFileName(dlg, T("导入会话"), QDir::homePath(), T("JSON 文件 (*.json)"));
+            if (!path.isEmpty()) importFromPath(path);
         });
         loop.exec();
+        assistImportFromPath = nullptr;
     };
     QObject::connect(assistSessionBtn, &QPushButton::clicked, [&]() { openSessionManager(); });
     QObject::connect(assistMode, &QComboBox::currentTextChanged, [&](const QString &) { updateWelcome(); });
@@ -5637,6 +5713,10 @@ vStatus->setVisible(true);
     }
     if (statsDetailFlag) {
         QTimer::singleShot(2500, &win, [&]() { if (assistStatsBtn->isEnabled()) assistStatsBtn->click(); });
+    }
+    if (!importSessionPath.isEmpty()) {
+        if (!sessionManagerFlag) QTimer::singleShot(2500, &win, [&]() { openSessionManager(); });
+        QTimer::singleShot(4000, &win, [&]() { if (assistImportFromPath) assistImportFromPath(importSessionPath); });
     }
     if (!assistAsk.isEmpty()) {
         QTimer::singleShot(4000, &win, [&] {
