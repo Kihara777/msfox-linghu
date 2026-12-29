@@ -678,5 +678,15 @@
   "文件超过 1 MiB": "File exceeds 1 MiB",
   "不是合法 JSON": "Not valid JSON",
   "格式或版本不支持": "Unsupported format or version",
-  "JSON 文件 (*.json)": "JSON files (*.json)"
+  "JSON 文件 (*.json)": "JSON files (*.json)",
+  "当前窗口（词元）": "Current window (tokens)",
+  "累计处理（词元）": "Processed (tokens)",
+  "总轮数 / 总步数": "Turns / Steps",
+  "平均生成速度": "Average speed",
+  "缓存命中": "Cache hit",
+  "窗口已用取最近一次请求的 prompt_tokens + completion_tokens。": "Window used is the latest request's prompt_tokens + completion_tokens.",
+  "平均速度按累计输出词元数除以已统计各轮总用时计算，包含等待时间。这里展示的是会话速度，不是模型跑分。": "Average speed is total output tokens divided by the measured generation time of recorded turns, including wait time. This is session speed, not a model benchmark.",
+  "会话统计，当前窗口 %1 / %2，累计处理 %3，%4 轮，%5 步，生成速度 %6，缓存命中率 %7，查看详情": "Session statistics, window %1 / %2, processed %3, %4 turns, %5 steps, speed %6, cache hit %7, view details",
+  "生成 %1": "Gen %1",
+  "缓存命中 %1": "Cache hit %1"
 }

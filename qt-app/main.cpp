@@ -4,6 +4,8 @@
 #include <QApplication>
 #include "tokens.h"
 #include <QDialog>
+#include <QFormLayout>
+#include <QFontMetrics>
 #include <QEventLoop>
 #include <QInputDialog>
 #include <QFileDialog>
@@ -2159,6 +2161,7 @@ int main(int argc, char **argv)
     int lmTab = -1;
     bool lmAutotest = false;
     bool sessionManagerFlag = false;
+    bool statsDetailFlag = false;
     bool webSelftest = false;
     QString catalogDump;
     for (int i = 1; i < argc; ++i) {
@@ -2186,6 +2189,7 @@ int main(int argc, char **argv)
         else if (a == "--lm-tab" && i + 1 < argc) lmTab = QString::fromLocal8Bit(argv[++i]).toInt();
         else if (a == "--lm-autotest") lmAutotest = true;
         else if (a == "--session-manager") sessionManagerFlag = true;
+        else if (a == "--stats-detail") statsDetailFlag = true;
         else if (a == "--web-selftest") webSelftest = true;
         else if (a == "--catalog-dump" && i + 1 < argc) catalogDump = QString::fromLocal8Bit(argv[++i]);
     }
@@ -3213,11 +3217,24 @@ vStatus->setVisible(true);
     inputCardLay->addWidget(assistInputEdit);
     auto *inputFoot = new QHBoxLayout;
     inputFoot->setSpacing(8);
-    auto *assistStatsLabel = new QLabel;
-    assistStatsLabel->setAccessibleName(T("会话统计"));
-    assistStatsLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
-    inputFoot->addWidget(assistStatsLabel);
-    inputFoot->addStretch(1);
+    struct AssistStatsData {
+        int turns = 0, steps = 0, cachedTurns = 0;
+        double prompt = 0, completion = 0, genMs = 0, genN = 0, cached = 0;
+        int windowUsed = 0;
+    };
+    auto statsData = std::make_shared<AssistStatsData>();
+    auto statsNarrow = std::make_shared<bool>(win.width() < 900);
+    std::function<void()> refreshSessionStatsLater;
+    auto *assistStatsBtn = new QPushButton;
+    assistStatsBtn->setObjectName(QStringLiteral("statsBtn"));
+    assistStatsBtn->setFlat(true);
+    assistStatsBtn->setAutoDefault(false);
+    assistStatsBtn->setMinimumHeight(44);
+    assistStatsBtn->setEnabled(false);
+    assistStatsBtn->setAccessibleName(T("会话统计"));
+    assistStatsBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    assistStatsBtn->setStyleSheet(QStringLiteral("QPushButton#statsBtn { text-align: left; border: none; background: transparent; padding: 0; color: %1; } QPushButton#statsBtn:focus { border: 1px solid %2; border-radius: 6px; }").arg(Tok::qs(Tok::TextMuted), Tok::qs(Tok::FocusRing)));
+    inputFoot->addWidget(assistStatsBtn, 1);
     auto *assistSend = new QPushButton(T("发送"));
     assistSend->setObjectName(QStringLiteral("assistSend"));
     assistSend->setAccessibleName(T("发送消息"));
@@ -3573,7 +3590,7 @@ vStatus->setVisible(true);
         auto kbdNarrow = std::make_shared<bool>((win.width() - (navCollapsed ? 56 : 200)) < 680);
         applyKbdLayout(*kbdNarrow);
         QTimer *autoNav = new QTimer(&win);
-        QObject::connect(autoNav, &QTimer::timeout, &win, [&, navLastNarrow, perfNarrow, homeNarrow, kbdNarrow] {
+        QObject::connect(autoNav, &QTimer::timeout, &win, [&, navLastNarrow, perfNarrow, homeNarrow, kbdNarrow, statsNarrow] {
             syncStackSize();
             const bool narrow = win.width() < 900;
             if (narrow != *navLastNarrow) {
@@ -3592,6 +3609,11 @@ vStatus->setVisible(true);
             if (pn != *kbdNarrow) {
                 *kbdNarrow = pn;
                 applyKbdLayout(pn);
+            }
+            const bool sn = (win.width() - (navCollapsed ? 56 : 200)) < 560;
+            if (sn != *statsNarrow) {
+                *statsNarrow = sn;
+                if (refreshSessionStatsLater) refreshSessionStatsLater();
             }
         });
         autoNav->start(400);
@@ -3662,39 +3684,126 @@ vStatus->setVisible(true);
         return QLocale().toString(n);
     };
     auto refreshSessionStats = [&]() {
-        int turns = 0, steps = 0, cachedTurns = 0;
-        double prompt = 0, completion = 0, genMs = 0, genN = 0, cached = 0;
-        int windowUsed = 0;
+        AssistStatsData d;
         for (const QJsonValue &v : assistHistory) {
             const QJsonObject mm2 = v.toObject();
             if (mm2.value(QStringLiteral("role")).toString() != QStringLiteral("assistant")) continue;
             const QJsonObject st = mm2.value(QStringLiteral("stats")).toObject();
             if (st.isEmpty()) continue;
-            ++turns;
-            steps += st.value(QStringLiteral("steps")).toInt();
-            prompt += st.value(QStringLiteral("prompt")).toDouble();
-            completion += st.value(QStringLiteral("completion")).toDouble();
-            if (st.contains(QStringLiteral("cached"))) { cached += st.value(QStringLiteral("cached")).toDouble(); ++cachedTurns; }
-            genMs += st.value(QStringLiteral("gen_ms")).toDouble();
-            genN += st.value(QStringLiteral("gen_n")).toDouble();
-            if (st.contains(QStringLiteral("window"))) windowUsed = st.value(QStringLiteral("window")).toInt();
+            ++d.turns;
+            d.steps += st.value(QStringLiteral("steps")).toInt();
+            d.prompt += st.value(QStringLiteral("prompt")).toDouble();
+            d.completion += st.value(QStringLiteral("completion")).toDouble();
+            if (st.contains(QStringLiteral("cached"))) { d.cached += st.value(QStringLiteral("cached")).toDouble(); ++d.cachedTurns; }
+            d.genMs += st.value(QStringLiteral("gen_ms")).toDouble();
+            d.genN += st.value(QStringLiteral("gen_n")).toDouble();
+            if (st.contains(QStringLiteral("window"))) d.windowUsed = st.value(QStringLiteral("window")).toInt();
         }
-        if (turns <= 0) { assistStatsLabel->setText(QString()); return; }
+        *statsData = d;
         const QString dash = QStringLiteral("—");
-        QStringList parts;
-        if (assistCtxLimit > 0)
-            parts << (windowUsed > 0 ? T("窗口 %1 / %2").arg(QLocale().toString(windowUsed), fmtCtxNum(assistCtxLimit))
-                                     : T("窗口 — / %1").arg(fmtCtxNum(assistCtxLimit)));
-        else
-            parts << T("窗口 %1 / %2").arg(dash, dash);
-        parts << T("累计 %1").arg(QLocale().toString(qint64(prompt + completion)));
-        parts << T("%1 轮 · %2 步").arg(turns).arg(steps);
-        const QString spd = (genMs > 0 && genN > 0) ? T("%1 tok/s").arg(genN / (genMs / 1000.0), 0, 'f', 1) : dash;
-        parts << T("生成速度 %1").arg(spd);
-        const QString hit = (cachedTurns > 0 && prompt > 0) ? T("%1%").arg(qlonglong(llround(100.0 * cached / prompt))) : dash;
-        parts << T("缓存命中率 %1").arg(hit);
-        assistStatsLabel->setText(parts.join(QStringLiteral("  ·  ")));
+        if (d.turns <= 0) {
+            assistStatsBtn->setText(QString());
+            assistStatsBtn->setEnabled(false);
+            assistStatsBtn->setAccessibleName(T("会话统计"));
+            return;
+        }
+        const bool narrow = assistPage->width() > 0 ? assistPage->width() < 560 : *statsNarrow;
+        *statsNarrow = narrow;
+        auto compactNum = [](double n) -> QString {
+            if (n >= 1000000000.0) return QStringLiteral("%1B").arg(n / 1e9, 0, 'f', 1);
+            if (n >= 1000000.0) return QStringLiteral("%1M").arg(n / 1e6, 0, 'f', 1);
+            if (n >= 10000.0) return QStringLiteral("%1k").arg(n / 1e3, 0, 'f', 1);
+            return QLocale().toString(qint64(llround(n)));
+        };
+        const QString spd = (d.genMs > 0 && d.genN > 0) ? T("%1 tok/s").arg(d.genN / (d.genMs / 1000.0), 0, 'f', 1) : dash;
+        const QString hit = (d.cachedTurns > 0 && d.prompt > 0) ? T("%1%").arg(qlonglong(llround(100.0 * d.cached / d.prompt))) : dash;
+        const QString sep = narrow ? QStringLiteral("  ") : QStringLiteral("  ·  ");
+        auto makeGroups = [&](bool compact) -> QStringList {
+            QStringList g;
+            if (assistCtxLimit > 0)
+                g << (d.windowUsed > 0 ? T("窗口 %1 / %2").arg(compact ? compactNum(d.windowUsed) : QLocale().toString(d.windowUsed), fmtCtxNum(assistCtxLimit))
+                                       : T("窗口 — / %1").arg(fmtCtxNum(assistCtxLimit)));
+            else
+                g << T("窗口 %1 / %2").arg(dash, dash);
+            g << T("累计 %1").arg(compact ? compactNum(d.prompt + d.completion) : QLocale().toString(qint64(d.prompt + d.completion)));
+            g << T("%1 轮 · %2 步").arg(d.turns).arg(d.steps);
+            g << T("生成 %1").arg(spd);
+            g << T("缓存命中 %1").arg(hit);
+            return g;
+        };
+        const QFontMetrics fm(assistStatsBtn->font());
+        const int avail = qMax(100, assistPage->width() - 152);
+        auto pack = [&](const QStringList &groups) -> QStringList {
+            QStringList lines;
+            QString cur;
+            int curW = 0;
+            for (const QString &grp : groups) {
+                const int gw = fm.horizontalAdvance(cur.isEmpty() ? grp : sep + grp);
+                if (!cur.isEmpty() && curW + gw > avail) {
+                    lines << cur;
+                    cur = grp;
+                    curW = fm.horizontalAdvance(grp);
+                } else {
+                    cur = cur.isEmpty() ? grp : cur + sep + grp;
+                    curW += gw;
+                }
+            }
+            if (!cur.isEmpty()) lines << cur;
+            return lines;
+        };
+        const QStringList full = makeGroups(false);
+        bool tooWide = false;
+        for (const QString &grp : full) if (fm.horizontalAdvance(grp) > avail) tooWide = true;
+        const QStringList lines = pack(tooWide ? makeGroups(true) : full);
+        assistStatsBtn->setEnabled(true);
+        assistStatsBtn->setText(lines.join(QStringLiteral("\n")) + QStringLiteral(" ›"));
+        const QString winTxt = assistCtxLimit > 0 ? fmtCtxNum(assistCtxLimit) : dash;
+        const QString usedTxt = d.windowUsed > 0 ? QLocale().toString(d.windowUsed) : dash;
+        const QString hitFull = (d.cachedTurns > 0 && d.prompt > 0) ? T("%1%").arg(qlonglong(llround(100.0 * d.cached / d.prompt))) : dash;
+        assistStatsBtn->setAccessibleName(T("会话统计，当前窗口 %1 / %2，累计处理 %3，%4 轮，%5 步，生成速度 %6，缓存命中率 %7，查看详情")
+            .arg(usedTxt, winTxt, QLocale().toString(qint64(d.prompt + d.completion))).arg(d.turns).arg(d.steps).arg(spd, hitFull));
     };
+    refreshSessionStatsLater = refreshSessionStats;
+    QObject::connect(assistStatsBtn, &QPushButton::clicked, [&]() {
+        const AssistStatsData d = *statsData;
+        const QString dash = QStringLiteral("—");
+        QDialog dlg(&win);
+        dlg.setWindowTitle(T("会话统计"));
+        dlg.setModal(true);
+        auto *v = new QVBoxLayout(&dlg);
+        v->setContentsMargins(24, 20, 24, 20);
+        v->setSpacing(14);
+        auto *form = new QFormLayout;
+        form->setLabelAlignment(Qt::AlignLeft);
+        form->setHorizontalSpacing(24);
+        form->setVerticalSpacing(8);
+        const QString winTxt = (assistCtxLimit > 0 && d.windowUsed > 0)
+            ? T("%1 / %2").arg(QLocale().toString(d.windowUsed), QLocale().toString(assistCtxLimit)) : dash;
+        form->addRow(mkLabel(T("当前窗口（词元）")), mkLabel(winTxt));
+        form->addRow(mkLabel(T("累计处理（词元）")), mkLabel(d.turns > 0 ? QLocale().toString(qint64(d.prompt + d.completion)) : dash));
+        form->addRow(mkLabel(T("总轮数 / 总步数")), mkLabel(QStringLiteral("%1 / %2").arg(d.turns).arg(d.steps)));
+        const QString spd = (d.genMs > 0 && d.genN > 0) ? T("%1 tok/s").arg(d.genN / (d.genMs / 1000.0), 0, 'f', 1) : dash;
+        form->addRow(mkLabel(T("平均生成速度")), mkLabel(spd));
+        const QString hit = (d.cachedTurns > 0 && d.prompt > 0) ? T("%1%").arg(qlonglong(llround(100.0 * d.cached / d.prompt))) : dash;
+        form->addRow(mkLabel(T("缓存命中")), mkLabel(hit));
+        v->addLayout(form);
+        auto *note1 = mkLabel(T("窗口已用取最近一次请求的 prompt_tokens + completion_tokens。"), "dim");
+        note1->setWordWrap(true);
+        auto *note2 = mkLabel(T("平均速度按累计输出词元数除以已统计各轮总用时计算，包含等待时间。这里展示的是会话速度，不是模型跑分。"), "dim");
+        note2->setWordWrap(true);
+        v->addWidget(note1);
+        v->addWidget(note2);
+        auto *row = new QHBoxLayout;
+        row->addStretch(1);
+        auto *close = new QPushButton(T("关闭"));
+        close->setDefault(true);
+        close->setAutoDefault(true);
+        row->addWidget(close);
+        v->addLayout(row);
+        QObject::connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+        close->setFocus();
+        dlg.exec();
+    });
     auto refreshCtxLimit = [&]() {
         auto *p = new QProcess(&win);
         QStringList args{"-sS", "-m", "5", "http://127.0.0.1:8080/props"};
@@ -5525,6 +5634,9 @@ vStatus->setVisible(true);
     QTimer::singleShot(1200, &win, assistRefreshStatus);
     if (sessionManagerFlag) {
         QTimer::singleShot(2500, &win, [&]() { openSessionManager(); });
+    }
+    if (statsDetailFlag) {
+        QTimer::singleShot(2500, &win, [&]() { if (assistStatsBtn->isEnabled()) assistStatsBtn->click(); });
     }
     if (!assistAsk.isEmpty()) {
         QTimer::singleShot(4000, &win, [&] {
