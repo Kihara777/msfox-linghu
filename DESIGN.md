@@ -45,6 +45,7 @@
 - 交互式提问（2026-12-30）：模型调用 ask_user_question（question + options）时弹出模态框——问题文字、选项按钮（最多 6 个）、自由输入行、「跳过 / 发送回答」；回答以工具结果返回给模型；状态行显示「等待你的回答…」；问题/回答作为工具调用与结果留在会话里。
 - 联网工具（2026-12-30）：web_search（query/limit → 本地 SearXNG JSON，返回 title/url/snippet 与无响应引擎列表）与 web_fetch（url/max_chars → 抓取并转文本，截断）；同捆 SearXNG 由 NixOS 选项 services.linghu.webSearch（默认 true，false 声明式禁用；webSearchPort 默认 8888）控制，Qt 读 /etc/linghu/web-search.json（非 NixOS 可用 LINGHU_WEB_SEARCH_URL 环境变量）；禁用时工具不加入模型工具表且调用返回「未启用」。
 - v4（2026-12-30，GPT 设计师 `linghu-assistant-v4`，`design-output/`）：目标条一行（目标·标题 / 状态·用时·子任务 / 4px 进度），整条可焦点、点击打开详情弹层；「本地运行 ⓘ」弹层含端点、社区说明与联网状态（已启用 / 配置禁用 / 未配置），无独立横幅；提问弹窗先选后显式发送（来源分离、空白禁用、Enter 不提交、Esc/关窗走跳过、有内容需「确认跳过」）；成功工具 ≥2 合并为「[思考过程 · ]N 次工具调用」组，失败/拒绝默认展开并单列；完成顺序（实时与回放一致）：回答（含本轮统计）→ 失败 → 文件 → 过程。
+- v5（2026-12-30，GPT 设计师 `linghu-assistant-v5`，`design-output/`）：会话下拉改为「会话｜标题 ›」按钮 + 窗口内左滑面板（宽 min(660, 内容宽−48)，≤420 全宽，200ms OutCubic；最近/已归档、切换、重命名、导出/导入 `{kind:"linghu-session",version:1,…}`、归档/恢复；会话 JSON 加 `titleMode`（manual 锁定）/`archived`，自动标题每轮完成更新一次）；模型卡（名称+量化+上下文，不显路径）；输入框占位带「Shift+Enter 发送 · Enter 换行」，底行会话统计（窗口 used/n_ctx、累计、轮·步、生成速度、缓存命中率；步数=每次模型推理，usage.prompt_tokens_details.cached_tokens + timings.predicted_ms/n，/props n_ctx）；首页与 Plasma 小组件内存 / GTT 双色条（sensors: mem_total/used_bytes、gtt_total/used_bytes）；首页与侧栏「实验特性」标签（8 卡 4×2，主机互联 3 项「规划中」静态 + UEFI 固件 3 项禁用「开发中」）；`--session-manager` 测试开关。
 
 **截图预览**：`docs/screenshots/qt-breezeblack/sister-empty.png`（空状态）、`sister-thinking.png`（思考中）、`sister-chat.png`（回复后，设备上有账户照片所以用户头像是圆形照片）。
 

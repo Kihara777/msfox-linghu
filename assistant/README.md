@@ -22,3 +22,12 @@ NixOS 模块同捆 SearXNG：`services.linghu.webSearch = true`（默认；`fals
 模式只有两种：**官方模型预设（router）**——`--models-preset`（+ `--models-dir ~/.local/share/linghu/models`，下载到模型目录的官方预设模型也在此模式里）；**Qwen4 自定义参数**——只带一组直启 argv（运行时 `assistant.apply` 或声明式 `assistantArgs`）。本地模型页的「应用并重启服务」切到 Qwen4；「玲珑官方模型预设」条目上的「应用」自动切回官方模型预设（router）并选用该模型（内部 assistant.reset）。
 
 运行时 `assistant.apply` 写 `/var/lib/linghu/assistant/args` 并 `systemctl restart linghu-assistant`，**优先**于声明式默认；声明式默认由 NixOS `services.linghu.assistantArgs` 写 `/etc/linghu/assistant/args`，只在没有运行时参数时使用；都没有则退回 `--models-preset` router 模式。「本地模型」页每次应用即时生效，不需要 nixos-rebuild。`assistant.get` 的 `declared` / `declared_args` 反映声明式默认是否存在；清除运行时覆盖（恢复默认）可调用 linghud 的 `assistant.reset`（删 `/var/lib/linghu/assistant/args` 并重启），或在「本地模型」页的官方预设条目点「应用」；也可以手动删 `/var/lib/linghu/assistant/args` 后 `systemctl restart linghu-assistant`。router 模式带 `--models-dir ~/.local/share/linghu/models`，因此「官方预设」下载到该目录的模型会出现在「模型」下拉里。
+
+## v5（2026-12-30）
+
+- 会话管理：头部「会话｜标题 ›」按钮打开窗口内左滑面板（最近/已归档；点标题切换；重命名=titleMode manual；导出 `{kind:"linghu-session",version:1,title,titleMode,messages:[[提问,回答]]}`；导入校验 kind/version/≤1MiB 并新建 id；归档/恢复）。会话 JSON 新增 `titleMode`（manual 锁定，自动每轮完成更新一次）与 `archived`；旧会话无 titleMode 视作 manual。
+- 统计：底行「窗口 used / n_ctx（/props）、累计（Σprompt+completion）、轮·步（每次模型推理算一步）、生成速度（Σtimings.predicted_n/Σpredicted_ms）、缓存命中率（Σusage.prompt_tokens_details.cached_tokens / Σprompt）」；缺数显示 —。输入框占位含 Shift+Enter 发送 · Enter 换行。
+- 模型卡：`Qwen4-35B-A3B  UD-IQ1_S · 1M ›`（名称/量化/上下文，不显路径）；多模型弹菜单，单模型弹详情。
+- 首页/Plasma：sensors 新增 `mem_total_bytes/mem_used_bytes/gtt_total_bytes/gtt_used_bytes`（/proc/meminfo 与 mem_info_gtt_used/total）；两条双色用量条。
+- 首页与侧栏新增「实验特性」页：主机互联（NTP 服务、DP2UVC 采集盒、有线键盘，规划中）与 UEFI 固件（暗色模式、自定义 LOGO、UMA 大小，禁用「开发中」）。
+- 测试：`--session-manager` 2.5s 后打开会话管理面板。
