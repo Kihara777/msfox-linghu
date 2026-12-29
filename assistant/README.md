@@ -8,4 +8,11 @@ NixOS 模块把 `md_files/zh/*.md` 装到 `/etc/linghu/assistant/`；Qt 应用�
 
 ## Qt 端的工具与会话展示
 
-Qt「玲狐小姐」页可调用工具：get_current_time、file_read、file_list、file_write（需确认）、shell_exec（需确认）、load_skill、device_state、memory_note、memory_search、goal_set、goal_update。goal_set / goal_update 维护当前目标（标题、子任务、完成数、完成标记），显示为助手页顶部的目标卡并随会话保存；file_write 的成功写入累计为「已编辑 N 个文件 +x −y」卡片（shell_exec 的改动无法统计，如实注明）；每轮对话记录步数、耗时、tokens 与 tok/s，会话底行显示轮/步/tok/s 汇总。这些元数据（reasoning / files / shellUnknown / stats / goal）保存在会话 JSON 中，重开会话时一并回放。
+Qt「玲狐小姐」页可调用工具：get_current_time、file_read、file_list、file_write（需确认）、shell_exec（需确认）、load_skill、device_state、memory_note、memory_search、goal_set、goal_update、ask_user_question、web_search、web_fetch（后两个仅在联网搜索启用时出现）。goal_set / goal_update 维护当前目标（标题、子任务、完成数、完成标记），显示为助手页顶部的目标卡并随会话保存；file_write 的成功写入累计为「已编辑 N 个文件 +x −y」卡片（shell_exec 的改动无法统计，如实注明）；每轮对话记录步数、耗时、tokens 与 tok/s，会话底行显示轮/步/tok/s 汇总。这些元数据（reasoning / files / shellUnknown / stats / goal）保存在会话 JSON 中，重开会话时一并回放。
+
+
+**狐萝卜**：玲狐小姐的会话展示系统（思考/工具折叠、文件改动卡、目标进度卡、轮步统计、交互式提问）统称「狐萝卜」（2026-12-30 定名）。
+
+## 联网搜索（web_search / web_fetch）
+
+NixOS 模块同捆 SearXNG：`services.linghu.webSearch = true`（默认；`false` 声明式禁用，服务不启动且工具不出现），`services.linghu.webSearchPort`（默认 8888，仅监听 127.0.0.1）。模块把状态写进 `/etc/linghu/web-search.json`（`{enabled, url}`），Qt 读取它决定是否把 web_search / web_fetch 加入工具表；非 NixOS 可用 `LINGHU_WEB_SEARCH_URL` 环境变量指向自建 SearXNG。SearXNG 需要 `search.formats` 包含 `json`。

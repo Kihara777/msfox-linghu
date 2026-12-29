@@ -60,6 +60,16 @@ in
       default = true;
       description = "启用本地「玲狐小姐」助手（llama.cpp server，OpenAI 兼容接口 127.0.0.1:8080；社区版，非玲珑官方助手）。";
     };
+    webSearch = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "同捆本机 SearXNG 元搜索服务（127.0.0.1:webSearchPort，json 格式），并把 web_search / web_fetch 工具交给「玲狐小姐」；设 false 声明式禁用（服务不启动、Qt 侧工具不出现）。";
+    };
+    webSearchPort = lib.mkOption {
+      type = lib.types.port;
+      default = 8888;
+      description = "SearXNG 本地监听端口（仅 127.0.0.1）。";
+    };
     assistantModels = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule {
         options = {
@@ -118,6 +128,12 @@ in
 
     # 登录后自启动 linghu-qt（/etc/xdg/autostart）
     environment.etc = lib.mkMerge [
+      {
+        "linghu/web-search.json".text = builtins.toJSON {
+          enabled = cfg.webSearch;
+          url = "http://127.0.0.1:${toString cfg.webSearchPort}";
+        };
+      }
       (lib.mkIf (cfg.qtApp && cfg.autostart) {
         # 登录自启动：--tray，最小化到托盘、不弹出主窗口
         "xdg/autostart/linglong-qt.desktop".text = ''
@@ -167,6 +183,21 @@ in
         ExecStart = "${assistantRun}";
         Restart = "on-failure";
         RestartSec = 3;
+      };
+    };
+
+    # 联网搜索：同捆本机 SearXNG（json 输出），Qt 侧 web_search/web_fetch 读 /etc/linghu/web-search.json。
+    services.searx = lib.mkIf cfg.webSearch {
+      enable = true;
+      settings = {
+        server = {
+          bind_address = "127.0.0.1";
+          port = cfg.webSearchPort;
+          secret_key = "linghu-local-searxng-secret-key";
+        };
+        search = {
+          formats = [ "html" "json" ];
+        };
       };
     };
 

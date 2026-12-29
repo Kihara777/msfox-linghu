@@ -16,6 +16,8 @@
     qtApp = true;      # linghu-qt control panel (with tray icon + .desktop)
     autostart = false; # start linghu-qt in the tray after login
     btKeyboard = false; # Bluetooth keyboard (BLE HOGP peripheral) service linghu-btkbd (Fn+F3 control; needs bluetoothd)
+    webSearch = true;  # bundle a local SearXNG (127.0.0.1:8888, JSON) for Ms. Linghu's web_search/web_fetch; set false to disable declaratively
+    webSearchPort = 8888; # local SearXNG port (127.0.0.1 only)
   };
   # Ms. Linghu (local assistant) includes DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M by default (model downloaded at build time + modelPresets);
   # To add more models: services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }; see docs/linghu-assistant.md.

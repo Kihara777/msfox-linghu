@@ -16,6 +16,8 @@
     qtApp = true;      # linghu-qt コントロールパネル（トレイアイコン + .desktop 付き）
     autostart = false; # ログイン後に linghu-qt をトレイへ自動起動
     btKeyboard = false; # Bluetooth キーボード（BLE HOGP 周辺機器）サービス linghu-btkbd（Fn+F3 で制御；bluetoothd が必要）
+    webSearch = true;  # ローカル SearXNG（127.0.0.1:8888、JSON）を同梱し「玲狐お嬢様」の web_search/web_fetch に提供；false で宣言的に無効化
+    webSearchPort = 8888; # SearXNG のローカルポート（127.0.0.1 のみ）
   };
   # 玲狐お嬢様（ローカルアシスタント）は既定で DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M を含む（ビルド時にモデル + modelPresets をダウンロード）；
   # モデルを追加する場合：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }、詳細は docs/linghu-assistant.md。

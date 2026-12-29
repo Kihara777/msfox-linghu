@@ -28,6 +28,8 @@
 #include <QPair>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QUrl>
+#include <QUrlQuery>
 #include <vector>
 #include <QInputMethodEvent>
 #include <QMessageBox>
@@ -816,6 +818,116 @@ static QString assistantSessionTitle(const QJsonArray &h)
     return T("新会话");
 }
 
+// 联网工具配置：NixOS 模块写 /etc/linghu/web-search.json（enabled/url）；非 NixOS 可用 LINGHU_WEB_SEARCH_URL。
+static QJsonObject webSearchConfig()
+{
+    QFile f(QStringLiteral("/etc/linghu/web-search.json"));
+    if (f.open(QIODevice::ReadOnly)) return QJsonDocument::fromJson(f.readAll()).object();
+    const QString env = qEnvironmentVariable("LINGHU_WEB_SEARCH_URL");
+    if (!env.isEmpty())
+        return QJsonObject{{QStringLiteral("enabled"), true}, {QStringLiteral("url"), env}};
+    return QJsonObject();
+}
+
+static bool webToolsEnabled()
+{
+    return webSearchConfig().value(QStringLiteral("enabled")).toBool(false);
+}
+
+static QString webSearchBaseUrl()
+{
+    QString u = webSearchConfig().value(QStringLiteral("url")).toString();
+    while (u.endsWith(QLatin1Char('/'))) u.chop(1);
+    return u.isEmpty() ? QStringLiteral("http://127.0.0.1:8888") : u;
+}
+
+static QString htmlToText(const QString &html)
+{
+    QString s = html;
+    s.remove(QRegularExpression(QStringLiteral("<(script|style)\\b[^>]*>[\\s\\S]*?</\\1>"), QRegularExpression::CaseInsensitiveOption));
+    QTextDocument doc;
+    doc.setHtml(s);
+    QString t = doc.toPlainText();
+    t.replace(QRegularExpression(QStringLiteral("[ \\t]+")), QStringLiteral(" "));
+    t.replace(QRegularExpression(QStringLiteral("\\n{3,}")), QStringLiteral("\\n\\n"));
+    return t.trimmed();
+}
+
+static QString webErrJson(const QString &msg)
+{
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}}).toJson(QJsonDocument::Compact));
+}
+
+static QString webOkJson(const QJsonValue &v)
+{
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("result"), v}}).toJson(QJsonDocument::Compact));
+}
+
+static QString webSearchResultJson(const QString &query, int limit)
+{
+    if (!webToolsEnabled()) return webErrJson(T("联网搜索未启用（services.linghu.webSearch 已关闭）。"));
+    const QString q = query.trimmed();
+    if (q.isEmpty()) return webErrJson(T("query 为空"));
+    const int n = qBound(1, limit, 10);
+    QUrl u(webSearchBaseUrl() + QStringLiteral("/search"));
+    QUrlQuery qq;
+    qq.addQueryItem(QStringLiteral("q"), q);
+    qq.addQueryItem(QStringLiteral("format"), QStringLiteral("json"));
+    u.setQuery(qq);
+    QProcess p;
+    p.start(curlBin(), {QStringLiteral("-sS"), QStringLiteral("-m"), QStringLiteral("25"), u.toString(QUrl::FullyEncoded)});
+    if (!p.waitForStarted(2000)) return webErrJson(T("无法启动 curl"));
+    if (!p.waitForFinished(26000)) { p.kill(); p.waitForFinished(1000); return webErrJson(T("搜索超时")); }
+    const QByteArray out = p.readAllStandardOutput();
+    const QString err = QString::fromUtf8(p.readAllStandardError()).trimmed();
+    if (p.exitCode() != 0)
+        return webErrJson(T("搜索失败：") + (err.isEmpty() ? QStringLiteral("curl exit %1").arg(p.exitCode()) : err.left(300)));
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(out, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject())
+        return webErrJson(T("搜索失败：SearXNG 未返回 JSON（需在服务配置 search.formats 中加入 json）。"));
+    const QJsonArray rs = doc.object().value(QStringLiteral("results")).toArray();
+    QJsonArray results;
+    for (int i = 0; i < rs.size() && i < n; ++i) {
+        const QJsonObject it = rs.at(i).toObject();
+        results.append(QJsonObject{{QStringLiteral("title"), it.value(QStringLiteral("title")).toString()},
+                                   {QStringLiteral("url"), it.value(QStringLiteral("url")).toString()},
+                                   {QStringLiteral("snippet"), it.value(QStringLiteral("content")).toString().left(400)}});
+    }
+    QJsonArray unresponsive;
+    for (const QJsonValue &uv : doc.object().value(QStringLiteral("unresponsive_engines")).toArray()) {
+        const QJsonArray ua = uv.toArray();
+        if (!ua.isEmpty()) unresponsive.append(ua.at(0).toString());
+    }
+    return webOkJson(QJsonObject{{QStringLiteral("query"), q},
+                                 {QStringLiteral("results"), results},
+                                 {QStringLiteral("unresponsive_engines"), unresponsive}});
+}
+
+static QString webFetchResultJson(const QString &url, int maxChars)
+{
+    if (!webToolsEnabled()) return webErrJson(T("联网抓取未启用（services.linghu.webSearch 已关闭）。"));
+    const QString u = url.trimmed();
+    if (u.isEmpty()) return webErrJson(T("url 为空"));
+    if (!u.startsWith(QStringLiteral("http://")) && !u.startsWith(QStringLiteral("https://")))
+        return webErrJson(T("只支持 http/https URL"));
+    const int n = qBound(500, maxChars, 20000);
+    QProcess p;
+    p.start(curlBin(), {QStringLiteral("-fsSL"), QStringLiteral("-m"), QStringLiteral("25"),
+                        QStringLiteral("--max-filesize"), QStringLiteral("2000000"),
+                        QStringLiteral("-A"), QStringLiteral("Mozilla/5.0 (Linghu assistant)"), u});
+    if (!p.waitForStarted(2000)) return webErrJson(T("无法启动 curl"));
+    if (!p.waitForFinished(26000)) { p.kill(); p.waitForFinished(1000); return webErrJson(T("抓取超时")); }
+    const QString err = QString::fromUtf8(p.readAllStandardError()).trimmed();
+    if (p.exitCode() != 0)
+        return webErrJson(T("抓取失败：") + (err.isEmpty() ? QStringLiteral("curl exit %1").arg(p.exitCode()) : err.left(300)));
+    const QString raw = QString::fromUtf8(p.readAllStandardOutput());
+    const QString text = htmlToText(raw);
+    return webOkJson(QJsonObject{{QStringLiteral("url"), u},
+                                 {QStringLiteral("text"), text.left(n)},
+                                 {QStringLiteral("truncated"), text.size() > n}});
+}
+
 // ================= 玲狐小姐工具调用（P3：对应 NovaPaw 的 file_io / shell / 技能 等） =================
 static QJsonArray assistantToolsSchema()
 {
@@ -863,6 +975,25 @@ static QJsonArray assistantToolsSchema()
                               {QStringLiteral("completed"), num(T("已完成子任务数"))},
                               {QStringLiteral("done"), boolProp}},
                   QJsonArray{}));
+    QJsonObject optArr{{QStringLiteral("type"), QStringLiteral("array")},
+                       {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+                       {QStringLiteral("description"), T("可选项（可选，最多 6 个）")}};
+    out.append(fn(QStringLiteral("ask_user_question"),
+                  T("向用户提出一个问题并等待回答。可选提供选项（用户也可自行输入或跳过）。"),
+                  QJsonObject{{QStringLiteral("question"), str(T("要问的问题"))}, {QStringLiteral("options"), optArr}},
+                  QJsonArray{QStringLiteral("question")}));
+    if (webToolsEnabled()) {
+        out.append(fn(QStringLiteral("web_search"),
+                      T("用本地 SearXNG 元搜索在互联网上搜索（返回标题、URL 与摘要）。"),
+                      QJsonObject{{QStringLiteral("query"), str(T("搜索关键词"))},
+                                  {QStringLiteral("limit"), num(T("最多返回几条（默认 5，最大 10）"))}},
+                      QJsonArray{QStringLiteral("query")}));
+        out.append(fn(QStringLiteral("web_fetch"),
+                      T("抓取一个网页并提取正文文本（截断）。"),
+                      QJsonObject{{QStringLiteral("url"), str(T("网页 URL（http/https）"))},
+                                  {QStringLiteral("max_chars"), num(T("最多返回字符数（默认 6000，最大 20000）"))}},
+                      QJsonArray{QStringLiteral("url")}));
+    }
     return out;
 }
 
@@ -1555,6 +1686,7 @@ int main(int argc, char **argv)
     QString langArg;
     int lmTab = -1;
     bool lmAutotest = false;
+    bool webSelftest = false;
     QString catalogDump;
     for (int i = 1; i < argc; ++i) {
         const QString a = QString::fromLocal8Bit(argv[i]);
@@ -1580,6 +1712,7 @@ int main(int argc, char **argv)
         else if (a == "--lang" && i + 1 < argc) langArg = QString::fromLocal8Bit(argv[++i]);
         else if (a == "--lm-tab" && i + 1 < argc) lmTab = QString::fromLocal8Bit(argv[++i]).toInt();
         else if (a == "--lm-autotest") lmAutotest = true;
+        else if (a == "--web-selftest") webSelftest = true;
         else if (a == "--catalog-dump" && i + 1 < argc) catalogDump = QString::fromLocal8Bit(argv[++i]);
     }
     QApplication app(argc, argv);
@@ -1641,6 +1774,14 @@ int main(int argc, char **argv)
         out.insert(QStringLiteral("assets"), as);
         out.insert(QStringLiteral("args"), QJsonArray::fromStringList(mcArgs(*m, state, linghuModelsDir())));
         printf("%s\n", QJsonDocument(out).toJson(QJsonDocument::Compact).constData());
+        return 0;
+    }
+
+    // --web-selftest：联网工具自测（不进 UI）；打印配置、一次搜索与一次抓取的结果。
+    if (webSelftest) {
+        fprintf(stdout, "web-selftest enabled=%d url=%s\n", webToolsEnabled() ? 1 : 0, qPrintable(webSearchBaseUrl()));
+        fprintf(stdout, "WEB_SEARCH %s\n", qPrintable(webSearchResultJson(QStringLiteral("python"), 3)));
+        fprintf(stdout, "WEB_FETCH %s\n", qPrintable(webFetchResultJson(QStringLiteral("https://example.com/"), 1000)));
         return 0;
     }
 
@@ -2858,6 +2999,9 @@ vStatus->setVisible(true);
         }
         QString p = T("你是「玲狐小姐」，开源项目 Linghu（玲狐）的本地 AI 助手（社区项目，非玲珑/Linglong 官方产品）。"
                                    "用简洁、可靠的中文回答；不确定就说不确定，不编造设备状态、参数或事实。你可以使用工具（get_current_time、file_read、file_list、file_write、shell_exec、load_skill、device_state）：需要实时、文件或设备信息时先调用工具并依据结果回答；file_write 与 shell_exec 会请用户审批，被拒绝时不要重试；需要技能时先 load_skill 读取正文再照做。调用工具时请直接发起工具调用（function call），不要用文字请求批准或复述参数让人批准——写文件/执行命令的批准由系统弹窗处理。也可调用 goal_set 建立目标和子任务清单、goal_update 更新完成数（多步任务时先建立目标，每完成一项就更新）。") + persona;
+        p += T(" 需要向用户确认或选择时，调用 ask_user_question（问题 + 可选选项），等用户回答后再继续。");
+        if (webToolsEnabled())
+            p += T(" 联网工具已启用：可用 web_search 搜索互联网、web_fetch 抓取网页正文；引用搜索结果时注明来源 URL，不确定就说不确定。");
         if (mode == T("翻译助手"))
             return p + T(" 任务：翻译用户给出的文本（默认中译英或英译中，保留专有名词与格式）。");
         if (mode == T("文本续写"))
@@ -2970,7 +3114,7 @@ vStatus->setVisible(true);
         case 0: glyph = QStringLiteral("status-checking"); text = T("正在检查本地助手…"); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)); break;
         case 1: glyph = QStringLiteral("status-ok"); text = T("本地助手就绪"); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)); break;
         case 2: glyph = QStringLiteral("status-unready"); text = T("本地助手未就绪") + (detail.isEmpty() ? QString() : QStringLiteral("：") + detail); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Warning)); recheck = true; break;
-        case 3: glyph = QStringLiteral("status-busy"); text = T("思考中，可先写下一条"); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)); break;
+        case 3: glyph = QStringLiteral("status-busy"); text = detail.isEmpty() ? T("思考中，可先写下一条") : detail; iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)); break;
         case 4: glyph = QStringLiteral("status-error"); text = T("回复失败：") + (detail.isEmpty() ? T("未收到有效回复") : detail); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)); recheck = true; bold = true; break;
         default: break;
         }
@@ -3495,6 +3639,78 @@ vStatus->setVisible(true);
             refreshGoalCard();
             return okJson(assistGoal);
         }
+        if (name == QStringLiteral("ask_user_question")) {
+            const QString q = args.value(QStringLiteral("question")).toString().trimmed();
+            if (q.isEmpty()) return errJson(T("question 为空"));
+            QStringList opts;
+            for (const QJsonValue &v : args.value(QStringLiteral("options")).toArray()) {
+                const QString s = v.toString().trimmed();
+                if (!s.isEmpty()) opts << s;
+            }
+            if (opts.size() > 6) opts = opts.mid(0, 6);
+            QDialog dlg(&win);
+            dlg.setWindowTitle(T("玲狐小姐的提问"));
+            dlg.setModal(true);
+            dlg.setMinimumWidth(420);
+            auto *lv = new QVBoxLayout(&dlg);
+            lv->setContentsMargins(16, 14, 16, 14);
+            lv->setSpacing(8);
+            auto *ql = new QLabel(q);
+            ql->setWordWrap(true);
+            ql->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            ql->setStyleSheet(QStringLiteral("font-weight: 700;"));
+            ql->setAccessibleName(T("提问内容"));
+            lv->addWidget(ql);
+            QString answer;
+            bool answered = false;
+            for (int i = 0; i < opts.size(); ++i) {
+                auto *b = new QPushButton(opts.at(i));
+                b->setAccessibleName(opts.at(i));
+                lv->addWidget(b);
+                QObject::connect(b, &QPushButton::clicked, [&, i]() { answer = opts.at(i); answered = true; dlg.accept(); });
+            }
+            auto *hint = new QLabel(T("或者手动输入回答："));
+            lv->addWidget(hint);
+            auto *edit = new QLineEdit;
+            edit->setAccessibleName(T("手动回答"));
+            edit->setPlaceholderText(T("输入回答…"));
+            lv->addWidget(edit);
+            auto *bh = new QHBoxLayout;
+            bh->addStretch(1);
+            auto *skip = new QPushButton(T("跳过"));
+            skip->setAccessibleName(T("跳过这个问题"));
+            bh->addWidget(skip);
+            auto *ok = new QPushButton(T("发送回答"));
+            ok->setDefault(true);
+            ok->setAccessibleName(T("发送回答"));
+            bh->addWidget(ok);
+            lv->addLayout(bh);
+            QObject::connect(ok, &QPushButton::clicked, [&]() {
+                const QString t = edit->text().trimmed();
+                if (!t.isEmpty()) { answer = t; answered = true; dlg.accept(); }
+            });
+            QObject::connect(edit, &QLineEdit::returnPressed, [&]() {
+                const QString t = edit->text().trimmed();
+                if (!t.isEmpty()) { answer = t; answered = true; dlg.accept(); }
+            });
+            QObject::connect(skip, &QPushButton::clicked, &dlg, &QDialog::reject);
+            if (qEnvironmentVariableIsSet("LINGHU_ASK_AUTOTEST")) {
+                QTimer::singleShot(1200, &dlg, [&]() {
+                    answer = opts.isEmpty() ? QStringLiteral("test") : opts.first();
+                    answered = true;
+                    dlg.accept();
+                });
+            }
+            setAssistState(3, T("等待你的回答…"));
+            const int rc = dlg.exec();
+            setAssistState(3, QString());
+            if (rc != QDialog::Accepted || !answered) return okJson(QJsonObject{{QStringLiteral("skipped"), true}});
+            return okJson(QJsonObject{{QStringLiteral("answer"), answer}});
+        }
+        if (name == QStringLiteral("web_search"))
+            return webSearchResultJson(args.value(QStringLiteral("query")).toString(), args.value(QStringLiteral("limit")).toInt(5));
+        if (name == QStringLiteral("web_fetch"))
+            return webFetchResultJson(args.value(QStringLiteral("url")).toString(), args.value(QStringLiteral("max_chars")).toInt(6000));
         return errJson(T("未知工具：") + name);
     };
 

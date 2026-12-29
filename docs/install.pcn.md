@@ -16,6 +16,8 @@
     qtApp = true;      # linghu-qt 制御面板（托盘図標 + .desktop 附帯）
     autostart = false; # login 後 linghu-qt 托盘 自起動
     btKeyboard = false; # 藍牙鍵盤（BLE HOGP 周辺機器）服務 linghu-btkbd（Fn+F3 制御；bluetoothd 必要）
+    webSearch = true;  # 本地 SearXNG（127.0.0.1:8888、JSON）同梱、「玲狐嬢」之 web_search/web_fetch 用；false 時 宣言的 無効化
+    webSearchPort = 8888; # SearXNG 本地 端口（127.0.0.1 専用）
   };
   # 玲狐嬢（本地助手）既定 DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M 包含（構築時 模型 下載 + modelPresets）；
   # 模型 増加：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }、詳細 docs/linghu-assistant.md 参照。

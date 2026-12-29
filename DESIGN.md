@@ -34,12 +34,16 @@
 
 ### 3. 玲狐小姐会话页（2026-12-28 21:5x，规范归档 `docs/design-linghu-sister-chat.md`）
 
+**狐萝卜**：玲狐小姐的会话展示系统（思考/工具折叠、文件改动卡、目标进度卡、轮步统计、交互式提问）统称「狐萝卜」（2026-12-30 定名）。
+
 - 页头：标题 + 模型下拉（router `GET /models` 动态加载；`docs/linghu-assistant.md`）+ 角色下拉（自由对话/翻译助手/文本续写/文件解读/会议纪要/周报助手/PC 助手）+ 新对话；其下说明行；消息区 `0:1:0:0` 弹性；状态条常驻输入上方；输入卡贴底（多行 `QPlainTextEdit`，Shift+Enter 发送、Enter 换行，发送按钮 88×36）。玲狐小姐页**脱离外层 QScrollArea**（独立堆栈页），整页不滚动、只有消息列表滚动。
 - 消息条目：助手在左、用户在右，头像槽 36×36 + 署名 + 圆角气泡（助手 Base 叠 Text 6%、边 Mid；我 Base 叠 Highlight 12%、边 Highlight 35%），可选字正文。
 - 空状态：48×48 应用标志 +「想从哪件事开始？」+ 说明 +「整理待办 / 解释报错」两个只填入不发送的建议按钮（仅自由对话且草稿为空时）。
 - 头像：**助手用应用 LOGO**（`assets/logo/linghu-mark-app.svg`，深底圆角）；**用户头像动态取 Linux 账户 profile photo**（AccountsService `users/<user>` 的 `Icon=` → `/var/lib/AccountsService/icons/<user>` → `~/.face.icon` → `~/.face`，圆形剪裁；都没有则**无背景版 LOGO** `assets/logo/linghu-mark.svg`）。
 - 状态五态：检查中 / 就绪 / 未就绪（重新检查）/ 思考中（可先写下一条）/ 错误（回复失败 + 重新检查）；新对话清空须确认；复制回复只复制最近一条完整回复。
 - 会话展示（2026-12-30）：思考过程流式展开、完成后自动折叠为「思考过程 ▸」一行（可点开）；工具卡片执行中展开、完成后折叠为「工具 · 名称 状态 展开 ▸」；每轮回复 meta 行显示「N 步 · X.Xs · tokens A → B · Z tok/s」，输入卡底行显示会话汇总「会话：N 轮 · M 步 · Z tok/s」；助手页在有目标时显示目标卡（目标文字 + 进度条 + 子任务 + 已用时，由 goal_set / goal_update 工具维护，goal 随会话保存）；一轮 file_write 之后插「已编辑 N 个文件 +x −y」折叠卡片（路径与增删行数；shell_exec 改动注明未计入）。会话 JSON 保存 reasoning / files / shellUnknown / stats / goal 并回放。
+- 交互式提问（2026-12-30）：模型调用 ask_user_question（question + options）时弹出模态框——问题文字、选项按钮（最多 6 个）、自由输入行、「跳过 / 发送回答」；回答以工具结果返回给模型；状态行显示「等待你的回答…」；问题/回答作为工具调用与结果留在会话里。
+- 联网工具（2026-12-30）：web_search（query/limit → 本地 SearXNG JSON，返回 title/url/snippet 与无响应引擎列表）与 web_fetch（url/max_chars → 抓取并转文本，截断）；同捆 SearXNG 由 NixOS 选项 services.linghu.webSearch（默认 true，false 声明式禁用；webSearchPort 默认 8888）控制，Qt 读 /etc/linghu/web-search.json（非 NixOS 可用 LINGHU_WEB_SEARCH_URL 环境变量）；禁用时工具不加入模型工具表且调用返回「未启用」。
 
 **截图预览**：`docs/screenshots/qt-breezeblack/sister-empty.png`（空状态）、`sister-thinking.png`（思考中）、`sister-chat.png`（回复后，设备上有账户照片所以用户头像是圆形照片）。
 
