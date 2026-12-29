@@ -553,5 +553,8 @@
   "已完成子任务数": "Number of completed subtasks",
   "是否标记为完成": "Whether to mark as done",
   "title 为空": "title is empty",
-  "还没有目标，请先用 goal_set 建立目标。": "No goal yet; use goal_set to create one first."
+  "还没有目标，请先用 goal_set 建立目标。": "No goal yet; use goal_set to create one first.",
+  "%1 步 · %2s · tokens %3 → %4 · %5 tok/s": "%1 steps · %2s · tokens %3 → %4 · %5 tok/s",
+  "会话：%1 轮 · %2 步 · %3 tok/s": "Session: %1 turns · %2 steps · %3 tok/s",
+  "会话统计": "Session statistics"
 }

@@ -2519,6 +2519,10 @@ vStatus->setVisible(true);
     inputFoot->setSpacing(8);
     auto *assistHint = new QLabel(T("Shift+Enter 发送 · Enter 换行"));
     inputFoot->addWidget(assistHint);
+    auto *assistStatsLabel = new QLabel;
+    assistStatsLabel->setAccessibleName(T("会话统计"));
+    assistStatsLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
+    inputFoot->addWidget(assistStatsLabel);
     inputFoot->addStretch(1);
     auto *assistSend = new QPushButton(T("发送"));
     assistSend->setObjectName(QStringLiteral("assistSend"));
@@ -2876,6 +2880,25 @@ vStatus->setVisible(true);
     QJsonArray assistHistory;
     QJsonObject assistGoal;
     auto refreshGoalCard = [&]() { assistGoalCard->setGoal(assistGoal); };
+    auto refreshSessionStats = [&]() {
+        int turns = 0, steps = 0;
+        double prompt = 0, completion = 0, ms = 0;
+        for (const QJsonValue &v : assistHistory) {
+            const QJsonObject mm2 = v.toObject();
+            if (mm2.value(QStringLiteral("role")).toString() != QStringLiteral("assistant")) continue;
+            const QJsonObject st = mm2.value(QStringLiteral("stats")).toObject();
+            if (st.isEmpty()) continue;
+            ++turns;
+            steps += st.value(QStringLiteral("steps")).toInt();
+            prompt += st.value(QStringLiteral("prompt")).toDouble();
+            completion += st.value(QStringLiteral("completion")).toDouble();
+            ms += st.value(QStringLiteral("ms")).toDouble();
+        }
+        if (turns <= 0) { assistStatsLabel->setText(QString()); return; }
+        const double sec = ms / 1000.0;
+        const double tps = sec > 0 ? completion / sec : 0;
+        assistStatsLabel->setText(T("会话：%1 轮 · %2 步 · %3 tok/s").arg(turns).arg(steps).arg(tps, 0, 'f', 1));
+    };
     bool assistBusy = false;
     bool assistStopRequested = false;
     QString assistSessionId;
@@ -2885,6 +2908,10 @@ vStatus->setVisible(true);
     ChatMessageRow *pendingRow = nullptr;
     QJsonArray turnFileChanges;
     bool turnHadShell = false;
+    qint64 turnStartMs = 0;
+    int turnSteps = 0;
+    int turnPromptTokens = 0;
+    int turnCompletionTokens = 0;
     QVector<ChatMessageRow *> assistRows;
     QVector<ToolCard *> assistToolCards;
     QVector<QLabel *> userAvatarSlots;
@@ -3098,6 +3125,7 @@ vStatus->setVisible(true);
             cf.close();
         }
         refreshSessionCombo();
+        refreshSessionStats();
     };
 
     auto applySessionObject = [&](const QJsonObject &o) {
@@ -3138,6 +3166,16 @@ vStatus->setVisible(true);
                     }
                 } else if (!c.isEmpty()) {
                     ChatMessageRow *row = addChatRow(false, c);
+                    const QJsonObject st = m.value(QStringLiteral("stats")).toObject();
+                    if (!st.isEmpty()) {
+                        const int stSteps = st.value(QStringLiteral("steps")).toInt();
+                        const double sec = st.value(QStringLiteral("ms")).toDouble() / 1000.0;
+                        const int stPrompt = st.value(QStringLiteral("prompt")).toInt();
+                        const int stCompletion = st.value(QStringLiteral("completion")).toInt();
+                        const double tps = sec > 0 ? stCompletion / sec : 0;
+                        row->setMeta(T("%1 步 · %2s · tokens %3 → %4 · %5 tok/s")
+                                         .arg(stSteps).arg(sec, 0, 'f', 1).arg(stPrompt).arg(stCompletion).arg(tps, 0, 'f', 1));
+                    }
                     const QString th = m.value(QStringLiteral("reasoning")).toString().trimmed();
                     if (!th.isEmpty()) { row->setThink(th); row->finishThink(); }
                     const QJsonArray fs = m.value(QStringLiteral("files")).toArray();
@@ -3168,6 +3206,7 @@ vStatus->setVisible(true);
         }
         assistCopyBtn->setEnabled(!lastAssistReply.isEmpty());
         assistMessageStack->setCurrentWidget(h.isEmpty() ? assistWelcome : assistChatPage);
+        refreshSessionStats();
     };
 
     auto loadSession = [&] {
@@ -3207,6 +3246,7 @@ vStatus->setVisible(true);
         assistInputEdit->clear();
         assistMessageStack->setCurrentWidget(assistWelcome);
         refreshSessionCombo();
+        refreshSessionStats();
         assistInputEdit->setFocus();
     };
 
@@ -3471,6 +3511,10 @@ vStatus->setVisible(true);
         assistStopRequested = false;
         turnFileChanges = QJsonArray();
         turnHadShell = false;
+        turnStartMs = QDateTime::currentMSecsSinceEpoch();
+        turnSteps = 0;
+        turnPromptTokens = 0;
+        turnCompletionTokens = 0;
         setAssistState(3, QString());
         const QString modelId = assistModelCombo->currentData().toString();
         const QJsonArray toolDefs = assistantToolsSchema();
@@ -3690,6 +3734,9 @@ vStatus->setVisible(true);
                     }
                 }
                 if (!toolCalls.isEmpty() && depth < 8) {
+                    if (rs->promptTokens >= 0) turnPromptTokens += rs->promptTokens;
+                    if (rs->completionTokens >= 0) turnCompletionTokens += rs->completionTokens;
+                    turnSteps += toolCalls.size();
                     QJsonObject am{{QStringLiteral("role"), QStringLiteral("assistant")},
                                    {QStringLiteral("content"), content}};
                     am.insert(QStringLiteral("tool_calls"), toolCalls);
@@ -3726,6 +3773,11 @@ vStatus->setVisible(true);
                     else failNow(T("未收到有效回复"));
                     return;
                 }
+                if (rs->promptTokens >= 0) turnPromptTokens += rs->promptTokens;
+                if (rs->completionTokens >= 0) turnCompletionTokens += rs->completionTokens;
+                const qint64 turnMs = qMax<qint64>(0, QDateTime::currentMSecsSinceEpoch() - turnStartMs);
+                const double turnSec = turnMs / 1000.0;
+                const double turnTps = turnSec > 0 ? turnCompletionTokens / turnSec : 0;
                 assistBusy = false;
                 assistHistory = QJsonArray();
                 for (int i = 1; i < conversation->size(); ++i) assistHistory.append(conversation->at(i));
@@ -3733,6 +3785,10 @@ vStatus->setVisible(true);
                 if (!think.isEmpty()) finalMsg.insert(QStringLiteral("reasoning"), think);
                 if (!turnFileChanges.isEmpty()) finalMsg.insert(QStringLiteral("files"), turnFileChanges);
                 if (turnHadShell) finalMsg.insert(QStringLiteral("shellUnknown"), true);
+                finalMsg.insert(QStringLiteral("stats"), QJsonObject{{QStringLiteral("steps"), turnSteps},
+                                                                     {QStringLiteral("ms"), double(turnMs)},
+                                                                     {QStringLiteral("prompt"), turnPromptTokens},
+                                                                     {QStringLiteral("completion"), turnCompletionTokens}});
                 assistHistory.append(finalMsg);
                 lastAssistReply = content;
                 saveSession();
@@ -3743,9 +3799,10 @@ vStatus->setVisible(true);
                     if (!turnFileChanges.isEmpty() || turnHadShell) addFileChangeCard(turnFileChanges, turnHadShell);
                     turnFileChanges = QJsonArray();
                     turnHadShell = false;
-                    if (rs->promptTokens >= 0)
-                        pendingRow->setMeta(QStringLiteral("tokens %1 → %2%3").arg(rs->promptTokens).arg(rs->completionTokens)
-                                            .arg(rs->finish == QStringLiteral("length") ? T(" · 达到长度上限") : QString()));
+                    QString meta = T("%1 步 · %2s · tokens %3 → %4 · %5 tok/s")
+                                       .arg(turnSteps).arg(turnSec, 0, 'f', 1).arg(turnPromptTokens).arg(turnCompletionTokens).arg(turnTps, 0, 'f', 1);
+                    if (rs->finish == QStringLiteral("length")) meta += T(" · 达到长度上限");
+                    pendingRow->setMeta(meta);
                     pendingRow = nullptr;
                 }
                 assistCopyBtn->setEnabled(true);
