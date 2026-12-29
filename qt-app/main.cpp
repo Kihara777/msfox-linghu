@@ -850,6 +850,19 @@ static QJsonArray assistantToolsSchema()
     out.append(fn(QStringLiteral("device_state"), T("读取口袋玲珑设备状态快照（linghud state.get：温度/功耗/风扇/模式等）。"), QJsonObject{}, QJsonArray{}));
     out.append(fn(QStringLiteral("memory_note"), T("把一条事实/偏好/待办追加写入长期记忆（~/.local/share/linghu/assistant/MEMORY.md）。"), QJsonObject{{QStringLiteral("text"), str(T("要记住的内容"))}}, QJsonArray{QStringLiteral("text")}));
     out.append(fn(QStringLiteral("memory_search"), T("在长期记忆 MEMORY.md 里按关键词检索（不区分大小写）。"), QJsonObject{{QStringLiteral("query"), str(T("关键词"))}}, QJsonArray{QStringLiteral("query")}));
+    QJsonObject taskArr{{QStringLiteral("type"), QStringLiteral("array")},
+                        {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+                        {QStringLiteral("description"), T("子任务清单（字符串数组）")}};
+    QJsonObject boolProp{{QStringLiteral("type"), QStringLiteral("boolean")}, {QStringLiteral("description"), T("是否标记为完成")}};
+    out.append(fn(QStringLiteral("goal_set"), T("建立/重置本次任务的目标与子任务清单（多步任务时调用）。"),
+                  QJsonObject{{QStringLiteral("title"), str(T("目标文字"))}, {QStringLiteral("tasks"), taskArr}},
+                  QJsonArray{QStringLiteral("title")}));
+    out.append(fn(QStringLiteral("goal_update"), T("更新当前目标：改标题/子任务、设置已完成数、或标记完成。"),
+                  QJsonObject{{QStringLiteral("title"), str(T("目标文字"))},
+                              {QStringLiteral("tasks"), taskArr},
+                              {QStringLiteral("completed"), num(T("已完成子任务数"))},
+                              {QStringLiteral("done"), boolProp}},
+                  QJsonArray{}));
     return out;
 }
 
@@ -1310,6 +1323,133 @@ public:
             toggle->setText(show ? T("收起 ▾") : T("展开 ▸"));
         });
     }
+};
+
+// 目标卡片：目标文字 + 进度条 + 子任务列表（可折叠）+ 已用时。
+class GoalCard : public QFrame
+{
+public:
+    explicit GoalCard(QWidget *parent = nullptr) : QFrame(parent)
+    {
+        setObjectName("toolCard");
+        setStyleSheet(QStringLiteral("QFrame#toolCard { background-color: %1; border: 1px solid %2; border-radius: 12px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(12, 10, 12, 10);
+        v->setSpacing(6);
+        auto *h = new QHBoxLayout;
+        h->setSpacing(8);
+        auto *tag = new QLabel(T("目标"));
+        tag->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
+        h->addWidget(tag);
+        m_title = new QLabel;
+        QFont tf = m_title->font();
+        tf.setBold(true);
+        m_title->setFont(tf);
+        m_title->setWordWrap(true);
+        m_title->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextPrimary)));
+        h->addWidget(m_title, 1);
+        m_state = new QLabel;
+        m_state->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
+        h->addWidget(m_state);
+        v->addLayout(h);
+        auto *ph = new QHBoxLayout;
+        ph->setSpacing(8);
+        m_bar = new QProgressBar;
+        m_bar->setTextVisible(false);
+        m_bar->setFixedHeight(6);
+        m_bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 3px; } QProgressBar::chunk { background: %2; border-radius: 3px; }").arg(Tok::qs(Tok::Bg2), Tok::qs(Tok::Cyan)));
+        ph->addWidget(m_bar, 1);
+        m_elapsed = new QLabel;
+        m_elapsed->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
+        ph->addWidget(m_elapsed);
+        v->addLayout(ph);
+        m_taskToggle = new QPushButton;
+        m_taskToggle->setFlat(true);
+        m_taskToggle->setStyleSheet(QStringLiteral("text-align: left; border: none; background: transparent; color: %1;").arg(Tok::qs(Tok::TextMuted)));
+        v->addWidget(m_taskToggle);
+        m_tasksBody = new QWidget;
+        m_tasksLay = new QVBoxLayout(m_tasksBody);
+        m_tasksLay->setContentsMargins(0, 0, 0, 0);
+        m_tasksLay->setSpacing(2);
+        m_tasksBody->setVisible(false);
+        v->addWidget(m_tasksBody);
+        QObject::connect(m_taskToggle, &QPushButton::clicked, [this]() {
+            const bool show = !m_tasksBody->isVisible();
+            m_tasksBody->setVisible(show);
+            m_taskToggle->setText(taskToggleText(show));
+        });
+        m_timer = new QTimer(this);
+        m_timer->setInterval(1000);
+        QObject::connect(m_timer, &QTimer::timeout, this, [this]() { updateElapsed(); });
+        m_timer->start();
+        setVisible(false);
+    }
+    void setGoal(const QJsonObject &g)
+    {
+        m_goal = g;
+        const QString title = g.value(QStringLiteral("title")).toString();
+        m_title->setText(title.isEmpty() ? T("（未命名）") : title);
+        const QJsonArray tasks = g.value(QStringLiteral("tasks")).toArray();
+        while (m_tasksLay->count() > 0) {
+            QLayoutItem *it = m_tasksLay->takeAt(0);
+            if (QWidget *w = it->widget()) w->deleteLater();
+            delete it;
+        }
+        int done = 0;
+        for (const QJsonValue &tv : tasks) {
+            const QJsonObject t = tv.toObject();
+            const bool d = t.value(QStringLiteral("done")).toBool();
+            if (d) ++done;
+            auto *row = new QLabel(QStringLiteral("%1 %2").arg(d ? QStringLiteral("✓") : QStringLiteral("○"), t.value(QStringLiteral("title")).toString()));
+            row->setWordWrap(true);
+            row->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(d ? Tok::TextMuted : Tok::TextSecondary)));
+            m_tasksLay->addWidget(row);
+        }
+        const int total = tasks.size();
+        const bool finished = g.value(QStringLiteral("done")).toBool();
+        m_bar->setRange(0, qMax(1, total));
+        m_bar->setValue(finished ? qMax(1, total) : done);
+        m_state->setText(finished ? T("已完成") : T("进行中"));
+        m_state->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(finished ? Tok::Success : Tok::Cyan)));
+        m_taskToggle->setVisible(total > 0);
+        m_taskToggle->setText(taskToggleText(m_tasksBody->isVisible(), done, total));
+        m_taskToggle->setAccessibleName(m_taskToggle->text());
+        m_taskToggle->setVisible(total > 0);
+        updateElapsed();
+        setVisible(!title.isEmpty() || total > 0 || !g.isEmpty());
+    }
+    QString elapsedText() const
+    {
+        if (m_goal.isEmpty()) return QString();
+        const qint64 start = qint64(m_goal.value(QStringLiteral("createdAt")).toDouble());
+        qint64 end = qint64(m_goal.value(QStringLiteral("doneAt")).toDouble());
+        if (end <= 0) end = QDateTime::currentMSecsSinceEpoch();
+        const qint64 ms = qMax<qint64>(0, end - start);
+        const qint64 sec = ms / 1000;
+        if (sec < 60) return T("已用 %1s").arg(sec);
+        return T("已用 %1m%2s").arg(sec / 60).arg(sec % 60);
+    }
+    QString taskToggleText(bool expanded, int done = -1, int total = -1) const
+    {
+        if (done < 0) {
+            const QJsonArray tasks = m_goal.value(QStringLiteral("tasks")).toArray();
+            done = 0;
+            for (const QJsonValue &tv : tasks) if (tv.toObject().value(QStringLiteral("done")).toBool()) ++done;
+            total = tasks.size();
+        }
+        return expanded ? T("子任务 %1/%2 ▾").arg(done).arg(total) : T("子任务 %1/%2 ▸").arg(done).arg(total);
+    }
+    void updateElapsed() { m_elapsed->setText(elapsedText()); }
+    QLabel *m_title = nullptr;
+    QLabel *m_state = nullptr;
+    QLabel *m_elapsed = nullptr;
+    QLabel *m_taskToggle_dummy = nullptr;
+    QPushButton *m_taskToggle = nullptr;
+    QWidget *m_tasksBody = nullptr;
+    QVBoxLayout *m_tasksLay = nullptr;
+    QProgressBar *m_bar = nullptr;
+    QTimer *m_timer = nullptr;
+    QJsonObject m_goal;
 };
 
 // 页面栈：高度按当前页的 sizeHint 计算（QStackedWidget 默认取所有页的最大值，
@@ -2270,6 +2410,8 @@ vStatus->setVisible(true);
     assistDesc->setWordWrap(true);
     assistDesc->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     asl->addWidget(assistDesc);
+    auto *assistGoalCard = new GoalCard;
+    asl->addWidget(assistGoalCard);
 
     // 消息区：欢迎块 / 历史（QScrollArea；整页不再滚动）
     auto *assistMessageStack = new QStackedWidget;
@@ -2711,7 +2853,7 @@ vStatus->setVisible(true);
                            T("。涉及 NixOS 操作（构建/清理/恢复/系统配置）时先读对应 SKILL.md 再回答。");
         }
         QString p = T("你是「玲狐小姐」，开源项目 Linghu（玲狐）的本地 AI 助手（社区项目，非玲珑/Linglong 官方产品）。"
-                                   "用简洁、可靠的中文回答；不确定就说不确定，不编造设备状态、参数或事实。你可以使用工具（get_current_time、file_read、file_list、file_write、shell_exec、load_skill、device_state）：需要实时、文件或设备信息时先调用工具并依据结果回答；file_write 与 shell_exec 会请用户审批，被拒绝时不要重试；需要技能时先 load_skill 读取正文再照做。调用工具时请直接发起工具调用（function call），不要用文字请求批准或复述参数让人批准——写文件/执行命令的批准由系统弹窗处理。") + persona;
+                                   "用简洁、可靠的中文回答；不确定就说不确定，不编造设备状态、参数或事实。你可以使用工具（get_current_time、file_read、file_list、file_write、shell_exec、load_skill、device_state）：需要实时、文件或设备信息时先调用工具并依据结果回答；file_write 与 shell_exec 会请用户审批，被拒绝时不要重试；需要技能时先 load_skill 读取正文再照做。调用工具时请直接发起工具调用（function call），不要用文字请求批准或复述参数让人批准——写文件/执行命令的批准由系统弹窗处理。也可调用 goal_set 建立目标和子任务清单、goal_update 更新完成数（多步任务时先建立目标，每完成一项就更新）。") + persona;
         if (mode == T("翻译助手"))
             return p + T(" 任务：翻译用户给出的文本（默认中译英或英译中，保留专有名词与格式）。");
         if (mode == T("文本续写"))
@@ -2732,6 +2874,8 @@ vStatus->setVisible(true);
     };
 
     QJsonArray assistHistory;
+    QJsonObject assistGoal;
+    auto refreshGoalCard = [&]() { assistGoalCard->setGoal(assistGoal); };
     bool assistBusy = false;
     bool assistStopRequested = false;
     QString assistSessionId;
@@ -2942,6 +3086,7 @@ vStatus->setVisible(true);
                       {QStringLiteral("model"), assistModelCombo->currentData().toString()},
                       {QStringLiteral("role"), assistMode->currentText()},
                       {QStringLiteral("title"), assistantSessionTitle(assistHistory)}};
+        if (!assistGoal.isEmpty()) o.insert(QStringLiteral("goal"), assistGoal);
         QFile f(assistantSessionsDir() + QLatin1Char('/') + assistSessionId + QStringLiteral(".json"));
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
@@ -2970,6 +3115,8 @@ vStatus->setVisible(true);
             assistModelArg = model;
         }
         assistHistory = h;
+        assistGoal = o.value(QStringLiteral("goal")).toObject();
+        refreshGoalCard();
         lastAssistReply.clear();
         QHash<QString, ToolCard *> toolCardsById;
         for (const QJsonValue &v : h) {
@@ -3050,6 +3197,8 @@ vStatus->setVisible(true);
         if (!assistHistory.isEmpty() || !assistRows.isEmpty()) saveSession();
         clearAssistRows();
         assistHistory = QJsonArray();
+        assistGoal = QJsonObject();
+        refreshGoalCard();
         lastAssistReply.clear();
         assistCopyBtn->setEnabled(false);
         assistSessionId = QString::number(QDateTime::currentMSecsSinceEpoch());
@@ -3232,6 +3381,79 @@ vStatus->setVisible(true);
             QStringList hits;
             for (const QString &l : lines) if (q.isEmpty() || l.contains(q, Qt::CaseInsensitive)) hits << l;
             return okJson(QJsonObject{{QStringLiteral("matches"), hits.mid(0, 50).join(QLatin1Char('\n')).left(8000)}});
+        }
+        if (name == QStringLiteral("goal_set") || name == QStringLiteral("goal_update")) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            auto parseTasks = [](const QJsonArray &raw) {
+                QJsonArray out;
+                for (const QJsonValue &tv : raw) {
+                    if (tv.isString()) {
+                        const QString s = tv.toString().trimmed();
+                        if (!s.isEmpty()) out.append(QJsonObject{{QStringLiteral("title"), s}, {QStringLiteral("done"), false}});
+                    } else if (tv.isObject()) {
+                        const QJsonObject to = tv.toObject();
+                        const QString s = to.value(QStringLiteral("title")).toString().trimmed();
+                        if (!s.isEmpty()) out.append(QJsonObject{{QStringLiteral("title"), s}, {QStringLiteral("done"), to.value(QStringLiteral("done")).toBool()}});
+                    }
+                }
+                return out;
+            };
+            if (name == QStringLiteral("goal_set")) {
+                const QString title = args.value(QStringLiteral("title")).toString().trimmed();
+                if (title.isEmpty()) return errJson(T("title 为空"));
+                assistGoal = QJsonObject{{QStringLiteral("title"), title},
+                                         {QStringLiteral("tasks"), parseTasks(args.value(QStringLiteral("tasks")).toArray())},
+                                         {QStringLiteral("createdAt"), double(now)},
+                                         {QStringLiteral("updatedAt"), double(now)},
+                                         {QStringLiteral("done"), false},
+                                         {QStringLiteral("doneAt"), 0}};
+                refreshGoalCard();
+                return okJson(assistGoal);
+            }
+            if (assistGoal.isEmpty()) {
+                const QString title = args.value(QStringLiteral("title")).toString().trimmed();
+                if (title.isEmpty()) return errJson(T("还没有目标，请先用 goal_set 建立目标。"));
+                assistGoal = QJsonObject{{QStringLiteral("title"), title},
+                                         {QStringLiteral("tasks"), QJsonArray()},
+                                         {QStringLiteral("createdAt"), double(now)},
+                                         {QStringLiteral("updatedAt"), double(now)},
+                                         {QStringLiteral("done"), false},
+                                         {QStringLiteral("doneAt"), 0}};
+            }
+            const QString newTitle = args.value(QStringLiteral("title")).toString().trimmed();
+            if (!newTitle.isEmpty()) assistGoal.insert(QStringLiteral("title"), newTitle);
+            if (args.contains(QStringLiteral("tasks")))
+                assistGoal.insert(QStringLiteral("tasks"), parseTasks(args.value(QStringLiteral("tasks")).toArray()));
+            if (args.contains(QStringLiteral("completed"))) {
+                QJsonArray tasks = assistGoal.value(QStringLiteral("tasks")).toArray();
+                const int n = args.value(QStringLiteral("completed")).toInt();
+                for (int i = 0; i < tasks.size(); ++i) {
+                    QJsonObject t = tasks.at(i).toObject();
+                    t.insert(QStringLiteral("done"), i < n);
+                    tasks.replace(i, t);
+                }
+                assistGoal.insert(QStringLiteral("tasks"), tasks);
+            }
+            if (args.contains(QStringLiteral("done"))) {
+                const bool done = args.value(QStringLiteral("done")).toBool();
+                assistGoal.insert(QStringLiteral("done"), done);
+                if (done) {
+                    QJsonArray tasks = assistGoal.value(QStringLiteral("tasks")).toArray();
+                    for (int i = 0; i < tasks.size(); ++i) {
+                        QJsonObject t = tasks.at(i).toObject();
+                        t.insert(QStringLiteral("done"), true);
+                        tasks.replace(i, t);
+                    }
+                    assistGoal.insert(QStringLiteral("tasks"), tasks);
+                    if (qint64(assistGoal.value(QStringLiteral("doneAt")).toDouble()) <= 0)
+                        assistGoal.insert(QStringLiteral("doneAt"), double(now));
+                } else {
+                    assistGoal.insert(QStringLiteral("doneAt"), 0);
+                }
+            }
+            assistGoal.insert(QStringLiteral("updatedAt"), double(now));
+            refreshGoalCard();
+            return okJson(assistGoal);
         }
         return errJson(T("未知工具：") + name);
     };
