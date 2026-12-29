@@ -1,4 +1,20 @@
-# 玲狐（Linghu）｜口袋玲珑的 Linux 控制面板
+<p align="center">
+  <img src="assets/logo/linghu-mark-256.png" width="128" alt="玲狐 Linghu">
+</p>
+
+<h1 align="center">玲狐 Linghu</h1>
+
+<p align="center">
+  <strong>口袋玲珑的 Linux 控制面板</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Kihara777/msfox-linghu/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-7C40F2?style=flat-square" alt="发布版本 v0.1.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.1-6354B8?style=flat-square" alt="许可 MITNC-1.1，源码可见"></a>
+  <br>
+  <img src="https://img.shields.io/badge/platform-NixOS%20%2F%20Linux-3979AC?style=flat-square" alt="目标平台 NixOS / Linux">
+  <img src="https://img.shields.io/badge/desktop-Qt%206%20%C2%B7%20KDE%20Plasma%206-087EAA?style=flat-square" alt="桌面组件 Qt 6 与 KDE Plasma 6">
+</p>
 
 玲狐为 **口袋玲珑（Linglong Host，AMD Ryzen 7 8840U 折叠键盘主机）** 提供 Qt 控制面板和 KDE Plasma 6 小组件。你可以查看功耗、温度和风扇转速，在系统、智能和专家模式之间切换，也可以为不同性能档单独设置核显。
 
@@ -11,9 +27,17 @@
 > [v0.1.0 发布页](https://github.com/Kihara777/msfox-linghu/releases/tag/v0.1.0) 只提供 Qt 前端，不含后台服务。
 > **没有运行中的 `linghud`，面板就没有硬件数据。** 其他 Linux 发行版请先[配置后台服务](docs/install.md)。
 
-![玲狐性能管理页：上方显示 CPU 和 GPU 占用率、功耗、温度与风扇转速；下方选中系统模式，由系统管理性能。](docs/screenshots/qt-breezeblack/design-p1-perf.png)
+![玲狐首页：服务已连接，系统状态卡显示 CPU 和 GPU 温度、功耗、风扇转速、性能模式与电源状态；右侧是口袋玲珑设备线稿，下方有七个功能入口。](docs/screenshots/qt-breezeblack/design-p0-home.png)
 
-更多实机截图：[核显调校](docs/screenshots/qt-breezeblack/design-p2-gpu.png) · [本地助手「玲狐小姐」](docs/screenshots/qt-breezeblack/design-p6-chat.png)
+<p align="center">
+  <sub>实机截图摄于 <strong>NixKits 的 BreezeBlack 主题</strong>下（KDE Plasma 6，<code>breeze-black</code> 配色与风格）。</sub>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/qt-breezeblack/design-p2-gpu.png">核显调校</a>
+  ·
+  <a href="docs/screenshots/qt-breezeblack/design-p6-chat.png">本地助手「玲狐小姐」</a>
+</p>
 
 ## NixOS 安装
 
