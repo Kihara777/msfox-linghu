@@ -15,15 +15,16 @@ let
   }) config.services.linghu.assistantModels;
   # alive: 动态参数文件存在时按它启动（assistant.apply 写入，非 router），否则退回 --models-preset router
   assistantRun = pkgs.writeShellScript "linghu-assistant-run" ''
-    # 声明式参数（services.linghu.assistantArgs → /etc/linghu/assistant/args）优先
-    DECL=/etc/linghu/assistant/args
-    if [ -s "$DECL" ]; then
-      mapfile -t a < "$DECL"
-      exec llama-server "''${a[@]}"
-    fi
+    # 运行时动态参数（「本地模型」页 assistant.apply → /var/lib/linghu/assistant/args）优先，模型调整无需 nixos-rebuild；
+    # 其次声明式默认（services.linghu.assistantArgs → /etc/linghu/assistant/args）；都没有则 router 模式。
     ARGS=/var/lib/linghu/assistant/args
     if [ -s "$ARGS" ]; then
       mapfile -t a < "$ARGS"
+      exec llama-server "''${a[@]}"
+    fi
+    DECL=/etc/linghu/assistant/args
+    if [ -s "$DECL" ]; then
+      mapfile -t a < "$DECL"
       exec llama-server "''${a[@]}"
     fi
     exec llama-server --models-preset ${assistantPresetFile} --host 127.0.0.1 --port 8080
@@ -69,7 +70,7 @@ in
     assistantArgs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "声明式 llama-server 参数（与「本地模型」页 apply 的 argv 同形，不含命令名）：非空时写 /etc/linghu/assistant/args 并优先于运行时 assistant.apply 写入的 /var/lib/linghu/assistant/args；置空则退回运行时参数 / router。";
+      description = "声明式 llama-server 默认参数（与「本地模型」页 apply 的 argv 同形，不含命令名）：写 /etc/linghu/assistant/args，只在没有运行时参数时作为默认启动参数；「本地模型」页的 assistant.apply 写 /var/lib/linghu/assistant/args 并优先覆盖它（动态切换无需 nixos-rebuild）。";
     };
     webSearch = lib.mkOption {
       type = lib.types.bool;

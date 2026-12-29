@@ -18,6 +18,7 @@
     btKeyboard = false; # 蓝牙键盘（BLE HOGP 外设）服务 linghu-btkbd（Fn+F3 控制；需 bluetoothd）
     webSearch = true;  # 同捆本机 SearXNG（127.0.0.1:8888，json）供「玲狐小姐」的 web_search/web_fetch；设 false 声明式禁用
     webSearchPort = 8888; # SearXNG 本地端口（仅 127.0.0.1）
+    assistantArgs = []; # 可选：声明式 llama-server 默认参数（仅在没有运行时参数时生效；「本地模型」页 apply 会写运行时参数并优先覆盖，无需 rebuild）
   };
   # 玲狐小姐（本地助手）默认包含 DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M（构建时下载模型 + modelPresets）；
   # 要加更多模型：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }，详见 docs/linghu-assistant.md。

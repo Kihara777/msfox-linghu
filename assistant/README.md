@@ -16,3 +16,7 @@ Qt「玲狐小姐」页可调用工具：get_current_time、file_read、file_lis
 ## 联网搜索（web_search / web_fetch）
 
 NixOS 模块同捆 SearXNG：`services.linghu.webSearch = true`（默认；`false` 声明式禁用，服务不启动且工具不出现），`services.linghu.webSearchPort`（默认 8888，仅监听 127.0.0.1）。模块把状态写进 `/etc/linghu/web-search.json`（`{enabled, url}`），Qt 读取它决定是否把 web_search / web_fetch 加入工具表；非 NixOS 可用 `LINGHU_WEB_SEARCH_URL` 环境变量指向自建 SearXNG。SearXNG 需要 `search.formats` 包含 `json`。
+
+## llama-server 参数的优先级
+
+运行时 `assistant.apply` 写 `/var/lib/linghu/assistant/args` 并 `systemctl restart linghu-assistant`，**优先**于声明式默认；声明式默认由 NixOS `services.linghu.assistantArgs` 写 `/etc/linghu/assistant/args`，只在没有运行时参数时使用；都没有则退回 `--models-preset` router 模式。「本地模型」页每次应用即时生效，不需要 nixos-rebuild。`assistant.get` 的 `declared` / `declared_args` 反映声明式默认是否存在；清除运行时覆盖（恢复默认）可删 `/var/lib/linghu/assistant/args` 后 `systemctl restart linghu-assistant`。

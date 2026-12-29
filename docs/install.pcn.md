@@ -18,6 +18,7 @@
     btKeyboard = false; # 藍牙鍵盤（BLE HOGP 周辺機器）服務 linghu-btkbd（Fn+F3 制御；bluetoothd 必要）
     webSearch = true;  # 本地 SearXNG（127.0.0.1:8888、JSON）同梱、「玲狐嬢」之 web_search/web_fetch 用；false 時 宣言的 無効化
     webSearchPort = 8888; # SearXNG 本地 端口（127.0.0.1 専用）
+    assistantArgs = []; # 任意：宣言的 llama-server 既定 引数（実行時 引数 無 場合のみ 有効。「本地模型」頁 適用 は 実行時 引数 書込、優先。rebuild 不要）
   };
   # 玲狐嬢（本地助手）既定 DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M 包含（構築時 模型 下載 + modelPresets）；
   # 模型 増加：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }、詳細 docs/linghu-assistant.md 参照。
