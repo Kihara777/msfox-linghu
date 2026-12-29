@@ -39,6 +39,7 @@
 - 空状态：48×48 应用标志 +「想从哪件事开始？」+ 说明 +「整理待办 / 解释报错」两个只填入不发送的建议按钮（仅自由对话且草稿为空时）。
 - 头像：**助手用应用 LOGO**（`assets/logo/linghu-mark-app.svg`，深底圆角）；**用户头像动态取 Linux 账户 profile photo**（AccountsService `users/<user>` 的 `Icon=` → `/var/lib/AccountsService/icons/<user>` → `~/.face.icon` → `~/.face`，圆形剪裁；都没有则**无背景版 LOGO** `assets/logo/linghu-mark.svg`）。
 - 状态五态：检查中 / 就绪 / 未就绪（重新检查）/ 思考中（可先写下一条）/ 错误（回复失败 + 重新检查）；新对话清空须确认；复制回复只复制最近一条完整回复。
+- 会话展示（2026-12-30）：思考过程流式展开、完成后自动折叠为「思考过程 ▸」一行（可点开）；工具卡片执行中展开、完成后折叠为「工具 · 名称 状态 展开 ▸」；每轮回复 meta 行显示「N 步 · X.Xs · tokens A → B · Z tok/s」，输入卡底行显示会话汇总「会话：N 轮 · M 步 · Z tok/s」；助手页在有目标时显示目标卡（目标文字 + 进度条 + 子任务 + 已用时，由 goal_set / goal_update 工具维护，goal 随会话保存）；一轮 file_write 之后插「已编辑 N 个文件 +x −y」折叠卡片（路径与增删行数；shell_exec 改动注明未计入）。会话 JSON 保存 reasoning / files / shellUnknown / stats / goal 并回放。
 
 **截图预览**：`docs/screenshots/qt-breezeblack/sister-empty.png`（空状态）、`sister-thinking.png`（思考中）、`sister-chat.png`（回复后，设备上有账户照片所以用户头像是圆形照片）。
 
