@@ -1497,6 +1497,7 @@ static void handle_hotkey(int fn)
 /* ---------- assistant：按组合写参数并重启 llama-server（非 router） ---------- */
 #define ASSISTANT_ARGS_DIR "/var/lib/linghu/assistant"
 #define ASSISTANT_ARGS_FILE "/var/lib/linghu/assistant/args"
+#define ASSISTANT_DECLARED_ARGS_FILE "/etc/linghu/assistant/args"
 
 static bool json_str_array(const char *json, const char *key, char out[][512], int maxn, int *count, bool *malformed)
 {
@@ -1541,10 +1542,10 @@ static int assistant_args_write(char args[][512], int n, char *err, size_t errle
   return 0;
 }
 
-static int assistant_args_read(char out[][512], int maxn, int *count)
+static int assistant_args_read_file(const char *path, char out[][512], int maxn, int *count)
 {
   *count = 0;
-  FILE *f = fopen(ASSISTANT_ARGS_FILE, "r");
+  FILE *f = fopen(path, "r");
   if (!f) return -1;
   char line[512];
   while (fgets(line, sizeof line, f)) {
@@ -1554,6 +1555,11 @@ static int assistant_args_read(char out[][512], int maxn, int *count)
   }
   fclose(f);
   return 0;
+}
+
+static int assistant_args_read(char out[][512], int maxn, int *count)
+{
+  return assistant_args_read_file(ASSISTANT_ARGS_FILE, out, maxn, count);
 }
 
 static int run_capture(char *const argv[], char *out, size_t outlen)
@@ -2400,6 +2406,8 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "assistant.get") == 0) {
     char args[128][512]; int n = 0;
     int configured = assistant_args_read(args, 128, &n) == 0 && n > 0;
+    char dargs[128][512]; int dn = 0;
+    int declared = assistant_args_read_file(ASSISTANT_DECLARED_ARGS_FILE, dargs, 128, &dn) == 0 && dn > 0;
     char pidbuf[64] = "", statebuf[64] = "";
     char *a1[] = {"systemctl", "show", "--property=MainPID", "--value", "linghu-assistant", NULL};
     char *a2[] = {"systemctl", "show", "--property=ActiveState", "--value", "linghu-assistant", NULL};
@@ -2427,9 +2435,11 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       }
     }
     char es2[256]; json_escape_str(es2, sizeof es2, es);
-    char payload[14000]; size_t used = 0;
-    used += (size_t)snprintf(payload + used, sizeof payload - used, "{\"configured\":%s,\"active\":\"%s\",\"pid\":%ld,\"args\":", configured ? "true" : "false", es2, pid);
+    char payload[24000]; size_t used = 0;
+    used += (size_t)snprintf(payload + used, sizeof payload - used, "{\"configured\":%s,\"active\":\"%s\",\"pid\":%ld,\"declared\":%s,\"args\":", configured ? "true" : "false", es2, pid, declared ? "true" : "false");
     json_str_array_append(payload, sizeof payload, &used, args, configured ? n : 0);
+    used += (size_t)snprintf(payload + used, sizeof payload - used, ",\"declared_args\":");
+    json_str_array_append(payload, sizeof payload, &used, dargs, declared ? dn : 0);
     used += (size_t)snprintf(payload + used, sizeof payload - used, ",\"running_args\":");
     json_str_array_append(payload, sizeof payload, &used, rargs, rn);
     used += (size_t)snprintf(payload + used, sizeof payload - used, "}");

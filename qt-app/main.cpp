@@ -4600,6 +4600,13 @@ vStatus->setVisible(true);
         const McModel *m = cat.model(modelId);
         if (!m) { QMessageBox::warning(&win, T("本地模型"), T("找不到模型适配清单条目")); return; }
         const QStringList args = mcArgs(*m, state, linghuModelsDir()) + mcSamplingArgs(*m, state);
+        {
+            const QJsonObject g0 = callDaemon("assistant.get");
+            if (g0.value("ok").toBool() && g0.value("result").toObject().value(QStringLiteral("declared")).toBool()) {
+                QMessageBox::warning(&win, T("本地模型"), T("NixOS 声明式参数（services.linghu.assistantArgs）已生效：运行时的模型应用不会生效，请改系统配置后 nixos-rebuild。"));
+                return;
+            }
+        }
         const auto ans = QMessageBox::question(&win, T("应用并重启服务"),
             T("这会重启 llama.cpp 服务并中断当前会话。继续？"), QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (ans != QMessageBox::Yes) return;

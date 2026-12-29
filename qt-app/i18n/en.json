@@ -589,5 +589,6 @@
   "发送回答": "Send answer",
   "等待你的回答…": "Waiting for your answer…",
   "联网搜索已由 NixOS 配置禁用（services.linghu.webSearch = false）": "Web search is disabled by the NixOS configuration (services.linghu.webSearch = false)",
-  "联网搜索状态": "Web search status"
+  "联网搜索状态": "Web search status",
+  "NixOS 声明式参数（services.linghu.assistantArgs）已生效：运行时的模型应用不会生效，请改系统配置后 nixos-rebuild。": "NixOS declarative args (services.linghu.assistantArgs) are active: applying a model at runtime will have no effect; change the system configuration and run nixos-rebuild."
 }

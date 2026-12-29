@@ -589,5 +589,6 @@
   "发送回答": "回答 送信",
   "等待你的回答…": "回答 待機中…",
   "联网搜索已由 NixOS 配置禁用（services.linghu.webSearch = false）": "联网検索 NixOS 設定 により 無効（services.linghu.webSearch = false）",
-  "联网搜索状态": "联网検索 状態"
+  "联网搜索状态": "联网検索 状態",
+  "NixOS 声明式参数（services.linghu.assistantArgs）已生效：运行时的模型应用不会生效，请改系统配置后 nixos-rebuild。": "NixOS 宣言的 引数（services.linghu.assistantArgs）有効：実行時 模型 適用 無効、系統設定 変更後 nixos-rebuild 必要。"
 }
