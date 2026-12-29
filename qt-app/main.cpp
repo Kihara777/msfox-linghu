@@ -1262,6 +1262,8 @@ int main(int argc, char **argv)
     bool probeMin = false;
     bool probeFocus = false;
     bool probeState = false;
+    // --tray：启动后不显示主窗口，只在托盘（登录自启动用，见 NixOS 模块的 xdg/autostart）
+    bool startTray = false;
     QString osdDemo;
     bool scrollBottom = false;
     QString assistAsk;
@@ -1278,6 +1280,7 @@ int main(int argc, char **argv)
         else if (a == "--probe-min") probeMin = true;
         else if (a == "--probe-focus") probeFocus = true;
         else if (a == "--probe-state") probeState = true;
+        else if (a == "--tray") startTray = true;
         else if (a == "--osd-demo" && i + 1 < argc) osdDemo = QString::fromLocal8Bit(argv[++i]);
         else if (a == "--size" && i + 1 < argc) {
             const QStringList wh = QString::fromLocal8Bit(argv[++i]).split(QLatin1Char('x'));
@@ -4246,7 +4249,7 @@ btModeStatus->setVisible(true);
     });
     hkTimer->start(80);
 
-    win.show();
+    if (!startTray) win.show();
     // ================= 启动闸门：服务检测 / 启动 / 失败处理 =================
     auto runCmd = [](const QString &prog, const QStringList &args, int ms, bool *ok = nullptr) {
         QProcess p;

@@ -110,7 +110,19 @@ in
     # 登录后自启动 linghu-qt（/etc/xdg/autostart）
     environment.etc = lib.mkMerge [
       (lib.mkIf (cfg.qtApp && cfg.autostart) {
-        "xdg/autostart/linglong-qt.desktop".source = "${qtApp}/share/applications/linghu.desktop";
+        # 登录自启动：--tray，最小化到托盘、不弹出主窗口
+        "xdg/autostart/linglong-qt.desktop".text = ''
+          [Desktop Entry]
+          Type=Application
+          Name=玲狐
+          Name[zh_CN]=玲狐
+          Comment=玲狐 — Linglong Host control panel (linghud client)
+          Exec=${qtApp}/bin/linghu-qt --tray
+          Icon=linghu
+          Terminal=false
+          Categories=System;
+          X-GNOME-Autostart-enabled=true
+        '';
       })
       (lib.mkIf cfg.assistant {
         "linghu/assistant/SOUL.md".source = ../../assistant/md_files/zh/SOUL.md;
