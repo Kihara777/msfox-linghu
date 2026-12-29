@@ -29,11 +29,17 @@
 都可通过根 flake 的 `packages.x86_64-linux.*` 单独构建：`liblinghu`, `linghud`, `linghu-qt`,
 `linghu-plasmoid`, `linghu-suite`, `linghu-tarball`。
 
-## 其它系统（非 NixOS，暂为「可搬运目录」）
+## 其它系统（非 NixOS）
 
-`nix build <项目根>#linghu-suite` 得到一个目录（`bin/llctl`, `bin/linghu-qt`, `libexec/linghud`,
-`lib/liblinghu.so`, `include/linghu.h`, `share/linglong/docs…`）。**它仍依赖 /nix/store**（Qt、glibc 等），
-只能在 NixOS 或装了 Nix store 的环境跑；真正的通用包（AppImage 捆绑依赖）尚未实现。
+**AppImage（推荐，前端）**：`nix build github:Kihara777/msfox-linghu#linghu-qt-appimage`
+→ `linghu-qt-0.1.0-x86_64.AppImage`（自包含：Qt 平台插件、字体、glibc、liblinghu.so 都在包内，不依赖 /nix/store）。
+NixOS / FUSE 受限环境用 `APPIMAGE_EXTRACT_AND_RUN=1 ./linghu-qt-0.1.0-x86_64.AppImage`。
+**注意它是 linghu-qt 前端**：需要 `linghud` 服务（root）在跑才有数据；NixOS 用户用 `services.linghu.enable`，
+其它系统按 `linghud/README.md` 自行构建运行。
+
+**可搬运目录**：`nix build <项目根>#linghu-suite` 得到一个目录（`bin/llctl`, `bin/linghu-qt`, `libexec/linghud`,
+`lib/liblinghu.so`, `include/linghu.h`, `share/linglong/docs…`）。它仍依赖 /nix/store（Qt、glibc 等），
+只能在 NixOS 或装了 Nix store 的环境跑。
 
 systemd 单元示例：
 
