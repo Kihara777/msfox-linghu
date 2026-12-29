@@ -49,6 +49,8 @@
 | `gpu.verify.status` | — | `{running, ok, profile, error, gpu_temp_c}` |
 | `sensors.subscribe` | `interval_ms`(≥100, 既定 1000) | `{"subscribed":true,"interval_ms":N}`；以降は継続的に `{"event":"sensors","data":{...}}` をプッシュする |
 | `sensors.unsubscribe` | — | `{"ok":true}` |
+| `assistant.apply` | `args`（llama-server の argv 配列。各項目 511 バイト以下・改行なし） | `{"ok":true}`（`/var/lib/linghu/assistant/args` を書き出し `systemctl restart linghu-assistant` を実行。成功は準備完了を意味しない） |
+| `assistant.get` | — | `{configured, active, pid, args, running_args}`（`args` = 目標引数ファイル、`running_args` = `/proc/<MainPID>/cmdline` 再読み込み） |
 | `shutdown` | — | `{"ok":true}`（終了；テスト用） |
 
 ### sensors オブジェクト

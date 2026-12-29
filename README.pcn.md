@@ -85,6 +85,7 @@ Qt 面板、Plasma 小部品、DSH 拡張 同一 `linghud` 共用。root 権限 
 | 服務與硬体 | [linghud](linghud/) 後台服務 與 `llctl` 指令行 client 提供；[liblinghu](liblinghu/) C interface 提供 |
 | 藍牙鍵盤 | [bt-keyboard](bt-keyboard/) 口袋玲瓏 藍牙鍵盤 周辺機器 使用 可能 |
 | 助手與統合 | [assistant](assistant/)「玲狐嬢」之 角色·技能·模型設定 提供；[dsh-plugin](dsh-plugin/) DeepSeek Harness `linghud` 呼出 可能 |
+| 本地模型 | [linghu-qt](qt-app/)「本地模型」頁：schema 駆動 模型配置（Qwen4-35B-A3B 等）、HF/ModelScope download 源、asset 一覧＋download 門控、黑名単；適用時 組合引数 生成＋`llama-server` 再起動（非 router）。catalog：`assistant/models-catalog.json` |
 | 梱包與素材 | [packaging](packaging/) AppImage·tarball·`linghu-suite` 構築；[assets](assets/) 図標 與 機器線画 収録 |
 
 [導入指南](docs/install.pcn.md) · [部品構造](docs/architecture.pcn.md) · [linghud 通信規約](docs/linghud-protocol.pcn.md) · [liblinghu C ABI](docs/liblinghu-api.pcn.md) · [界面設計規範](docs/design/visual-language.md)

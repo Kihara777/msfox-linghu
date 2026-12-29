@@ -49,6 +49,8 @@
 | `gpu.verify.status` | — | `{running, ok, profile, error, gpu_temp_c}` |
 | `sensors.subscribe` | `interval_ms`(≥100, 默认 1000) | `{"subscribed":true,"interval_ms":N}`；之后持续推 `{"event":"sensors","data":{...}}` |
 | `sensors.unsubscribe` | — | `{"ok":true}` |
+| `assistant.apply` | `args`（llama-server argv 数组，每项 ≤511 字节、不含换行） | `{"ok":true}`（写 `/var/lib/linghu/assistant/args` 并 `systemctl restart linghu-assistant`；返回成功≠就绪） |
+| `assistant.get` | — | `{configured, active, pid, args, running_args}`（`args`=目标参数文件；`running_args`=`/proc/<MainPID>/cmdline` 回读） |
 | `shutdown` | — | `{"ok":true}`（退出；测试用） |
 
 ### sensors 对象

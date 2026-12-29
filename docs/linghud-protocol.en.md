@@ -49,6 +49,8 @@ NaN in numbers is output as JSON `null`.
 | `gpu.verify.status` | — | `{running, ok, profile, error, gpu_temp_c}` |
 | `sensors.subscribe` | `interval_ms`(≥100, default 1000) | `{"subscribed":true,"interval_ms":N}`; afterwards it continuously pushes `{"event":"sensors","data":{...}}` |
 | `sensors.unsubscribe` | — | `{"ok":true}` |
+| `assistant.apply` | `args` (llama-server argv array; each entry <=511 bytes, no newlines) | `{"ok":true}` (writes `/var/lib/linghu/assistant/args` and runs `systemctl restart linghu-assistant`; success is not readiness) |
+| `assistant.get` | — | `{configured, active, pid, args, running_args}` (`args` = target args file; `running_args` = `/proc/<MainPID>/cmdline` readback) |
 | `shutdown` | — | `{"ok":true}` (exit; for testing) |
 
 ### sensors Object

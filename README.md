@@ -85,6 +85,7 @@ Qt 面板、Plasma 小组件和 DSH 插件共用同一个 `linghud`。它以 roo
 | 服务与硬件 | [linghud](linghud/) 提供后台服务和 `llctl` 命令行客户端；[liblinghu](liblinghu/) 提供 C 接口 |
 | 蓝牙键盘 | [bt-keyboard](bt-keyboard/) 让口袋玲珑作为蓝牙键盘外设使用 |
 | 助手与集成 | [assistant](assistant/) 提供「玲狐小姐」的角色、技能和模型配置；[dsh-plugin](dsh-plugin/) 让 DeepSeek Harness 调用 `linghud` |
+| 本地模型 | [linghu-qt](qt-app/) 的「本地模型」页：schema 驱动的模型配置（Qwen4-35B-A3B 等），HF/ModelScope 下载源、资产清单与下载门控、黑名单；应用时按组合拼参数重启 `llama-server`（非 router）。适配清单 `assistant/models-catalog.json` |
 | 打包与素材 | [packaging](packaging/) 构建 AppImage、tarball 和 `linghu-suite`；[assets](assets/) 收录图标和设备线稿 |
 
 [安装指南](docs/install.md) · [组件架构](docs/architecture.md) · [linghud 通信协议](docs/linghud-protocol.md) · [liblinghu C ABI](docs/liblinghu-api.md) · [界面设计规范](docs/design/visual-language.md)

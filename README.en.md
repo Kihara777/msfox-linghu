@@ -85,6 +85,7 @@ The Qt panel, Plasma widget and DSH plugin share one `linghud`. It runs as root 
 | Service and hardware | [linghud](linghud/) provides the background service and the `llctl` CLI client; [liblinghu](liblinghu/) provides the C interface |
 | Bluetooth keyboard | [bt-keyboard](bt-keyboard/) lets Pocket Linglong be used as a Bluetooth keyboard peripheral |
 | Assistant and integration | [assistant](assistant/) provides the "Ms. Linghu" character, skills and model configuration; [dsh-plugin](dsh-plugin/) lets DeepSeek Harness call `linghud` |
+| Local models | The "Local Models" page in [linghu-qt](qt-app/): schema-driven model configuration (Qwen4-35B-A3B and more), HF/ModelScope download sources, asset list with download gating, blacklist; applying restarts `llama-server` with the selected arguments (no router). Catalog: `assistant/models-catalog.json` |
 | Packaging and assets | [packaging](packaging/) builds the AppImage, tarball and `linghu-suite`; [assets](assets/) contains icons and device line art |
 
 [Installation Guide](docs/install.en.md) · [Component Architecture](docs/architecture.en.md) · [linghud Protocol](docs/linghud-protocol.en.md) · [liblinghu C ABI](docs/liblinghu-api.en.md) · [Interface Design Guidelines](docs/design/visual-language.md)

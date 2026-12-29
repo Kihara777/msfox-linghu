@@ -85,6 +85,7 @@ Qt パネル、Plasma ウィジェット、DSH プラグインは同じ `linghud
 | サービスとハードウェア | [linghud](linghud/) がバックエンドサービスと `llctl` コマンドラインクライアントを提供；[liblinghu](liblinghu/) が C インターフェースを提供 |
 | Bluetooth キーボード | [bt-keyboard](bt-keyboard/) でポケット玲瓏を Bluetooth キーボード周辺機器として使える |
 | アシスタントと連携 | [assistant](assistant/) が「玲狐お嬢様」のキャラクター、スキル、モデル設定を提供；[dsh-plugin](dsh-plugin/) で DeepSeek Harness から `linghud` を呼び出せる |
+| ローカルモデル | [linghu-qt](qt-app/) の「ローカルモデル」ページ：schema 駆動のモデル設定（Qwen4-35B-A3B など）、HF/ModelScope のダウンロード元、アセット一覧とダウンロード制御、ブラックリスト。適用時は選択した引数で `llama-server` を再起動（router なし）。カタログは `assistant/models-catalog.json` |
 | パッケージングと素材 | [packaging](packaging/) が AppImage、tarball、`linghu-suite` をビルド；[assets](assets/) にアイコンとデバイス線画を収録 |
 
 [インストールガイド](docs/install.ja.md) · [コンポーネント構成](docs/architecture.ja.md) · [linghud 通信プロトコル](docs/linghud-protocol.ja.md) · [liblinghu C ABI](docs/liblinghu-api.ja.md) · [UI デザイン仕様](docs/design/visual-language.md)

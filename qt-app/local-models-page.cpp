@@ -27,6 +27,11 @@ static QLabel *lmLabel(const QString &t, const char *cls = nullptr)
     return l;
 }
 
+static QString trs(const QString &s)
+{
+    return s.isEmpty() ? s : T(s.toUtf8().constData());
+}
+
 static QString lmSize(qint64 bytes)
 {
     if (bytes >= 1073741824LL) return QStringLiteral("%1 GiB").arg(double(bytes) / 1073741824.0, 0, 'f', 2);
@@ -244,7 +249,7 @@ QWidget *LocalModelsPage::buildModelPage(const McCatalog &cat, const McModel &in
         auto *rl = new QHBoxLayout(wrow);
         rl->setContentsMargins(0, 0, 0, 0);
         rl->setSpacing(8);
-        rl->addWidget(lmLabel(o.label, "dim"));
+        rl->addWidget(lmLabel(trs(o.label), "dim"));
         if (o.kind == QStringLiteral("switch")) {
             auto *cb = new QCheckBox;
             cb->setChecked(state->value(o.id).toBool());
@@ -254,14 +259,14 @@ QWidget *LocalModelsPage::buildModelPage(const McCatalog &cat, const McModel &in
                 if (*refresh) (*refresh)();
             });
             rl->addWidget(cb);
-            if (!o.hint.isEmpty()) rl->addWidget(lmLabel(o.hint, "dim"));
+            if (!o.hint.isEmpty()) rl->addWidget(lmLabel(trs(o.hint), "dim"));
         } else {
             auto *combo = new QComboBox;
             for (const QJsonValue &cv : o.choices) {
                 const QJsonObject c = cv.toObject();
                 const QString val = c.value(QStringLiteral("value")).toString();
                 const QString lbl = c.value(QStringLiteral("label")).toString(val);
-                combo->addItem(lbl, val);
+                combo->addItem(trs(lbl), val);
             }
             combo->setCurrentIndex(combo->findData(state->value(o.id).toString()));
             QObject::connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), page,
@@ -305,7 +310,7 @@ QWidget *LocalModelsPage::buildModelPage(const McCatalog &cat, const McModel &in
         auto *hl = new QHBoxLayout(w);
         hl->setContentsMargins(0, 0, 0, 0);
         hl->setSpacing(8);
-        hl->addWidget(lmLabel(a.label.isEmpty() ? a.id : a.label), 2);
+        hl->addWidget(lmLabel(a.label.isEmpty() ? a.id : trs(a.label)), 2);
         auto *sizeL2 = lmLabel(QString(), "dim");
         hl->addWidget(sizeL2, 1);
         auto *srcL2 = lmLabel(QString(), "dim");
@@ -381,12 +386,12 @@ QWidget *LocalModelsPage::buildModelPage(const McCatalog &cat, const McModel &in
         }
 
         if (d) {
-            status->setText(d->reason + (d->advice.isEmpty() ? QString() : QStringLiteral(" — ") + d->advice));
+            status->setText(trs(d->reason) + (d->advice.isEmpty() ? QString() : QStringLiteral(" — ") + trs(d->advice)));
             apply->setEnabled(false);
             return;
         }
         if (!r) {
-            status->setText(mm.unverifiedReason + (mm.unverifiedAdvice.isEmpty() ? QString() : QStringLiteral(" — ") + mm.unverifiedAdvice));
+            status->setText(trs(mm.unverifiedReason) + (mm.unverifiedAdvice.isEmpty() ? QString() : QStringLiteral(" — ") + trs(mm.unverifiedAdvice)));
             apply->setEnabled(false);
             return;
         }
