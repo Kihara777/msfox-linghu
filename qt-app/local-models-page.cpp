@@ -200,6 +200,11 @@ LocalModelsPage::LocalModelsPage(const QString &catalogPath, const QString &mode
     }
 }
 
+QString LocalModelsPage::statusText() const
+{
+    return m_status ? m_status->text() : QString();
+}
+
 void LocalModelsPage::setStatusText(const QString &t)
 {
     if (m_status) m_status->setText(t);

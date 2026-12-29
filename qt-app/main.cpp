@@ -1289,6 +1289,7 @@ int main(int argc, char **argv)
     int assistContextBudget = 8192;
     QString langArg;
     int lmTab = -1;
+    bool lmAutotest = false;
     QString catalogDump;
     for (int i = 1; i < argc; ++i) {
         const QString a = QString::fromLocal8Bit(argv[i]);
@@ -1313,6 +1314,7 @@ int main(int argc, char **argv)
         else if (a == "--context-budget-tokens" && i + 1 < argc) assistContextBudget = qMax(64, QString::fromLocal8Bit(argv[++i]).toInt());
         else if (a == "--lang" && i + 1 < argc) langArg = QString::fromLocal8Bit(argv[++i]);
         else if (a == "--lm-tab" && i + 1 < argc) lmTab = QString::fromLocal8Bit(argv[++i]).toInt();
+        else if (a == "--lm-autotest") lmAutotest = true;
         else if (a == "--catalog-dump" && i + 1 < argc) catalogDump = QString::fromLocal8Bit(argv[++i]);
     }
     QApplication app(argc, argv);
@@ -3562,6 +3564,40 @@ vStatus->setVisible(true);
     localModelsPage = new LocalModelsPage(shareFile(QStringLiteral("models-catalog.json")), linghuModelsDir(), pageShell);
     localModelsPage->setOfficialWidget(buildModelManagerBody(localModelsPage));
     localModelsPage->onBack = [&] { if (navigateToRow) navigateToRow(0); };
+
+    if (lmAutotest) {
+        // 自测：模拟点「应用并重启服务…」→ 自动点确认框 → 轮询到「已就绪」后输出 PASS 并退出。
+        QTimer::singleShot(1500, &win, [&]() {
+            if (navigateToRow) navigateToRow(7);
+            localModelsPage->setTabIndex(1);
+            QPushButton *btn = nullptr;
+            for (QPushButton *b : localModelsPage->findChildren<QPushButton *>()) {
+                if (b->text().startsWith(QStringLiteral("应用并重启服务"))) { btn = b; break; }
+            }
+            fprintf(stderr, "lm-autotest: apply button=%s enabled=%d\n", btn ? "found" : "missing", btn ? int(btn->isEnabled()) : -1);
+            if (btn && btn->isEnabled()) btn->click();
+        });
+        auto *autoTimer = new QTimer(&win);
+        autoTimer->setInterval(400);
+        QObject::connect(autoTimer, &QTimer::timeout, &win, [&]() {
+            for (QWidget *w : QApplication::topLevelWidgets()) {
+                auto *mb = qobject_cast<QMessageBox *>(w);
+                if (!mb || !mb->isVisible()) continue;
+                if (mb->icon() == QMessageBox::Question) {
+                    if (auto *b = mb->button(QMessageBox::Yes)) { fprintf(stderr, "lm-autotest: confirm Yes\n"); b->click(); }
+                } else {
+                    fprintf(stderr, "lm-autotest: message: %s\n", qPrintable(mb->text()));
+                    mb->accept();
+                }
+            }
+            if (localModelsPage->statusText().startsWith(QStringLiteral("已就绪"))) {
+                fprintf(stdout, "LM_AUTOTEST_PASS %s\n", qPrintable(localModelsPage->statusText()));
+                fflush(stdout);
+                QApplication::exit(0);
+            }
+        });
+        autoTimer->start();
+    }
 
     localModelsPage->onApply = [&](const QString &modelId, const QJsonObject &state) {
         const McCatalog cat = mcLoad(shareFile(QStringLiteral("models-catalog.json")));

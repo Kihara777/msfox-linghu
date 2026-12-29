@@ -19,6 +19,7 @@ public:
     void setOfficialWidget(QWidget *w);
     void setTabIndex(int i);
     void setStatusText(const QString &t);
+    QString statusText() const;
 
 private:
     QWidget *buildModelPage(const McCatalog &cat, const McModel &m);
