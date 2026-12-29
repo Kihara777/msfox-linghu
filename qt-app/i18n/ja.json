@@ -620,5 +620,6 @@
   "切回默认": "既定に戻す",
   "将清除运行时的模型参数并重启 llama-server（回到声明式默认或 model preset router 模式）。继续？": "実行時のモデル引数を消去して llama-server を再起動します（宣言的既定または model preset の router モードに戻る）。続けますか？",
   "切换失败：%1": "切替に失敗：%1",
-  "已切回默认（model preset router）。": "既定に戻しました（model preset router）。"
+  "已切回默认（model preset router）。": "既定に戻しました（model preset router）。",
+  "切回官方模型预设（router）": "公式モデルプリセットに戻す（router）"
 }

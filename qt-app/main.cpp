@@ -4825,7 +4825,7 @@ vStatus->setVisible(true);
         }
         auto *resetRow = new QHBoxLayout;
         resetRow->addStretch(1);
-        auto *resetBtn = new QPushButton(T("切回默认（model preset）"));
+        auto *resetBtn = new QPushButton(T("切回官方模型预设（router）"));
         resetBtn->setAccessibleName(T("切回默认模型参数"));
         resetBtn->setAutoDefault(false);
         resetRow->addWidget(resetBtn);
