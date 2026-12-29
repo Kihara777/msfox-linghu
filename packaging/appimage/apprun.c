@@ -112,10 +112,34 @@ int main(int argc, char **argv)
 
     char loader[PATH_MAX], exe[PATH_MAX], libpath[PATH_MAX];
     snprintf(loader, sizeof(loader), "%s/lib/ld-linux-x86-64.so.2", appdir);
-    snprintf(exe, sizeof(exe), "%s/usr/bin/linghu-qt", appdir);
     snprintf(libpath, sizeof(libpath), "%s/lib", appdir);
 
-    char **args = calloc((size_t)argc + 6, sizeof(char *));
+    /* --linghud: run the bundled linghud daemon with AppDir glibc/libs (for the systemd unit). */
+    int first = 1;
+    if (argc > 1 && strcmp(argv[1], "--linghud") == 0) {
+        snprintf(exe, sizeof(exe), "%s/usr/libexec/linghud", appdir);
+        first = 2;
+        if (access(exe, X_OK) != 0) {
+            fprintf(stderr, "AppRun: %s missing\n", exe);
+            return 127;
+        }
+    } else if (argc > 1 && strcmp(argv[1], "--install-service") == 0) {
+        /* Needs root: invoked by the qt "install service" button via pkexec, or sudo. */
+        char script[PATH_MAX];
+        snprintf(script, sizeof(script), "%s/usr/libexec/install-service.sh", appdir);
+        char *sargs[4];
+        sargs[0] = "/bin/sh";
+        sargs[1] = script;
+        sargs[2] = (char *)appdir;
+        sargs[3] = NULL;
+        execv("/bin/sh", sargs);
+        fprintf(stderr, "AppRun: exec /bin/sh failed: %s\n", strerror(errno));
+        return 127;
+    } else {
+        snprintf(exe, sizeof(exe), "%s/usr/bin/linghu-qt", appdir);
+    }
+
+    char **args = calloc((size_t)argc + 8, sizeof(char *));
     if (!args) {
         perror("AppRun: calloc");
         return 127;
@@ -126,7 +150,7 @@ int main(int argc, char **argv)
     args[i++] = "--library-path";
     args[i++] = libpath;
     args[i++] = exe;
-    for (int j = 1; j < argc; j++)
+    for (int j = first; j < argc; j++)
         args[i++] = argv[j];
     args[i] = NULL;
 

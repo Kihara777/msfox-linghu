@@ -4262,15 +4262,48 @@ btModeStatus->setVisible(true);
         ? QStringLiteral("/run/current-system/sw/bin/journalctl") : QStringLiteral("journalctl");
     std::function<void()> StartupRetry;
     auto showInstallDialog = [&] {
+        const QString appImage = qEnvironmentVariable("APPIMAGE");
         QDialog dlg(&win);
         dlg.setWindowTitle(T("安装玲狐服务"));
-        dlg.resize(520, 260);
+        dlg.resize(560, 300);
         auto *v = new QVBoxLayout(&dlg);
         auto *t = new QPlainTextEdit;
         t->setReadOnly(true);
+        auto *row = new QHBoxLayout;
+        if (!appImage.isEmpty()) {
+            t->setPlainText(T("玲狐 AppImage 内置 linghud 后台服务。\n\n点击「安装后台服务」会请求管理员授权（pkexec）：把服务复制到 /opt/linghu，创建 linghu 组，并启用 systemd 服务 linghud.service。\n\n安装完成后，重新登录一次（让 linghu 组生效），再点击「重新检测」。"));
+            v->addWidget(t, 1);
+            auto *install = new QPushButton(T("安装后台服务"));
+            auto *recheck = new QPushButton(T("重新检测"));
+            auto *close = new QPushButton(T("关闭"));
+            row->addWidget(install); row->addStretch(1); row->addWidget(recheck); row->addWidget(close);
+            v->addLayout(row);
+            QObject::connect(install, &QPushButton::clicked, [&] {
+                install->setEnabled(false);
+                install->setText(T("正在安装…"));
+                QProcess p;
+                p.start(QStringLiteral("pkexec"), QStringList{appImage, QStringLiteral("--install-service")});
+                if (!p.waitForStarted(5000)) {
+                    t->setPlainText(T("无法启动 pkexec（未安装或没有图形授权）。"));
+                } else {
+                    p.waitForFinished(180000);
+                    const QString out = QString::fromUtf8(p.readAllStandardOutput()) + QString::fromUtf8(p.readAllStandardError());
+                    if (p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) {
+                        t->setPlainText(T("后台服务已安装并启动。\n\n重新登录后，linghu 组权限生效；随后点击「重新检测」。\n\n") + out);
+                    } else {
+                        t->setPlainText(T("安装失败（退出码 %1）：\n\n").arg(p.exitCode()) + out);
+                    }
+                }
+                install->setEnabled(true);
+                install->setText(T("安装后台服务"));
+            });
+            QObject::connect(recheck, &QPushButton::clicked, &dlg, &QDialog::accept);
+            QObject::connect(close, &QPushButton::clicked, &dlg, &QDialog::reject);
+            if (dlg.exec() == QDialog::Accepted && StartupRetry) StartupRetry();
+            return;
+        }
         t->setPlainText(T("玲狐需要 linghud 服务才能正常使用。\n\nNixOS（声明式）：\n  services.linghu.enable = true;\n  sudo nixos-rebuild switch --flake <flake路径>#linglong\n\n其他 Linux：\n  请按项目安装文档安装并启动 linghud 服务（需要 /run/linghud.sock）。\n\n安装完成后点击「重新检测」。"));
         v->addWidget(t, 1);
-        auto *row = new QHBoxLayout;
         auto *copy = new QPushButton(T("复制命令"));
         auto *recheck = new QPushButton(T("重新检测"));
         auto *close = new QPushButton(T("关闭"));

@@ -116,6 +116,35 @@ static bool find_sunshine(char *out, size_t n)
   return false;
 }
 
+static bool find_ffmpeg(char *out, size_t n)
+{
+  const char *env = getenv("LINGHU_FFMPEG");
+  if (file_executable(env)) { snprintf(out, n, "%s", env); return true; }
+  static const char *cands[] = {
+    "/run/current-system/sw/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "/usr/bin/ffmpeg",
+  };
+  for (size_t i = 0; i < sizeof cands / sizeof cands[0]; i++)
+    if (file_executable(cands[i])) { snprintf(out, n, "%s", cands[i]); return true; }
+  const char *path = getenv("PATH");
+  if (path) {
+    const char *p = path;
+    while (*p) {
+      const char *e = strchr(p, ':');
+      size_t len = e ? (size_t)(e - p) : strlen(p);
+      if (len > 0 && len + 16 < 512) {
+        char cand[512];
+        snprintf(cand, sizeof cand, "%.*s/ffmpeg", (int)len, p);
+        if (file_executable(cand)) { snprintf(out, n, "%s", cand); return true; }
+      }
+      if (!e) break;
+      p = e + 1;
+    }
+  }
+  return false;
+}
+
 static bool loopback_port_open(unsigned port)
 {
   int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
@@ -1995,11 +2024,16 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       reply(out, outlen, id, false, eb);
       return;
     }
+    char ffbin[512] = "";
+    if (!find_ffmpeg(ffbin, sizeof ffbin)) {
+      reply(out, outlen, id, false, "\"找不到 ffmpeg（GPU 负载验证需要 ffmpeg；可设置 LINGHU_FFMPEG 指定路径）\"");
+      return;
+    }
     const pid_t pid = fork();
     if (pid == 0) {
       const int dn = open("/dev/null", O_WRONLY);
       if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); if (dn > 2) close(dn); }
-      execl("/run/current-system/sw/bin/ffmpeg", "ffmpeg", "-v", "error",
+      execl(ffbin, "ffmpeg", "-v", "error",
             "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30", "-t", "600",
             "-init_hw_device", "vaapi=va:/dev/dri/renderD128", "-filter_hw_device", "va",
             "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-",

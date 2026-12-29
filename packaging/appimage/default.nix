@@ -32,6 +32,8 @@ let
 
   qtApp = callPackage ../../qt-app { inherit liblinghu; };
   liblinghu = callPackage ../../liblinghu { };
+  # 内置 lunghud 守护：AppImage 自己带后台服务，安装脚本会把它装进 /opt/linghu
+  linghud = callPackage ../../linghud { inherit liblinghu; };
 
   # AppImage type2 runtime。continuous 资产会随上游重建而变化，这里把 2026-10-19 那次的
   # sha256 钉死：上游变了就构建失败（hash mismatch），不会悄悄换掉 runtime。
@@ -61,7 +63,7 @@ let
   # 完整运行时闭包（lib.closePropagation 只追 propagatedBuildInputs，会漏掉
   # QtNetwork 的 krb5/libssh2 这类普通 buildInputs —— 所以用 closureInfo 的 store-paths）。
   closure = closureInfo {
-    rootPaths = [ qtApp liblinghu qt6.qtbase qt6.qtwayland ];
+    rootPaths = [ qtApp liblinghu linghud qt6.qtbase qt6.qtwayland ];
   };
 
   qtPlugins = "${qt6.qtbase}/lib/qt-6/plugins";
@@ -75,18 +77,23 @@ stdenvNoCC.mkDerivation {
   buildCommand = ''
     set -euo pipefail
     APPDIR=$TMPDIR/AppDir
-    mkdir -p "$APPDIR"/{usr/bin,usr/lib/qt6/plugins,usr/share/fonts,usr/share/icons/hicolor/scalable/apps,usr/share/applications,usr/share/linglong,lib/gconv}
+    mkdir -p "$APPDIR"/{usr/bin,usr/libexec,usr/lib/qt6/plugins,usr/share/fonts,usr/share/icons/hicolor/scalable/apps,usr/share/applications,usr/share/linglong,lib/gconv}
 
     # --- 主程序与启动器 ---
     cp -L ${qtApp}/bin/.linghu-qt-wrapped "$APPDIR/usr/bin/linghu-qt"
     cp ${appRun}/bin/AppRun "$APPDIR/AppRun"
     cp -L ${liblinghu}/lib/liblinghu.so "$APPDIR/lib/liblinghu.so"
+    # 内置 linghud 守护二进制 + 安装脚本
+    cp -L ${linghud}/libexec/linghud "$APPDIR/usr/libexec/linghud"
+    cp ${./install-service.sh} "$APPDIR/usr/libexec/install-service.sh"
+    chmod 755 "$APPDIR/usr/libexec/linghud" "$APPDIR/usr/libexec/install-service.sh"
     cp ${../../LICENSE} "$APPDIR/usr/share/linglong/LICENSE"
     mkdir -p "$APPDIR/usr/share/linghu"
     for f in linghu-mark-app.svg linghu-mark.svg linglong-outline.svg official-models.json; do
       cp ${qtApp}/share/linghu/$f "$APPDIR/usr/share/linghu/$f"
     done
     cp -r ${qtApp}/share/linghu/icons "$APPDIR/usr/share/linghu/icons"
+    cp -r ${qtApp}/share/linghu/i18n "$APPDIR/usr/share/linghu/i18n"
 
     # --- Qt 插件（清单是显式的：Qt 升级改了文件名就在构建期失败） ---
     pushd ${qtPlugins} >/dev/null
@@ -137,6 +144,7 @@ stdenvNoCC.mkDerivation {
     }
 
     copy_deps "$APPDIR/usr/bin/linghu-qt"
+    copy_deps "$APPDIR/usr/libexec/linghud"
     while IFS= read -r f; do copy_deps "$f"; done < <(find "$APPDIR/usr/lib/qt6/plugins" -type f -name '*.so')
 
     # --- glibc loader / nss / gconv（不拷 gconv-modules.cache：里面是 /nix/store 路径） ---
