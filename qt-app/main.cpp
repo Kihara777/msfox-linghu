@@ -4,6 +4,7 @@
 #include <QApplication>
 #include "tokens.h"
 #include <QDialog>
+#include <QEventLoop>
 #include <QInputDialog>
 #include <QFileDialog>
 #include <QSaveFile>
@@ -538,6 +539,37 @@ public:
     }
 private:
     QBoxLayout *m_groups = nullptr;
+};
+
+// 聊天前层宿主（v5 滑盖）：前层保持自身宽度只整体右移，由宿主裁切（不压缩内容）。
+class AssistHost : public QWidget
+{
+public:
+    explicit AssistHost(QWidget *child, QWidget *parent = nullptr) : QWidget(parent), m_child(child)
+    {
+        m_child->setParent(this);
+        setMinimumSize(0, 0);
+    }
+    void setSlide(int px)
+    {
+        if (m_slide == px) return;
+        m_slide = px;
+        layoutChild();
+    }
+    int slide() const { return m_slide; }
+protected:
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QWidget::resizeEvent(e);
+        layoutChild();
+    }
+private:
+    void layoutChild()
+    {
+        if (m_child) m_child->setGeometry(m_slide, 0, width(), height());
+    }
+    QWidget *m_child = nullptr;
+    int m_slide = 0;
 };
 
 // 即时控制开关：有位移的滑钮（与 p3 待应用草稿的方框区分形状）。
@@ -3194,7 +3226,8 @@ vStatus->setVisible(true);
     inputFoot->addWidget(assistSend);
     inputCardLay->addLayout(inputFoot);
     asl->addWidget(assistInputCard);
-    contentStack->addWidget(assistPage);
+    auto *assistHost = new AssistHost(assistPage);
+    contentStack->addWidget(assistHost);
     // ================= GPU（配置隶属性能配置档，非全局） =================
     auto *gpuPage = new QWidget;
     auto *gpl = new QVBoxLayout(gpuPage);
@@ -3493,7 +3526,7 @@ vStatus->setVisible(true);
             return;
         }
         if (row == 6) {
-            contentStack->setCurrentWidget(assistPage);
+            contentStack->setCurrentWidget(assistHost);
             if (onAssistShow) onAssistShow();
         } else {
             contentStack->setCurrentWidget(scroll);
@@ -5220,12 +5253,14 @@ vStatus->setVisible(true);
     });
     QObject::connect(assistClear, &QPushButton::clicked, [&] { newSession(); updateWelcome(); });
     auto openSessionManager = [&]() {
+        QEventLoop loop;
         QWidget *dlg = new QWidget(&win);
         dlg->setObjectName(QStringLiteral("sessionPanel"));
         dlg->setStyleSheet(QStringLiteral("QWidget#sessionPanel { background: %1; border: 1px solid %2; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
-        const QPoint base = assistPage->mapTo(&win, QPoint(0, 0));
-        const int panelW = assistPage->width() <= 420 ? assistPage->width() : qMin(660, assistPage->width() - 48);
-        const QRect target(base.x(), base.y(), panelW, assistPage->height());
+        const QPoint base = assistHost->mapTo(&win, QPoint(0, 0));
+        const int hostW = assistHost->width();
+        const int panelW = hostW <= 420 ? hostW : qMin(660, hostW - 48);
+        const QRect target(base.x(), base.y(), panelW, assistHost->height());
         dlg->setGeometry(target.translated(-panelW, 0));
         dlg->raise();
         dlg->show();
@@ -5236,7 +5271,36 @@ vStatus->setVisible(true);
         anim->setEndValue(target);
         QObject::connect(anim, &QPropertyAnimation::finished, &win, [anim]() { anim->deleteLater(); });
         anim->start();
-        auto closePanel = [dlg]() { dlg->hide(); dlg->deleteLater(); };
+        auto *hostAnim = new QVariantAnimation(&win);
+        hostAnim->setStartValue(0);
+        hostAnim->setEndValue(panelW);
+        hostAnim->setDuration(200);
+        hostAnim->setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(hostAnim, &QVariantAnimation::valueChanged, &win, [assistHost](const QVariant &v) { assistHost->setSlide(v.toInt()); });
+        QObject::connect(hostAnim, &QVariantAnimation::finished, &win, [hostAnim]() { hostAnim->deleteLater(); });
+        hostAnim->start();
+        auto closing = std::make_shared<bool>(false);
+        auto closePanel = [&, dlg, panelW, target]() {
+            if (*closing) return;
+            *closing = true;
+            auto *ha = new QVariantAnimation(&win);
+            ha->setStartValue(panelW);
+            ha->setEndValue(0);
+            ha->setDuration(200);
+            ha->setEasingCurve(QEasingCurve::OutCubic);
+            QObject::connect(ha, &QVariantAnimation::valueChanged, &win, [assistHost](const QVariant &v) { assistHost->setSlide(v.toInt()); });
+            QObject::connect(ha, &QVariantAnimation::finished, &win, [ha]() { ha->deleteLater(); });
+            auto *pa = new QPropertyAnimation(dlg, "geometry", &win);
+            pa->setDuration(200);
+            pa->setEasingCurve(QEasingCurve::OutCubic);
+            pa->setStartValue(dlg->geometry());
+            pa->setEndValue(target.translated(-panelW, 0));
+            QObject::connect(pa, &QPropertyAnimation::finished, &win, [dlg]() { dlg->hide(); dlg->deleteLater(); });
+            QObject::connect(pa, &QPropertyAnimation::finished, &win, [pa]() { pa->deleteLater(); });
+            pa->start();
+            ha->start();
+            QTimer::singleShot(220, &win, [&loop]() { loop.quit(); });
+        };
         auto *mv = new QVBoxLayout(dlg);
         mv->setContentsMargins(16, 14, 16, 14);
         mv->setSpacing(10);
@@ -5419,6 +5483,7 @@ vStatus->setVisible(true);
             QMessageBox::information(dlg, T("会话管理"), T("已导入副本。"));
             reload();
         });
+        loop.exec();
     };
     QObject::connect(assistSessionBtn, &QPushButton::clicked, [&]() { openSessionManager(); });
     QObject::connect(assistMode, &QComboBox::currentTextChanged, [&](const QString &) { updateWelcome(); });
