@@ -117,7 +117,8 @@ function readConfigFile() {
           return {
             transport: 'ssh', host: String(o.host), user: o.user ? String(o.user) : undefined,
             port: o.port ?? o.sshPort ?? 22, identityFile: o.identityFile ? String(o.identityFile) : undefined,
-            remoteSocket: o.remoteSocket ? String(o.remoteSocket) : '/run/linghud.sock', source: p,
+            remoteSocket: o.remoteSocket ? String(o.remoteSocket) : '/run/linghud.sock',
+            sshOptions: Array.isArray(o.sshOptions) ? o.sshOptions.map(String) : undefined, source: p,
           };
         }
       }
@@ -193,10 +194,11 @@ function killQuiet(child) {
 
 async function callViaSsh(t, method, params, timeoutMs) {
   const local = join(tmpdir(), `linghu-ssh-${process.pid}-${Math.random().toString(36).slice(2, 8)}.sock`);
-  const args = ['-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-N', '-L',
+  const args = ['-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-o', 'StrictHostKeyChecking=accept-new', '-N', '-L',
     `${local}:${t.remoteSocket || '/run/linghud.sock'}`];
   if (t.port) args.push('-p', String(t.port));
   if (t.identityFile) args.push('-i', t.identityFile);
+  if (Array.isArray(t.sshOptions)) args.push(...t.sshOptions);
   args.push(t.user ? `${t.user}@${t.host}` : t.host);
   const child = spawn('ssh', args, { stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
@@ -338,6 +340,7 @@ export function apply(ctx) {
       user: { type: 'string', description: 'ssh user (transport=ssh).' },
       identityFile: { type: 'string', description: 'ssh identity file (transport=ssh).' },
       remoteSocket: { type: 'string', description: 'remote linghud unix socket for ssh tunnel (default /run/linghud.sock).' },
+      sshOptions: { type: 'array', items: { type: 'string' }, description: 'extra ssh options for the tunnel, e.g. ["-o","UserKnownHostsFile=/dev/null"].' },
     },
     output: jsonOutput,
     async execute(args) {
@@ -356,6 +359,7 @@ export function apply(ctx) {
             transport: 'ssh', host: args.host, user: args.user,
             port: Number(args.port ?? 22), identityFile: args.identityFile,
             remoteSocket: args.remoteSocket || '/run/linghud.sock',
+            sshOptions: Array.isArray(args.sshOptions) ? args.sshOptions.map(String) : undefined,
           };
         } else {
           return { ok: false, error: 'transport must be socket, tcp or ssh' };
