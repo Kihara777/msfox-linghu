@@ -28,6 +28,7 @@
 #include <QPair>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <vector>
 #include <QInputMethodEvent>
 #include <QMessageBox>
 #include "i18n.h"
@@ -1222,6 +1223,93 @@ private:
     QLabel *m_args = nullptr;
     QLabel *m_result = nullptr;
     QPushButton *m_toggle = nullptr;
+};
+
+// 行级 diff 计数（LCS；文件太大时退化为行数差）。
+static void lineDiffCounts(const QString &oldText, const QString &newText, int *added, int *removed)
+{
+    const QStringList a = oldText.isEmpty() ? QStringList() : oldText.split(QLatin1Char('\n'));
+    const QStringList b = newText.isEmpty() ? QStringList() : newText.split(QLatin1Char('\n'));
+    const int n = a.size(), mm = b.size();
+    if (n > 1500 || mm > 1500) { const int d = mm - n; *added = qMax(0, d); *removed = qMax(0, -d); return; }
+    std::vector<int> prev(mm + 1, 0), cur(mm + 1, 0);
+    for (int i = 1; i <= n; ++i) {
+        for (int j = 1; j <= mm; ++j)
+            cur[j] = a[i - 1] == b[j - 1] ? prev[j - 1] + 1 : qMax(prev[j], cur[j - 1]);
+        prev.swap(cur);
+    }
+    const int lcs = prev[mm];
+    *added = mm - lcs;
+    *removed = n - lcs;
+}
+
+// 已编辑/生成的文件列表卡片：一段回复内 file_write 的路径与 ±行数。
+class FileChangeCard : public QFrame
+{
+public:
+    FileChangeCard(const QJsonArray &files, bool shellUnknown, QWidget *parent = nullptr) : QFrame(parent)
+    {
+        setObjectName("toolCard");
+        setStyleSheet(QStringLiteral("QFrame#toolCard { background-color: %1; border: 1px solid %2; border-radius: 12px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(12, 10, 12, 10);
+        v->setSpacing(6);
+        int totalAdded = 0, totalRemoved = 0;
+        for (const QJsonValue &fv : files) {
+            const QJsonObject f = fv.toObject();
+            totalAdded += f.value(QStringLiteral("added")).toInt();
+            totalRemoved += f.value(QStringLiteral("removed")).toInt();
+        }
+        auto *h = new QHBoxLayout;
+        h->setSpacing(8);
+        auto *nm = new QLabel(T("已编辑 %1 个文件").arg(files.size()));
+        QFont nf = nm->font();
+        nf.setBold(true);
+        nm->setFont(nf);
+        nm->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextPrimary)));
+        h->addWidget(nm);
+        auto *sum = new QLabel(QStringLiteral("+%1 −%2").arg(totalAdded).arg(totalRemoved));
+        sum->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
+        h->addWidget(sum);
+        h->addStretch(1);
+        auto *toggle = new QPushButton(T("展开 ▸"));
+        toggle->setFlat(true);
+        toggle->setStyleSheet(QStringLiteral("border: none; background: transparent; color: %1;").arg(Tok::qs(Tok::TextMuted)));
+        h->addWidget(toggle);
+        v->addLayout(h);
+        auto *body = new QWidget;
+        auto *bl = new QVBoxLayout(body);
+        bl->setContentsMargins(0, 0, 0, 0);
+        bl->setSpacing(4);
+        for (const QJsonValue &fv : files) {
+            const QJsonObject f = fv.toObject();
+            auto *row = new QHBoxLayout;
+            auto *path = new QLabel(f.value(QStringLiteral("path")).toString());
+            path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            path->setWordWrap(true);
+            path->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextSecondary)));
+            row->addWidget(path, 1);
+            auto *plus = new QLabel(QStringLiteral("+%1").arg(f.value(QStringLiteral("added")).toInt()));
+            plus->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::Success)));
+            row->addWidget(plus);
+            auto *minus = new QLabel(QStringLiteral("−%1").arg(f.value(QStringLiteral("removed")).toInt()));
+            minus->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::Error)));
+            row->addWidget(minus);
+            bl->addLayout(row);
+        }
+        if (shellUnknown) {
+            auto *note = new QLabel(T("shell 命令的改动未计入"));
+            note->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
+            bl->addWidget(note);
+        }
+        body->setVisible(false);
+        v->addWidget(body);
+        QObject::connect(toggle, &QPushButton::clicked, [body, toggle]() {
+            const bool show = !body->isVisible();
+            body->setVisible(show);
+            toggle->setText(show ? T("收起 ▾") : T("展开 ▸"));
+        });
+    }
 };
 
 // 页面栈：高度按当前页的 sizeHint 计算（QStackedWidget 默认取所有页的最大值，
@@ -2651,6 +2739,8 @@ vStatus->setVisible(true);
     int assistState = 0;   // 0 检查中 / 1 就绪 / 2 未就绪 / 3 思考中 / 4 错误
     QString lastAssistReply;
     ChatMessageRow *pendingRow = nullptr;
+    QJsonArray turnFileChanges;
+    bool turnHadShell = false;
     QVector<ChatMessageRow *> assistRows;
     QVector<ToolCard *> assistToolCards;
     QVector<QLabel *> userAvatarSlots;
@@ -2746,6 +2836,13 @@ vStatus->setVisible(true);
         assistToolCards.append(card);
         return card;
     };
+    QVector<QWidget *> assistFileCards;
+    auto addFileChangeCard = [&](const QJsonArray &files, bool shellUnknown) -> QWidget * {
+        auto *card = new FileChangeCard(files, shellUnknown, assistChatInner);
+        assistChatLay->insertWidget(qMax(0, assistChatLay->count() - 1), card);
+        assistFileCards.append(card);
+        return card;
+    };
     auto removeRow = [&](ChatMessageRow *row) {
         if (!row) return;
         assistChatLay->removeWidget(row);
@@ -2799,6 +2896,11 @@ vStatus->setVisible(true);
             t->deleteLater();
         }
         assistToolCards.clear();
+        for (QWidget *c : assistFileCards) {
+            assistChatLay->removeWidget(c);
+            c->deleteLater();
+        }
+        assistFileCards.clear();
         userAvatarSlots.clear();
         pendingRow = nullptr;
     };
@@ -2891,6 +2993,9 @@ vStatus->setVisible(true);
                     ChatMessageRow *row = addChatRow(false, c);
                     const QString th = m.value(QStringLiteral("reasoning")).toString().trimmed();
                     if (!th.isEmpty()) { row->setThink(th); row->finishThink(); }
+                    const QJsonArray fs = m.value(QStringLiteral("files")).toArray();
+                    const bool su = m.value(QStringLiteral("shellUnknown")).toBool();
+                    if (!fs.isEmpty() || su) addFileChangeCard(fs, su);
                 }
             } else if (r == QStringLiteral("tool")) {
                 if (ToolCard *tcard = toolCardsById.value(m.value(QStringLiteral("tool_call_id")).toString(), nullptr)) {
@@ -3039,12 +3144,17 @@ vStatus->setVisible(true);
             const QString content = args.value(QStringLiteral("content")).toString();
             if (!approve(T("file_write：写入 %1（%2 字节）").arg(path).arg(content.toUtf8().size())))
                 return errJson(T("用户拒绝了这次工具调用（user denied）"));
+            QString oldText;
+            { QFile of(path); if (of.open(QIODevice::ReadOnly)) oldText = QString::fromUtf8(of.readAll()); }
             QDir().mkpath(QFileInfo(path).absolutePath());
             QFile f(path);
             if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 return errJson(T("无法写入 ") + path + QStringLiteral("：") + f.errorString());
             const qint64 n = f.write(content.toUtf8());
             f.close();
+            int added = 0, removed = 0;
+            lineDiffCounts(oldText, content, &added, &removed);
+            turnFileChanges.append(QJsonObject{{QStringLiteral("path"), path}, {QStringLiteral("added"), added}, {QStringLiteral("removed"), removed}});
             return okJson(QJsonObject{{QStringLiteral("path"), path}, {QStringLiteral("bytes"), n}});
         }
         if (name == QStringLiteral("shell_exec")) {
@@ -3052,6 +3162,7 @@ vStatus->setVisible(true);
             if (cmd.trimmed().isEmpty()) return errJson(T("command 为空"));
             if (!approve(QStringLiteral("shell_exec：\n%1").arg(cmd.left(1200))))
                 return errJson(T("用户拒绝了这次工具调用（user denied）"));
+            turnHadShell = true;
             const int timeout = qBound(500, args.value(QStringLiteral("timeout_ms")).toInt(10000), 30000);
             QProcess sp;
             sp.setProcessChannelMode(QProcess::MergedChannels);
@@ -3136,6 +3247,8 @@ vStatus->setVisible(true);
         adjustInputHeight();
         assistBusy = true;
         assistStopRequested = false;
+        turnFileChanges = QJsonArray();
+        turnHadShell = false;
         setAssistState(3, QString());
         const QString modelId = assistModelCombo->currentData().toString();
         const QJsonArray toolDefs = assistantToolsSchema();
@@ -3144,6 +3257,8 @@ vStatus->setVisible(true);
         for (const QJsonValue &v : assistHistory) {
             QJsonObject mo = v.toObject();
             mo.remove(QStringLiteral("reasoning"));
+            mo.remove(QStringLiteral("files"));
+            mo.remove(QStringLiteral("shellUnknown"));
             conversation->append(mo);
         }
         conversation->append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), text}});
@@ -3394,6 +3509,8 @@ vStatus->setVisible(true);
                 for (int i = 1; i < conversation->size(); ++i) assistHistory.append(conversation->at(i));
                 QJsonObject finalMsg{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), content}};
                 if (!think.isEmpty()) finalMsg.insert(QStringLiteral("reasoning"), think);
+                if (!turnFileChanges.isEmpty()) finalMsg.insert(QStringLiteral("files"), turnFileChanges);
+                if (turnHadShell) finalMsg.insert(QStringLiteral("shellUnknown"), true);
                 assistHistory.append(finalMsg);
                 lastAssistReply = content;
                 saveSession();
@@ -3401,6 +3518,9 @@ vStatus->setVisible(true);
                     pendingRow->setText(content);
                     if (pendingRow->thinkLabel->text().isEmpty() && !think.isEmpty()) pendingRow->setThink(think);
                     pendingRow->finishThink();
+                    if (!turnFileChanges.isEmpty() || turnHadShell) addFileChangeCard(turnFileChanges, turnHadShell);
+                    turnFileChanges = QJsonArray();
+                    turnHadShell = false;
                     if (rs->promptTokens >= 0)
                         pendingRow->setMeta(QStringLiteral("tokens %1 → %2%3").arg(rs->promptTokens).arg(rs->completionTokens)
                                             .arg(rs->finish == QStringLiteral("length") ? T(" · 达到长度上限") : QString()));
