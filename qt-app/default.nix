@@ -15,6 +15,8 @@ stdenv.mkDerivation {
     mkdir -p $out/share/linghu/icons
     cp ${../assets/icons}/*.svg $out/share/linghu/icons/
     install -Dm644 ${../assistant/official-models.json} $out/share/linghu/official-models.json
+    mkdir -p $out/share/linghu/i18n
+    cp -r ${./i18n}/*.json $out/share/linghu/i18n/
     mkdir -p $out/share/applications
     cat > $out/share/applications/linghu.desktop <<'DESK'
 [Desktop Entry]
