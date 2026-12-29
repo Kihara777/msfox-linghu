@@ -62,3 +62,12 @@ WantedBy=multi-user.target
 ```
 
 依存関係の一覧は `llctl deps.get` / `liblinghu` の `ll_dependencies()` を参照（依存が欠けている場合は明確にエラーを出し、黙って通過しません）。
+
+**ウェブ検索（任意、SearXNG が必要）**：`web_search` / `web_fetch` はローカルまたは到達可能な SearXNG インスタンス（JSON API）が必要です。NixOS では `services.linghu.webSearch` で同梱されます。非 NixOS では自前で用意してください（例：上流の Docker イメージ）：
+
+```sh
+docker run -d --name searxng -p 127.0.0.1:8888:8080 \
+  -v searxng:/etc/searxng searxng/searxng
+```
+
+SearXNG の `settings.yml` で `search.formats` に `json` を含め（例：`formats: [html, json]`）、`curl 'http://127.0.0.1:8888/search?q=test&format=json'` が JSON を返すことを確認してください。次に linghu-qt に場所を教えます：環境変数 `LINGHU_WEB_SEARCH_URL=http://127.0.0.1:8888` を設定するか、`/etc/linghu/web-search.json` に `{"enabled":true,"url":"http://127.0.0.1:8888"}` を書きます。SearXNG がない場合、ウェブ検索ツールは提供されません（他の機能は影響を受けません）。

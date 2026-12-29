@@ -62,3 +62,12 @@ WantedBy=multi-user.target
 ```
 
 依存一覧 `llctl deps.get` / `liblinghu` 之 `ll_dependencies()` 参照（依存 欠 場合 明確 誤謬 報告、静黙通過 不）。
+
+**联网検索（任意、SearXNG 必要）**：`web_search` / `web_fetch` は 本地 或 到達可能 SearXNG 実例（JSON API）必要。NixOS 用户 `services.linghu.webSearch` 同梱；非 NixOS 用户 自建、例如 上游 Docker 镜像：
+
+```sh
+docker run -d --name searxng -p 127.0.0.1:8888:8080 \
+  -v searxng:/etc/searxng searxng/searxng
+```
+
+SearXNG 之 `settings.yml` 中 `search.formats` に `json` 包含（例：`formats: [html, json]`）、`curl 'http://127.0.0.1:8888/search?q=test&format=json'` が JSON 返却 確認。次 linghu-qt 場所 通知：環境変数 `LINGHU_WEB_SEARCH_URL=http://127.0.0.1:8888` 設定、或 `/etc/linghu/web-search.json` 書込：`{"enabled":true,"url":"http://127.0.0.1:8888"}`。SearXNG 無 場合、联网道具 提供 無（他機能 影響 無）。

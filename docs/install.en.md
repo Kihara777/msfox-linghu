@@ -62,3 +62,12 @@ WantedBy=multi-user.target
 ```
 
 For the dependency list, see `llctl deps.get` / `liblinghu`'s `ll_dependencies()` (missing dependencies fail explicitly, never silently).
+
+**Web search (optional, needs SearXNG)**: `web_search` / `web_fetch` require a local or reachable SearXNG instance (JSON API). On NixOS it is bundled via `services.linghu.webSearch`; on other systems provide your own, for example with the upstream Docker image:
+
+```sh
+docker run -d --name searxng -p 127.0.0.1:8888:8080 \
+  -v searxng:/etc/searxng searxng/searxng
+```
+
+Make SearXNG's `settings.yml` include `json` in `search.formats` (e.g. `formats: [html, json]`), and check that `curl 'http://127.0.0.1:8888/search?q=test&format=json'` returns JSON. Then point linghu-qt at it: set the environment variable `LINGHU_WEB_SEARCH_URL=http://127.0.0.1:8888`, or write `/etc/linghu/web-search.json`: `{"enabled":true,"url":"http://127.0.0.1:8888"}`. Without SearXNG the web tools are not offered (other features are unaffected).

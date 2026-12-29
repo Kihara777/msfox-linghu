@@ -2790,6 +2790,15 @@ vStatus->setVisible(true);
     assistDesc->setWordWrap(true);
     assistDesc->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     asl->addWidget(assistDesc);
+    auto *assistWebNotice = new QLabel(T("联网搜索已由 NixOS 配置禁用（services.linghu.webSearch = false）"));
+    assistWebNotice->setWordWrap(true);
+    assistWebNotice->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
+    assistWebNotice->setAccessibleName(T("联网搜索状态"));
+    {
+      const QJsonValue wv = readDeclaredComponents().value(QStringLiteral("webSearch"));
+      assistWebNotice->setVisible(wv.isBool() && !wv.toBool());
+    }
+    asl->addWidget(assistWebNotice);
     auto *assistGoalCard = new GoalCard;
     asl->addWidget(assistGoalCard);
 

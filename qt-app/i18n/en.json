@@ -587,5 +587,7 @@
   "跳过": "Skip",
   "跳过这个问题": "Skip this question",
   "发送回答": "Send answer",
-  "等待你的回答…": "Waiting for your answer…"
+  "等待你的回答…": "Waiting for your answer…",
+  "联网搜索已由 NixOS 配置禁用（services.linghu.webSearch = false）": "Web search is disabled by the NixOS configuration (services.linghu.webSearch = false)",
+  "联网搜索状态": "Web search status"
 }

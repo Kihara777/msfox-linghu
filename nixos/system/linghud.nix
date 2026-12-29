@@ -15,6 +15,12 @@ let
   }) config.services.linghu.assistantModels;
   # alive: 动态参数文件存在时按它启动（assistant.apply 写入，非 router），否则退回 --models-preset router
   assistantRun = pkgs.writeShellScript "linghu-assistant-run" ''
+    # 声明式参数（services.linghu.assistantArgs → /etc/linghu/assistant/args）优先
+    DECL=/etc/linghu/assistant/args
+    if [ -s "$DECL" ]; then
+      mapfile -t a < "$DECL"
+      exec llama-server "''${a[@]}"
+    fi
     ARGS=/var/lib/linghu/assistant/args
     if [ -s "$ARGS" ]; then
       mapfile -t a < "$ARGS"
@@ -59,6 +65,11 @@ in
       type = lib.types.bool;
       default = true;
       description = "启用本地「玲狐小姐」助手（llama.cpp server，OpenAI 兼容接口 127.0.0.1:8080；社区版，非玲珑官方助手）。";
+    };
+    assistantArgs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "声明式 llama-server 参数（与「本地模型」页 apply 的 argv 同形，不含命令名）：非空时写 /etc/linghu/assistant/args 并优先于运行时 assistant.apply 写入的 /var/lib/linghu/assistant/args；置空则退回运行时参数 / router。";
     };
     webSearch = lib.mkOption {
       type = lib.types.bool;
@@ -128,6 +139,9 @@ in
 
     # 登录后自启动 linghu-qt（/etc/xdg/autostart）
     environment.etc = lib.mkMerge [
+      (lib.mkIf (cfg.assistant && cfg.assistantArgs != [ ]) {
+        "linghu/assistant/args".text = lib.concatStringsSep "\n" cfg.assistantArgs + "\n";
+      })
       {
         "linghu/web-search.json".text = builtins.toJSON {
           enabled = cfg.webSearch;
