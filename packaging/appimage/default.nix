@@ -25,6 +25,7 @@
 , qt6
 , glibc
 , wqy_zenhei
+, ryzenadj
 }:
 
 let
@@ -63,7 +64,7 @@ let
   # 完整运行时闭包（lib.closePropagation 只追 propagatedBuildInputs，会漏掉
   # QtNetwork 的 krb5/libssh2 这类普通 buildInputs —— 所以用 closureInfo 的 store-paths）。
   closure = closureInfo {
-    rootPaths = [ qtApp liblinghu linghud qt6.qtbase qt6.qtwayland ];
+    rootPaths = [ qtApp liblinghu linghud ryzenadj qt6.qtbase qt6.qtwayland ];
   };
 
   qtPlugins = "${qt6.qtbase}/lib/qt-6/plugins";
@@ -77,7 +78,7 @@ stdenvNoCC.mkDerivation {
   buildCommand = ''
     set -euo pipefail
     APPDIR=$TMPDIR/AppDir
-    mkdir -p "$APPDIR"/{usr/bin,usr/libexec,usr/lib/qt6/plugins,usr/share/fonts,usr/share/icons/hicolor/scalable/apps,usr/share/applications,usr/share/linglong,lib/gconv}
+    mkdir -p "$APPDIR"/{usr/bin,usr/libexec,bin,usr/lib/qt6/plugins,usr/share/fonts,usr/share/icons/hicolor/scalable/apps,usr/share/applications,usr/share/linglong,lib/gconv}
 
     # --- 主程序与启动器 ---
     cp -L ${qtApp}/bin/.linghu-qt-wrapped "$APPDIR/usr/bin/linghu-qt"
@@ -87,6 +88,15 @@ stdenvNoCC.mkDerivation {
     cp -L ${linghud}/libexec/linghud "$APPDIR/usr/libexec/linghud"
     cp ${./install-service.sh} "$APPDIR/usr/libexec/install-service.sh"
     chmod 755 "$APPDIR/usr/libexec/linghud" "$APPDIR/usr/libexec/install-service.sh"
+    # ryzenadj（TDP 读写；发行版仓库一般没有）→ bin/ryzenadj 是 wrapper：用 AppImage 自带的 glibc loader 运行 libexec 里的真二进制
+    cp -L ${ryzenadj}/bin/ryzenadj "$APPDIR/usr/libexec/ryzenadj"
+    chmod 755 "$APPDIR/usr/libexec/ryzenadj"
+    cat > "$APPDIR/bin/ryzenadj" <<'RYZ'
+#!/bin/sh
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+exec "$DIR/lib/ld-linux-x86-64.so.2" --library-path "$DIR/lib" "$DIR/usr/libexec/ryzenadj" "$@"
+RYZ
+    chmod 755 "$APPDIR/bin/ryzenadj"
     cp ${../../LICENSE} "$APPDIR/usr/share/linglong/LICENSE"
     mkdir -p "$APPDIR/usr/share/linghu"
     for f in linghu-mark-app.svg linghu-mark.svg linglong-outline.svg official-models.json; do
@@ -145,6 +155,7 @@ stdenvNoCC.mkDerivation {
 
     copy_deps "$APPDIR/usr/bin/linghu-qt"
     copy_deps "$APPDIR/usr/libexec/linghud"
+    copy_deps "$APPDIR/usr/libexec/ryzenadj"
     while IFS= read -r f; do copy_deps "$f"; done < <(find "$APPDIR/usr/lib/qt6/plugins" -type f -name '*.so')
 
     # --- glibc loader / nss / gconv（不拷 gconv-modules.cache：里面是 /nix/store 路径） ---

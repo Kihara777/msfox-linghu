@@ -1261,6 +1261,7 @@ int main(int argc, char **argv)
     int winW = 1020, winH = 650;
     bool probeMin = false;
     bool probeFocus = false;
+    bool probeState = false;
     QString osdDemo;
     bool scrollBottom = false;
     QString assistAsk;
@@ -1276,6 +1277,7 @@ int main(int argc, char **argv)
         else if (a.startsWith("--page=")) startPage = a.mid(7).toInt();
         else if (a == "--probe-min") probeMin = true;
         else if (a == "--probe-focus") probeFocus = true;
+        else if (a == "--probe-state") probeState = true;
         else if (a == "--osd-demo" && i + 1 < argc) osdDemo = QString::fromLocal8Bit(argv[++i]);
         else if (a == "--size" && i + 1 < argc) {
             const QStringList wh = QString::fromLocal8Bit(argv[++i]).split(QLatin1Char('x'));
@@ -4022,6 +4024,15 @@ btModeStatus->setVisible(true);
         }
     });
 
+    if (probeState) {
+        QTimer::singleShot(1500, &win, [&] {
+            const QJsonObject r = callDaemon(QStringLiteral("state.get"));
+            const QByteArray out = QJsonDocument(r).toJson(QJsonDocument::Compact);
+            fprintf(stdout, "%s\n", out.constData());
+            fflush(stdout);
+            QCoreApplication::exit(r.value(QStringLiteral("ok")).toBool() ? 0 : 1);
+        });
+    }
     if (probeMin) {
         QTimer::singleShot(1500, &win, [&] {
             QString out = QStringLiteral("win width=%1 minHint=%2\n").arg(win.width()).arg(win.minimumSizeHint().width());
