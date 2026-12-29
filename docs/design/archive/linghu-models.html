@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>玲狐 · 本地模型｜离线交互稿</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{color-scheme:dark;--bg:#0b0b15;--card:#121724;--edge:#354057;--fg:#f5f6ff;--sub:#c2cada;--line:#78859f;--accent:#ffda00;--ink:#141006;--ok:#78e0b5;--bad:#ffa588;--off:#363c48;--muted:#b4bbc8}
+.light{color-scheme:light;--bg:#eee;--card:#fff;--edge:#b4bdc6;--fg:#141820;--sub:#405063;--line:#627082;--accent:#146da7;--ink:white;--ok:#086545;--bad:#9b3616;--off:#e3e4e8;--muted:#525965}
+body{margin:0;background:#050509;color:var(--fg);font:16px/1.4 'Noto Sans CJK SC','Microsoft Yahei',sans-serif;font-variant-numeric:tabular-nums}
+main{background:var(--bg);width:min(100%,1040px);margin:auto;padding:22px 30px;min-height:650px;display:flex;flex-direction:column;gap:16px}
+header,nav,footer,.row,.duo,.actions,.stat,.choice{display:flex;align-items:center;gap:12px}header{min-height:48px}h1,h2,h3,p{margin:0}h1{font-size:25px}h2{font-size:19px}h3{font-size:16px}small,.sub{color:var(--sub);font-size:14px}small{display:block}b{font-weight:650}button,select{font:inherit;font-weight:550;cursor:pointer;min-height:46px;border:1px solid var(--line);border-radius:8px;color:var(--fg);background:var(--card);padding:6px 16px}button:hover:not(:disabled),select:hover{border-color:var(--accent)}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}button:disabled,select:disabled{background:var(--off);border-color:var(--off);color:var(--muted);cursor:default}.primary:not(:disabled),[aria-pressed=true]{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:700}
+.end{margin-left:auto}#running{color:var(--ok);text-align:right;font-size:15px}.bad{color:var(--bad)!important}.ok{color:var(--ok)}
+nav{gap:4px;border-bottom:1px solid var(--edge)}nav button{border:0;border-radius:0;background:none;color:var(--sub);min-width:210px;min-height:48px;border-bottom:3px solid transparent}nav button[aria-selected=true]{border-color:var(--accent);color:var(--fg);font-weight:700}
+.deck{display:grid;grid-template-columns:1.16fr 1fr;gap:16px;flex:1;min-height:388px}.card,footer,dialog{background:var(--card);border:1px solid var(--edge);border-radius:12px;padding:16px 20px}.card{display:flex;flex-direction:column;justify-content:space-between;gap:8px}.row{justify-content:space-between;min-height:51px}.rule{border-top:1px solid var(--edge);padding-top:8px}.choice{width:65%;gap:4px}.choice button{flex:1;padding-inline:6px}select{padding-left:12px}.toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;min-height:52px}.toggle span{font-weight:600}.toggle small{font-weight:400}input[type=checkbox]{appearance:none;cursor:pointer;flex:none;margin:0;width:48px;height:27px;border-radius:15px;border:1px solid var(--line);background:var(--off);padding:3px}input:checked{background:var(--accent);border-color:var(--accent)}input:before{content:'';display:block;background:var(--fg);width:19px;height:19px;border-radius:50%}input:checked:before{margin-left:auto;background:var(--ink)}input:disabled{opacity:.6}
+.stat{justify-content:space-between}.stat strong{font-size:19px}.stat+.stat{margin-top:7px}.duo{gap:8px}.duo>div{flex:1}.duo strong{font-size:30px;line-height:1.5}.duo span{font-size:15px;color:var(--sub)}.track{border-radius:4px;background:var(--edge);height:7px;margin:10px 0}.track i{display:block;background:var(--accent);height:100%;border-radius:inherit}#detail{min-height:44px;padding:4px 10px;font-size:14px}footer{min-height:85px;gap:18px}footer button{min-width:190px;min-height:50px}#reason{flex:1}#reason small{margin-top:3px}.list{display:flex;flex-direction:column;gap:10px;flex:1}.list .row{min-height:88px}.list button{min-width:114px}.list article>div{flex:1}.list article>div:nth-child(2){max-width:32%}progress{width:100%;accent-color:var(--accent);height:12px}.actions{justify-content:flex-end;margin-top:20px}dialog{width:min(94%,555px);max-height:90vh;color:var(--fg);padding:24px}dialog::backdrop{background:#000a}dialog p{margin:12px 0;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;text-align:right;font-size:15px}td,th{padding:5px;border-bottom:1px solid var(--edge)}td:first-child,th:first-child{text-align:left}aside{color:#d1d6e5;max-width:1040px;margin:0 auto;padding:14px 30px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px}aside button{font-size:14px}#home{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}#home>*{padding:18px;border-radius:9px;border:1px solid var(--line);background:var(--card);text-align:left;min-height:88px}#home button{border:2px solid var(--accent)}
+@media(max-width:850px){main{padding:16px}.deck{grid-template-columns:1fr}header,footer,nav,.list .row{flex-wrap:wrap}nav button{min-width:0;flex:1}#home{grid-template-columns:1fr 1fr}footer{position:sticky;bottom:0}.list article>div{min-width:160px}}
+main{gap:12px;padding-block:16px}.deck{min-height:0}.deck .card{padding-block:12px;gap:5px}.deck .row{min-height:46px}.rule{padding-top:5px}.toggle{min-height:48px}.card.row{flex-direction:row}.list{gap:8px}.list .row{min-height:80px;padding-block:10px}footer{min-height:80px;padding-block:12px}
+</style>
+<main>
+<header><button id="back">‹　返回</button><h1 id="title">本地模型</h1><div class="end" id="running" role="status">已就绪 · Qwen4-35B-A3B / UD-IQ3_XXS · 思考</div></header>
+<nav role="tablist" aria-label="模型来源"><button id="t0" role="tab" aria-controls="official" aria-selected="false">玲珑官方模型预设</button><button id="t1" role="tab" aria-controls="config" aria-selected="true">Qwen4-35B-A3B</button></nav>
+<section id="config" class="deck" role="tabpanel" aria-labelledby="t1">
+<article class="card"><div class="stat"><h2>模型配置</h2><small>1M 上下文</small></div>
+<label class="row">量化等级<select id="quant" class="choice"><option>UD-IQ1_S</option><option>UD-IQ3_XXS</option><option>UD-IQ4_XS</option><option>UD-IQ4_NL</option><option>UD-Q4_K_S</option><option>UD-Q4_K_M</option><option>UD-Q4_K_XL</option></select></label>
+<div class="row">采样模式<div class="choice" role="group" aria-label="采样模式"><button id="think" aria-pressed="true">思考</button><button id="direct" aria-pressed="false">直接回答</button></div></div>
+<label class="toggle rule"><span>MTP 推测解码<small>draft-mtp · 最多预测 2 个词元</small></span><input id="mtp" type="checkbox"></label>
+<label class="toggle"><span>ngram 推测解码<small>ngram-cache · 复用重复片段</small></span><input id="ngram" type="checkbox"></label>
+<label class="toggle"><span>禁用视觉塔<small id="visionHint">仅处理文字，不识别图片</small></span><input id="blind" type="checkbox" checked></label>
+<div id="kvrow" class="row rule" hidden>KV 缓存位置<div class="choice" role="group" aria-label="KV 缓存位置"><button id="gpu" aria-pressed="true">GPU</button><button id="cpu" aria-pressed="false">CPU</button></div></div>
+</article>
+<article class="card"><div class="stat"><h2>资源预估</h2><small>780M · 30.6 GiB 统一内存</small></div>
+<div><div class="stat"><span>模型文件</span><strong id="size"></strong></div><div class="stat"><span id="gpuLabel">GPU 占用</span><strong id="used"></strong></div><div class="track"><i id="bar"></i></div><small id="memory"></small></div>
+<div class="rule"><h3>1M 实测速度</h3><div class="duo"><div><strong id="pp"></strong> <span>t/s</span><small>提示处理 · Prompt</small></div><div><strong id="tg"></strong> <span>t/s</span><small>文本生成 · Generation</small></div></div></div>
+<div class="stat"><small id="source"></small><button id="detail">测试条件与短测 ›</button></div></article>
+</section>
+<section id="official" role="tabpanel" aria-labelledby="t0" class="list" hidden><div class="stat"><h2>NovaMax</h2><small>清单与进度为示例 · 支持续传</small></div></section>
+<footer><div role="status" id="reason"></div><button id="apply" class="primary" aria-describedby="reason">应用并重启服务…</button></footer>
+<section hidden id="entry"><h2>功能入口 · 布局示意</h2><p class="sub">沿用首页上方的系统状态与设备插画，此处只展示入口区。</p><br><div id="home"><div>性能管理<small>模式与功耗</small></div><div>核显调校<small>性能与显存</small></div><div>无线热点<small>网络共享</small></div><div>键盘模式<small>工作模式</small></div><div>虚拟屏幕<small>虚拟显示</small></div><div>玲狐小姐<small>本地对话与工具</small></div><button id="openModels">本地模型<small>下载与配置</small></button><div>关于设备<small>设备与版本</small></div></div><br><br><h2>玲狐小姐 · 工具栏局部示意</h2><br><div class="card row"><span>当前模型以服务回读为准</span><button id="shortcut">本地模型</button></div></section>
+</main>
+<aside>离线原型 · 不下载、不重启<button id="showHome">入口示意</button><button id="block">查看阻断</button><button id="theme">切换明暗</button><label class="toggle">模拟重启失败<input id="fail" type="checkbox"></label></aside>
+<dialog id="confirm" aria-labelledby="question"><h2 id="question">重启 llama.cpp 服务？</h2><p>这会中断当前会话。请先保存需要的内容。</p><p id="summary"></p><small>离线演示，不会执行实际操作。</small><div class="actions"><button id="cancel" autofocus>取消</button><button id="commit" class="primary">应用并重启</button></div></dialog>
+<dialog id="bench" aria-labelledby="test"><h2 id="test">测试条件</h2><p>AMD 780M · 30.6 GiB UMA · 1M = 1,048,576 词元上下文上限，并非输入长度。采样模式未分项记录。</p><p class="sub">-c 1048576 · q4_0 KV · -fa on · -lzm on · -ot per_layer_token_embd=CPU · -ngl 99 · --no-mmproj · -ub 64 -b 64</p><p id="extra"></p><h3>短测 · 非 1M · llama-bench（t/s）</h3><table><thead><tr><th>量化</th><th>pp128</th><th>tg32</th></tr></thead><tbody></tbody></table><p class="sub">短测通过不代表能加载 1M。模型文件大小与 GPU 占用不相加。</p><div class="actions"><button id="closeTest">关闭</button></div></dialog>
+<script>
+const $=s=>document.getElementById(s), q=$('quant'), M=$('mtp'), N=$('ngram'), B=$('blind'), btn=$('apply');
+const sizes=['20.38','26.83','29.83','30.82',null,null,'34.09'], gpu=['18.2','24.6','27.5'], base=[['41.4','19.4'],['47.3','17.2'],['16.8','20.2']];
+const short=[['204.57','16.24'],['162.93','14.62'],['128.60','17.56'],['277.05','14.69'],null,null,['167.59','11.65']];
+short.forEach((v,i)=>{if(v)document.querySelector('tbody').insertAdjacentHTML('beforeend',`<tr><td>${q.options[i].text}</td><td>${v[0]}</td><td>${v[1]}</td></tr>`)});
+let tab=1, cpu=false, thinking=true, loading=false, error='', active='Qwen4-35B-A3B / UD-IQ3_XXS · 思考', target='', preset='', why='', info='';
+function pair(a,b,v){$(a).setAttribute('aria-pressed',String(v));$(b).setAttribute('aria-pressed',String(!v))}
+function update(){
+ const i=q.selectedIndex, kv=i===2&&M.checked, vision=!B.checked, plain=!M.checked&&!N.checked&&!vision;
+ if(!kv)cpu=false;
+ $('kvrow').hidden=!kv;pair('gpu','cpu',!cpu);pair('think','direct',thinking);
+ $('visionHint').textContent=vision?'加载视觉塔，可处理图片':'仅处理文字，不识别图片';
+ let speed=null, hint='', msg='';
+ if(i===3||i===6){msg='1M 上下文内存不足';hint=i===3?'无法分配计算缓冲区。请选择较小的量化。':'无法分配 RS 缓存。请选择较小的量化。'}
+ else if(i===2&&vision){msg='1M 下无法加载视觉塔';hint='开启「禁用视觉塔」，或改选 IQ1_S / IQ3_XXS。'}
+ else if(kv&&!cpu){msg='GPU 无法为 MTP 分配 KV 缓存';hint='将 KV 缓存移至 CPU（生成 9.9 t/s），或关闭 MTP。'}
+ else if(i>2||(vision&&(M.checked||N.checked))||(M.checked&&i===1)||(N.checked&&i!==2)){msg='尚未验证';hint='此组合没有 1M 验证记录。可选 IQ1_S，仅文字，关闭推测解码。'}
+ else if(plain)speed=base[i];else if(!vision)speed=M.checked?(cpu?['15.9','9.9']:['34.5','31.4']):['38.9','13.0'];
+ $('size').textContent=sizes[i]?sizes[i]+' GiB':'—';$('used').textContent=gpu[i]?'≈ '+gpu[i]+' GiB':'—';$('gpuLabel').textContent=plain?'GPU 占用':'GPU 占用 · 仅基础配置';$('bar').parentNode.hidden=!gpu[i];$('bar').style.width=(Number(gpu[i]||0)/30.6*100)+'%';
+ $('memory').textContent=(!plain||!gpu[i]?'此组合 GPU 占用未测':'基于同量化实测')+' · GTT 未单独记录';
+ $('pp').textContent=speed?.[0]||'—';$('tg').textContent=speed?.[1]||'—';$('source').textContent=speed?'未区分采样模式':(msg&&msg!=='尚未验证'?'1M 不适用，无速度记录':'此组合未测速');
+ $('extra').textContent=msg?'所选组合：'+msg:vision?'带视觉塔仅验证可加载，未提供速度。':M.checked?'--spec-type draft-mtp --spec-draft-n-max 2'+(cpu?' -nkvo':''):N.checked?'--spec-type ngram-cache':'基础配置 · 无推测解码';
+ target=tab?'Qwen4-35B-A3B / '+q.value+' · '+(thinking?'思考':'直接回答')+(M.checked?' · MTP':N.checked?' · ngram':'')+(cpu?' · KV 在 CPU':'')+(vision?' · 含视觉塔':''):preset;
+ if(!tab){msg=preset?'':'请选择已下载的预设';hint='下载完成后，点「选择」再应用。下载不会切换模型。'}
+ why=msg;info=hint;
+ if(loading){msg='加载中…';hint='正在重启 llama.cpp 并等待模型就绪。'}
+ else if(error){msg='应用失败';hint=error}
+ else if(!msg&&target===active){msg='当前配置已生效';hint='无需重启。'}
+ $('running').textContent=loading?'加载中…':!active?'服务状态未确认':('已就绪 · '+active);
+ $('running').className='end'+(!active?' bad':'');
+ $('reason').innerHTML=`<b class="${error||why&&tab?'bad':''}">${msg||'可以应用'}</b><small>${hint||'重启 llama.cpp 将中断当前会话。'}</small>`;
+ btn.disabled=!!why||loading||target===active;btn.textContent=loading?'加载中…':error?'重试并重启服务…':'应用并重启服务…';
+ document.querySelectorAll('#config input,#config button:not(#detail),#config select,nav button,#block,#back,#showHome,#official button:not([data-inert])').forEach(el=>el.disabled=loading);
+}
+function change(){error='';update()}
+M.onchange=()=>{if(M.checked)N.checked=false;change()};N.onchange=()=>{if(N.checked)M.checked=false;change()};q.onchange=B.onchange=change;
+for(const id of ['gpu','cpu','think','direct'])$(id).onclick=()=>{if(['gpu','cpu'].includes(id))cpu=id==='cpu';else thinking=id==='think';change()};
+function show(n){tab=n;$('entry').hidden=true;$('title').textContent='本地模型';$('back').hidden=document.querySelector('nav').hidden=document.querySelector('footer').hidden=false;$('config').hidden=!tab;$('official').hidden=!!tab;[0,1].forEach(i=>{$('t'+i).setAttribute('aria-selected',String(i===tab));$('t'+i).tabIndex=i===tab?0:-1});change()}
+[0,1].forEach(n=>{$('t'+n).onclick=()=>show(n);$('t'+n).onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){show(1-tab);$('t'+tab).focus()}}});
+$('back').onclick=$('showHome').onclick=()=>{$('entry').hidden=false;$('title').textContent='玲狐 Linghu';$('back').hidden=$('config').hidden=$('official').hidden=document.querySelector('nav').hidden=document.querySelector('footer').hidden=true;$('openModels').focus()};$('openModels').onclick=$('shortcut').onclick=()=>{show(active.startsWith('NovaMax')?0:1);$('t'+tab).focus()};
+$('block').onclick=()=>{q.selectedIndex=2;M.checked=B.checked=true;N.checked=cpu=false;show(1)};
+$('theme').onclick=()=>document.documentElement.classList.toggle('light');$('detail').onclick=()=>$('bench').showModal();$('closeTest').onclick=()=>$('bench').close();
+btn.onclick=()=>{$('summary').textContent='将切换到：'+target+(tab&&B.checked?' · 仅文字':'');$('confirm').showModal()};$('cancel').onclick=()=>$('confirm').close();
+$('commit').onclick=()=>{$('confirm').close();if(btn.disabled)return;loading=true;error='';const fail=$('fail').checked;update();setTimeout(()=>{loading=false;if(fail){active='';error='等待服务就绪超时（演示）。请检查服务后重试。'}else active=target;update()},1600)};
+const rows=[['A','Q4 · 4.2 GiB','已下载','选择'],['B','Q5 · 5.3 GiB','下载中 · 62%','续传中'],['C','Q8 · 8.1 GiB','下载失败 · 连接超时','重试'],['D','Q4 · 7.4 GiB','未下载','下载']];
+rows.forEach(([letter,meta,state,action])=>{const row=document.createElement('article'),name='NovaMax 示例 '+letter;row.className='card row';row.innerHTML=`<div><b>${name}</b><small>${meta}</small></div><div><span>${state}</span>${letter==='B'?'<progress value="62" max="100" aria-label="示例 B 下载进度"></progress>':''}</div><button>${action}</button>`;$('official').append(row);const b=row.querySelector('button');if(letter==='B'){b.disabled=true;b.dataset.inert='1'}b.onclick=()=>{if(b.textContent==='选择'){preset=name;document.querySelectorAll('#official [aria-pressed]').forEach(o=>o.setAttribute('aria-pressed','false'));b.setAttribute('aria-pressed','true');change()}else{row.querySelector('span').textContent='已下载';b.textContent='选择'}}});show(1);
+</script></html>

@@ -627,7 +627,6 @@
   "已切到官方模型预设（router），当前模型：%1": "Switched to official model presets (router); current model: %1",
   "实验特性": "Experimental",
   "主机互联": "Host-to-host",
-  "规划中": "Planned",
   "UEFI 固件": "UEFI firmware",
   "暗色模式": "Dark mode",
   "自定义 LOGO": "Custom logo",
@@ -637,7 +636,6 @@
   "DP2UVC 采集盒": "DP2UVC capture box",
   "有线键盘": "Wired keyboard",
   "这些功能尚未开放，不会更改设备或固件设置。": "These features are not available yet and will not change device or firmware settings.",
-  "主机互联 · 规划中": "Host-to-host · Planned",
   "%1，%2": "%1, %2",
   "输入内容…  Shift+Enter 发送 · Enter 换行": "Type…  Shift+Enter to send · Enter for a new line",
   "窗口 %1 / %2": "Context %1 / %2",
@@ -696,5 +694,6 @@
   "将导入：%1\n标题：%2\n问答组：%3\n仅导入标题与问答文本，不含统计、工具与设置。": "Import: %1\nTitle: %2\nQ&A pairs: %3\nOnly the title and Q&A text are imported; no statistics, tools, or settings.",
   "确认导入为副本？": "Import as a copy?",
   "玲狐小姐页面": "Linghu assistant page",
-  "%1 / %2": "%1 / %2"
+  "%1 / %2": "%1 / %2",
+  "主机互联 · 开发中": "Host-to-host · In development"
 }

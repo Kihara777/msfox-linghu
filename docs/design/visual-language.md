@@ -1,7 +1,7 @@
 # 玲狐 Linghu · 视觉语言与界面设计规范
 
 > 2026-12-29 · 适用于 `linghu-qt`（Qt 6 Widgets）、Plasma 小组件 `org.kde.linghu.host`、Fn OSD。
-> 色板与组件契约来自 GPT 设计师（gpt-6.3-astra）的 [`ui-review-v1.md`](ui-review-v1.md)；本文件只写**已落地**的实现与**待落**的契约，落点以 `qt-app/tokens.h` 为准。
+> 色板与组件契约来自 GPT 设计师（gpt-6.3-astra）的 [`archive/ui-review-v1.md`](archive/ui-review-v1.md)；本文件只写**已落地**的实现与**待落**的契约，落点以 `qt-app/tokens.h` 为准。
 
 ## 一句话
 

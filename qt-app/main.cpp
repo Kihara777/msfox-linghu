@@ -466,7 +466,7 @@ static QLabel *mkLabel(const QString &text, const char *cls = nullptr)
     return l;
 }
 
-// 实验特性页（v5）：主机互联（规划中，静态）与 UEFI 固件（开发中，整行禁用按钮）。
+// 实验特性页（v5）：主机互联（开发中，静态）与 UEFI 固件（开发中，整行禁用按钮）。
 class ExperimentalPage : public QWidget
 {
 public:
@@ -518,9 +518,9 @@ public:
             return g;
         };
         m_groups->addWidget(mkGroup(T("主机互联"), QList<QPair<QString, QString>>{
-                                         {T("NTP 服务"), T("规划中")},
-                                         {T("DP2UVC 采集盒"), T("规划中")},
-                                         {T("有线键盘"), T("规划中")}}, false));
+                                         {T("NTP 服务"), T("开发中")},
+                                         {T("DP2UVC 采集盒"), T("开发中")},
+                                         {T("有线键盘"), T("开发中")}}, false));
         m_groups->addWidget(mkGroup(T("UEFI 固件"), QList<QPair<QString, QString>>{
                                          {T("暗色模式"), T("开发中")},
                                          {T("自定义 LOGO"), T("开发中")},
@@ -3464,7 +3464,7 @@ vStatus->setVisible(true);
     auto *hGrid = new QGridLayout;
     hGrid->setSpacing(12);
     const QStringList hTitles{T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("实验特性"), T("关于设备")};
-    const QStringList hDescs{T("模式与功耗"), T("性能与显存"), T("网络共享"), T("工作模式"), T("虚拟显示"), T("本地对话与工具"), T("主机互联 · 规划中"), T("设备信息与玲狐版本")};
+    const QStringList hDescs{T("模式与功耗"), T("性能与显存"), T("网络共享"), T("工作模式"), T("虚拟显示"), T("本地对话与工具"), T("主机互联 · 开发中"), T("设备信息与玲狐版本")};
     const QStringList hIcons{"perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "lab", "about"};
     std::function<void(int)> navigateToRow;
     QVector<HomeEntryButton *> homeBtns;

@@ -1,0 +1,517 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh",
+  "sources": [
+    {
+      "id": "hf",
+      "name": "Hugging Face",
+      "url": "https://huggingface.co/{repo}/resolve/{ref}/{path}"
+    },
+    {
+      "id": "ms",
+      "name": "ModelScope",
+      "url": "https://www.modelscope.cn/models/{repo}/resolve/{ref}/{path}"
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen4-35b-a3b",
+      "name": "Qwen4-35B-A3B",
+      "description": "780M · 30.6 GiB 统一内存 · 1M 上下文",
+      "provenance": "委派方实测：双源路径和大小、1M 加载与测速、llama-bench 短测；未区分采样模式。",
+      "repos": {
+        "hf": {
+          "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+          "ref": "main",
+          "missing": {}
+        },
+        "ms": {
+          "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+          "ref": "master",
+          "missing": {}
+        }
+      },
+      "baseArgs": [
+        "-c",
+        "1048576",
+        "-ctk",
+        "q4_0",
+        "-ctv",
+        "q4_0",
+        "-fa",
+        "on",
+        "-lzm",
+        "on",
+        "-ot",
+        "per_layer_token_embd=CPU",
+        "-ngl",
+        "99",
+        "-ub",
+        "64",
+        "-b",
+        "64",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8080"
+      ],
+      "options": [
+        {
+          "id": "quant",
+          "label": "量化等级",
+          "kind": "select",
+          "default": "UD-IQ1_S",
+          "choices": [
+            {
+              "value": "UD-IQ1_S",
+              "bytes": 10373881952
+            },
+            {
+              "value": "UD-IQ3_XXS",
+              "bytes": 17301864544
+            },
+            {
+              "value": "UD-IQ4_XS",
+              "bytes": 20516282464
+            },
+            {
+              "value": "UD-IQ4_NL",
+              "bytes": 21581766752
+            },
+            {
+              "value": "UD-Q4_K_S",
+              "bytes": 22655508576
+            },
+            {
+              "value": "UD-Q4_K_M",
+              "bytes": 23664328800
+            },
+            {
+              "value": "UD-Q4_K_XL",
+              "bytes": 25096552544
+            }
+          ],
+          "args": [
+            "-m",
+            "{asset:weights}"
+          ]
+        },
+        {
+          "id": "mode",
+          "label": "采样模式",
+          "kind": "segment",
+          "default": "thinking",
+          "choices": [
+            {
+              "value": "thinking",
+              "label": "思考",
+              "sampling": "thinking"
+            },
+            {
+              "value": "instruct",
+              "label": "直接回答",
+              "sampling": "instruct"
+            }
+          ]
+        },
+        {
+          "id": "mtp",
+          "label": "MTP",
+          "hint": "最多 2 个词元",
+          "kind": "switch",
+          "default": false,
+          "exclusive": "spec",
+          "on": [
+            "--spec-type",
+            "draft-mtp",
+            "--spec-draft-n-max",
+            "2"
+          ]
+        },
+        {
+          "id": "ngram",
+          "label": "ngram",
+          "hint": "ngram-cache",
+          "kind": "switch",
+          "default": false,
+          "exclusive": "spec",
+          "on": [
+            "--spec-type",
+            "ngram-cache"
+          ]
+        },
+        {
+          "id": "noVision",
+          "label": "禁用视觉塔",
+          "hint": "仅文字",
+          "offHint": "支持图片",
+          "kind": "switch",
+          "default": true,
+          "on": [
+            "--no-mmproj"
+          ],
+          "off": [
+            "--mmproj",
+            "{asset:vision}"
+          ]
+        },
+        {
+          "id": "kv",
+          "label": "KV 位置",
+          "kind": "segment",
+          "default": "gpu",
+          "visibleIf": {
+            "quant": "UD-IQ4_XS",
+            "mtp": true
+          },
+          "choices": [
+            {
+              "value": "gpu",
+              "label": "GPU"
+            },
+            {
+              "value": "cpu",
+              "label": "CPU",
+              "args": [
+                "-nkvo"
+              ]
+            }
+          ]
+        }
+      ],
+      "presets": [
+        {
+          "label": "生成优先",
+          "set": {
+            "quant": "UD-IQ1_S",
+            "mode": "thinking",
+            "mtp": true,
+            "ngram": false,
+            "noVision": true,
+            "kv": "gpu"
+          }
+        },
+        {
+          "label": "提示处理优先",
+          "set": {
+            "quant": "UD-IQ3_XXS",
+            "mode": "instruct",
+            "mtp": false,
+            "ngram": false,
+            "noVision": true,
+            "kv": "gpu"
+          }
+        },
+        {
+          "label": "图文输入",
+          "set": {
+            "quant": "UD-IQ1_S",
+            "mode": "instruct",
+            "mtp": false,
+            "ngram": false,
+            "noVision": false,
+            "kv": "gpu"
+          }
+        }
+      ],
+      "deny": [
+        {
+          "when": {
+            "quant": "UD-IQ4_NL"
+          },
+          "reason": "1M 上下文内存不足",
+          "advice": "计算缓冲区分配失败。请换用 IQ4_XS 或更小的量化。",
+          "error": "failed to allocate compute pp buffers"
+        },
+        {
+          "when": {
+            "quant": "UD-Q4_K_XL"
+          },
+          "reason": "1M 上下文内存不足",
+          "advice": "RS 缓存分配失败。请换用 IQ4_XS 或更小的量化。",
+          "error": "failed to allocate buffer for rs cache"
+        },
+        {
+          "when": {
+            "quant": "UD-IQ4_XS",
+            "noVision": false
+          },
+          "reason": "1M 下无法加载视觉塔",
+          "advice": "开启「禁用视觉塔」，或改选 IQ1_S / IQ3_XXS。"
+        },
+        {
+          "when": {
+            "quant": "UD-IQ4_XS",
+            "mtp": true,
+            "kv": "gpu"
+          },
+          "reason": "GPU 无法为 MTP 分配 KV 缓存",
+          "advice": "改选 CPU（生成 9.9 t/s），或关闭 MTP。"
+        },
+        {
+          "when": {
+            "quant": [
+              "UD-Q4_K_S",
+              "UD-Q4_K_M"
+            ]
+          },
+          "reason": "尚未验证",
+          "advice": "此量化的 1M 测试尚未完成。请选择已验证的量化。"
+        }
+      ],
+      "unverified": {
+        "reason": "尚未验证",
+        "advice": "没有该组合的 1M 加载记录。可试用「生成优先」预设。"
+      },
+      "assets": [
+        {
+          "id": "weights",
+          "label": "权重 · 内置 MTP head",
+          "path": "{quant}/Qwen4-35B-A3B-{quant}-00001-of-00002.gguf",
+          "bytesFrom": "quant",
+          "key": "weights:{quant}",
+          "modelPart": true
+        },
+        {
+          "id": "engram",
+          "label": "Engram IQ4_NL · 各量化共享",
+          "path": "{quant}/Qwen4-35B-A3B-{quant}-00002-of-00002.gguf",
+          "bytes": 11520258240,
+          "key": "engram:iq4_nl",
+          "modelPart": true
+        },
+        {
+          "id": "vision",
+          "label": "视觉塔",
+          "when": {
+            "noVision": false
+          },
+          "path": "mmproj-BF16.gguf",
+          "bytes": 902822144,
+          "key": "vision:bf16"
+        }
+      ],
+      "measurements": {
+        "title": "1M 实测速度",
+        "note": "速度未区分采样模式 · GTT 未单独记录",
+        "runs": [
+          {
+            "when": {
+              "quant": "UD-IQ1_S",
+              "mtp": false,
+              "ngram": false,
+              "noVision": true
+            },
+            "gpuGiB": 18.2,
+            "prompt": 41.4,
+            "gen": 19.4
+          },
+          {
+            "when": {
+              "quant": "UD-IQ3_XXS",
+              "mtp": false,
+              "ngram": false,
+              "noVision": true
+            },
+            "gpuGiB": 24.6,
+            "prompt": 47.3,
+            "gen": 17.2
+          },
+          {
+            "when": {
+              "quant": "UD-IQ4_XS",
+              "mtp": false,
+              "ngram": false,
+              "noVision": true
+            },
+            "gpuGiB": 27.5,
+            "prompt": 16.8,
+            "gen": 20.2
+          },
+          {
+            "when": {
+              "quant": "UD-IQ1_S",
+              "mtp": true,
+              "ngram": false,
+              "noVision": true
+            },
+            "prompt": 34.5,
+            "gen": 31.4
+          },
+          {
+            "when": {
+              "quant": "UD-IQ4_XS",
+              "mtp": false,
+              "ngram": true,
+              "noVision": true
+            },
+            "prompt": 38.9,
+            "gen": 13
+          },
+          {
+            "when": {
+              "quant": "UD-IQ4_XS",
+              "mtp": true,
+              "ngram": false,
+              "noVision": true,
+              "kv": "cpu"
+            },
+            "prompt": 15.9,
+            "gen": 9.9
+          },
+          {
+            "when": {
+              "quant": [
+                "UD-IQ1_S",
+                "UD-IQ3_XXS"
+              ],
+              "mtp": false,
+              "ngram": false,
+              "noVision": false
+            }
+          }
+        ],
+        "short": [
+          [
+            "UD-IQ1_S",
+            204.57,
+            16.24
+          ],
+          [
+            "UD-IQ3_XXS",
+            162.93,
+            14.62
+          ],
+          [
+            "UD-IQ4_XS",
+            128.6,
+            17.56
+          ],
+          [
+            "UD-IQ4_NL",
+            277.05,
+            14.69
+          ],
+          [
+            "UD-Q4_K_XL",
+            167.59,
+            11.65
+          ]
+        ]
+      }
+    },
+    {
+      "id": "demo-only",
+      "name": "示例模型 · 非真实",
+      "description": "组件示意 · 不提供真实文件或测速",
+      "provenance": "仅用于验证动态组件，不发布。",
+      "demo": true,
+      "repos": {
+        "hf": {
+          "repo": "example/demo",
+          "ref": "main",
+          "missing": {}
+        },
+        "ms": {
+          "repo": "example/demo",
+          "ref": "master",
+          "missing": {
+            "adapter": "此示例源未发布适配器，请改用 Hugging Face。"
+          }
+        }
+      },
+      "baseArgs": [],
+      "options": [
+        {
+          "id": "size",
+          "label": "模型档位",
+          "kind": "select",
+          "default": "Small",
+          "choices": [
+            {
+              "value": "Small",
+              "bytes": 1073741824
+            },
+            {
+              "value": "Large",
+              "bytes": 2147483648
+            }
+          ],
+          "args": [
+            "-m",
+            "{asset:base}"
+          ]
+        },
+        {
+          "id": "adapter",
+          "label": "加载适配器",
+          "hint": "额外资产",
+          "kind": "switch",
+          "default": true,
+          "on": [
+            "--lora",
+            "{asset:adapter}"
+          ]
+        }
+      ],
+      "presets": [
+        {
+          "label": "轻量示例",
+          "set": {
+            "size": "Small",
+            "adapter": false
+          }
+        }
+      ],
+      "deny": [
+        {
+          "when": {
+            "size": "Large",
+            "adapter": true
+          },
+          "reason": "示例限制：大档不支持适配器",
+          "advice": "关闭「加载适配器」或切换到 Small。"
+        }
+      ],
+      "unverified": {
+        "reason": "示例：无匹配项",
+        "advice": "请切换到轻量示例。"
+      },
+      "assets": [
+        {
+          "id": "base",
+          "label": "示例权重",
+          "path": "demo-{size}.gguf",
+          "bytesFrom": "size",
+          "key": "base:{size}",
+          "modelPart": true
+        },
+        {
+          "id": "adapter",
+          "label": "示例适配器",
+          "path": "demo-adapter.gguf",
+          "when": {
+            "adapter": true
+          },
+          "bytes": 10485760,
+          "key": "adapter"
+        }
+      ],
+      "measurements": {
+        "title": "示例 · 无测速",
+        "note": "占位演示，不代表实际可运行。",
+        "runs": [
+          {
+            "when": {
+              "size": [
+                "Small",
+                "Large"
+              ]
+            }
+          }
+        ],
+        "short": []
+      }
+    }
+  ]
+}
