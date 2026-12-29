@@ -1,7 +1,7 @@
 // dsh-plugin 冒烟测试。
 // 用法: DSH_NODE_MODULES=<dsh 的 node_modules 路径> node tests/smoke.mjs
 // 用一个假的 linghud（unix socket JSON-line mock）验证工具注册、三类工具、连接配置与内嵌技能。
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, existsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -107,6 +107,25 @@ try {
   ok(typeof nixos.snippet === 'string' && nixos.snippet.includes('nixosModules.linghu'), 'nixos snippet');
   const appimg = await tools.linghu_install.execute({ target: 'appimage' }, {});
   ok(Array.isArray(appimg.steps) && appimg.steps.join(' ').includes('--install-service'), 'appimage steps');
+
+  // 模型管理：official_models / download_status
+  const offPath = join(work, 'official-models.json');
+  writeFileSync(offPath, JSON.stringify([{ name: 'Tiny', id: 'tiny', quant: 'Q4_K_M', tier: 'tested', size: 100, multi: false, files: [{ name: 'tiny.gguf', size: 100, url: 'http://127.0.0.1:1/tiny.gguf' }] }]));
+  process.env.LINGHU_OFFICIAL_MODELS = offPath;
+  process.env.LINGHU_MODELS_DIR = join(work, 'models');
+  const om = await tools.linghu_assistant.execute({ action: 'official_models' }, {});
+  ok(om.ok === true && om.count === 1 && om.models[0].downloaded === false, 'official_models: ' + JSON.stringify(om).slice(0, 200));
+  const ds0 = await tools.linghu_assistant.execute({ action: 'download_status', modelId: 'tiny' }, {});
+  ok(ds0.ok === true && ds0.state === 'absent', 'download_status absent: ' + JSON.stringify(ds0).slice(0, 200));
+  mkdirSync(join(work, 'models'), { recursive: true });
+  writeFileSync(join(work, 'models/tiny.gguf.part'), Buffer.alloc(50));
+  const ds1 = await tools.linghu_assistant.execute({ action: 'download_status', modelId: 'tiny' }, {});
+  ok(ds1.ok === true && ds1.state === 'partial' && ds1.percent === 50, 'download_status partial: ' + JSON.stringify(ds1).slice(0, 200));
+  writeFileSync(join(work, 'models/tiny.gguf.part'), Buffer.alloc(100));
+  const ds2 = await tools.linghu_assistant.execute({ action: 'download_status', modelId: 'tiny' }, {});
+  ok(ds2.ok === true && ds2.state === 'downloaded' && existsSync(join(work, 'models/tiny.gguf')), 'download_status completed: ' + JSON.stringify(ds2).slice(0, 200));
+  const om2 = await tools.linghu_assistant.execute({ action: 'official_models' }, {});
+  ok(om2.ok === true && om2.models[0].downloaded === true, 'official_models downloaded flag');
 
   // assistant 不可达时必须明确报错（不静默通过）
   const as = await tools.linghu_assistant.execute({ action: 'health' }, {});

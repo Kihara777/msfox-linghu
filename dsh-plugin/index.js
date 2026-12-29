@@ -12,7 +12,7 @@
  * 内嵌技能：linghu（skills/linghu/SKILL.md），说明工具用法、连接配置与安全边界。
  */
 import { connect } from 'node:net';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -258,6 +258,36 @@ async function callWithDeps(method, params) {
 // 玲狐小姐（本地 llama-server，OpenAI 兼容）
 // ---------------------------------------------------------------------------
 
+function modelsDir() {
+  return process.env.LINGHU_MODELS_DIR || join(homedir(), '.local/share/linghu/models');
+}
+
+function officialModelsFile() {
+  const cands = [
+    process.env.LINGHU_OFFICIAL_MODELS,
+    '/run/current-system/sw/share/linghu/official-models.json',
+    '/usr/share/linghu/official-models.json',
+    '/opt/linghu/usr/share/linghu/official-models.json',
+  ].filter(Boolean);
+  for (const p of cands) if (existsSync(p)) return p;
+  return '';
+}
+
+function readOfficialModels() {
+  const p = officialModelsFile();
+  if (!p) return { ok: false, error: 'official-models.json not found (set LINGHU_OFFICIAL_MODELS to its path; shipped with linghu-qt / the AppImage under share/linghu/)' };
+  try { return { ok: true, path: p, models: JSON.parse(readFileSync(p, 'utf8')) }; }
+  catch (e) { return { ok: false, error: 'cannot parse ' + p + ': ' + e.message }; }
+}
+
+function modelById(models, id) {
+  return (models ?? []).find((m) => m.id === id || m.name === id);
+}
+
+function fileSize(p) {
+  try { return statSync(p).size; } catch { return -1; }
+}
+
 function assistantBase() {
   return (process.env.LINGHU_ASSISTANT_URL || 'http://127.0.0.1:8080').replace(/\/+$/, '');
 }
@@ -488,15 +518,61 @@ export function apply(ctx) {
     description:
       'Use the local 「玲狐小姐」(Ms. Linghu) assistant served by llama-server (OpenAI-compatible, default http://127.0.0.1:8080, ' +
       'override with $LINGHU_ASSISTANT_URL): action "models" lists models, action "health" checks the server, ' +
-      'action "chat" sends {message, system?, model?} and returns the reply text.',
+      'action "chat" sends {message, system?, model?} and returns the reply text. ' +
+      'Model manager (same as the linghu-qt "Model management" dialog): action "official_models" lists the official Novamax model table ' +
+      '(official-models.json), action "download" {modelId} starts a resumable curl download into ~/.local/share/linghu/models, ' +
+      'action "download_status" {modelId} reports partial/downloaded progress.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['models', 'health', 'chat'], description: 'assistant operation' },
+      action: { type: 'string', required: true, enum: ['models', 'health', 'chat', 'official_models', 'download', 'download_status'], description: 'assistant operation: models/health/chat (llama-server); official_models/download/download_status (model manager, same as the linghu-qt "Model management" dialog)' },
       message: { type: 'string', description: 'user message for chat' },
       system: { type: 'string', description: 'optional system prompt' },
-      model: { type: 'string', description: 'optional model id (defaults to the first model reported by /v1/models)' },
+      model: { type: 'string', description: 'optional model id (chat; defaults to the first model reported by /v1/models)' },
+      modelId: { type: 'string', description: 'official model id (download / download_status), as listed by official_models' },
     },
     output: jsonOutput,
     async execute(args) {
+      if (args.action === 'official_models') {
+        const r = readOfficialModels();
+        if (!r.ok) return r;
+        const dir = modelsDir();
+        const list = r.models.map((m) => {
+          const f = (m.files ?? [])[0];
+          const target = f ? join(dir, f.name) : '';
+          const have = f ? fileSize(target) : -1;
+          return { id: m.id, name: m.name, quant: m.quant, tier: m.tier, size: m.size, multi: !!m.multi, downloaded: !!f && have === f.size, files: (m.files ?? []).map((x) => x.name) };
+        });
+        return { ok: true, source: r.path, dir, count: list.length, models: list };
+      }
+      if (args.action === 'download_status' || args.action === 'download') {
+        if (!args.modelId) return { ok: false, error: args.action + ' requires modelId' };
+        const r = readOfficialModels();
+        if (!r.ok) return r;
+        const m = modelById(r.models, args.modelId);
+        if (!m) return { ok: false, error: 'unknown model id: ' + args.modelId };
+        if (m.multi || (m.files ?? []).length > 1) return { ok: false, error: 'multi-file models are not supported (same as linghu-qt)', model: m.id };
+        const f = (m.files ?? [])[0];
+        if (!f) return { ok: false, error: 'model has no file entry', model: m.id };
+        const dir = modelsDir();
+        const target = join(dir, f.name);
+        const part = target + '.part';
+        const have = fileSize(target);
+        const partHave = fileSize(part);
+        if (args.action === 'download_status') {
+          const size = f.size ?? m.size ?? 0;
+          const bytes = have === size ? size : (partHave > 0 ? partHave : 0);
+          let state = have === size ? 'downloaded' : (partHave >= 0 ? 'partial' : 'absent');
+          if (state === 'partial' && size > 0 && partHave >= size) {
+            try { renameSync(part, target); state = 'downloaded'; } catch { /* rename failed: report partial */ }
+          }
+          return { ok: true, model: m.id, file: f.name, target, part, state, bytes, size, percent: size > 0 ? Math.min(100, Math.round(bytes * 100 / size)) : 0 };
+        }
+        // download: detached curl -C - into .part (same as linghu-qt), resume supported
+        if (have === (f.size ?? m.size)) return { ok: true, model: m.id, state: 'downloaded', target };
+        mkdirSync(dir, { recursive: true });
+        const child = spawn('curl', ['-sS', '-L', '--fail', '-C', '-', '-o', part, f.url], { detached: true, stdio: 'ignore' });
+        child.unref();
+        return { ok: true, model: m.id, started: true, pid: child.pid, target, part, url: f.url, note: 'curl runs in the background; poll download_status. When the .part reaches the full size, download_status renames it to the final file.' };
+      }
       if (args.action === 'health') {
         const r = await assistantJson('/health', {}, 3000);
         return { ok: r.ok, url: assistantBase() + '/health', ...r };

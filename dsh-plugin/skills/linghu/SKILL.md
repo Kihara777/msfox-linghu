@@ -33,7 +33,7 @@ description: 使用玲狐（Linghu）插件控制口袋玲珑（Linglong Host）
 | `linghu_info` | 读信息：`state`（首页仪表盘）、`sensors`、`sysinfo`、`deps`、`mode`、`profiles`、`tdp`、`gpu`、`vdisplay`、`sunshine`、`hotspot`、`btkeyboard`、`touchpad`、`events` | 首页 / 性能管理 / 核显调校 / 无线热点 / 键盘模式 / 虚拟屏幕 / 关于设备 |
 | `linghu_config` | 改配置：`mode.set`、`style.set`、`profile.set`、`tdp.set`、`fan.set`、`led.set`、`touchpad.set`、`vdisplay.set`、`hotspot.start`、`hotspot.stop`、`btkeyboard.set`、`gpu.set`、`gpu.apply`、`policy.apply`、`events.set` | 同上各页的控件 |
 | `linghu_test` | 测试/诊断：`doctor`、`calibrate.start/status/apply/discard/cancel`、`gpu.verify`、`gpu.verify.status`、`power.probe`、`power.probe.status`、`events.simulate` | 性能管理（校准）/ 核显调校（验证）/ 键盘模式 |
-| `linghu_assistant` | 玲狐小姐（本地 llama-server，OpenAI 兼容；默认 `http://127.0.0.1:8080`，可用 `LINGHU_ASSISTANT_URL` 覆盖）：`health` / `models` / `chat` | 玲狐小姐页 |
+| `linghu_assistant` | 玲狐小姐（本地 llama-server，OpenAI 兼容；默认 `http://127.0.0.1:8080`，可用 `LINGHU_ASSISTANT_URL` 覆盖）：`health` / `models` / `chat` / `official_models` / `download` / `download_status` | 玲狐小姐页（含模型管理） |
 | `linghu_connect` | 玲珑检测 + 连接配置（本机 socket / 远程 tcp / ssh 隧道） | —（qt 不暴露） |
 | `linghu_install` | 安装说明：`nixos` / `appimage` / `generic` | 安装引导对话框 |
 | `linghu` | 通用原始方法调用（底层，向下兼容；优先用上面三类） | — |
@@ -52,6 +52,14 @@ description: 使用玲狐（Linghu）插件控制口袋玲珑（Linglong Host）
 - `calibrate.start`：`source`（`ac`｜`dc`，必须与当前供电一致）、`steps`、`step_ms`、`styles`；结果待确认，用 `calibrate.apply` 保存或 `calibrate.discard` 丢弃。
 - `power.probe`：`source`（`ac`｜`dc`），约 7 秒，测本机能效上下限。
 - `events.simulate`：`scan`（0x81..0x88）测试 Fn 动作。
+
+## 模型管理（与 qt 的「模型管理」对话框一致）
+
+- `linghu_assistant action="official_models"`：读官方模型清单（`official-models.json`；查找顺序：`LINGHU_OFFICIAL_MODELS` → `/run/current-system/sw/share/linghu/` → `/usr/share/linghu/` → `/opt/linghu/usr/share/linghu/`），
+  返回每个模型的下载状态（按「文件存在且大小一致」判断）。
+- `linghu_assistant action="download" modelId=<id>`：起 `curl -sS -L --fail -C - -o <file>.part` 下载（可续传，后台进程），模型目录默认 `~/.local/share/linghu/models`（`LINGHU_MODELS_DIR` 覆盖）。
+- `linghu_assistant action="download_status" modelId=<id>`：返回 `partial/downloaded`、字节数与百分比；`.part` 满大小后自动重命名为最终文件。
+- 多文件模型（`multi: true`）不支持（与 qt 一致）；下载完成需用户重启 llama-server（或按应用说明），本插件不做。
 
 ## 约定了的、但不属于本插件的东西
 
