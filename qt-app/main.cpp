@@ -3120,14 +3120,12 @@ vStatus->setVisible(true);
     assistInputEdit->setObjectName(QStringLiteral("assistInput"));
     assistInputEdit->setAccessibleName(T("消息输入"));
     assistInputEdit->setAccessibleDescription(T("Shift+Enter 发送，Enter 换行"));
-    assistInputEdit->setPlaceholderText(T("输入消息…"));
+    assistInputEdit->setPlaceholderText(T("输入内容…  Shift+Enter 发送 · Enter 换行"));
     assistInputEdit->setFrameShape(QFrame::NoFrame);
     assistInputEdit->setTabChangesFocus(true);
     inputCardLay->addWidget(assistInputEdit);
     auto *inputFoot = new QHBoxLayout;
     inputFoot->setSpacing(8);
-    auto *assistHint = new QLabel(T("Shift+Enter 发送 · Enter 换行"));
-    inputFoot->addWidget(assistHint);
     auto *assistStatsLabel = new QLabel;
     assistStatsLabel->setAccessibleName(T("会话统计"));
     assistStatsLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
@@ -3542,9 +3540,17 @@ vStatus->setVisible(true);
     QJsonArray assistHistory;
     QJsonObject assistGoal;
     auto refreshGoalCard = [&]() { assistGoalCard->setGoal(assistGoal); };
+    qint64 assistCtxLimit = 0;
+    auto fmtCtxNum = [](qint64 n) -> QString {
+        if (n <= 0) return QStringLiteral("—");
+        if (n % 1048576 == 0) return QStringLiteral("%1M").arg(n / 1048576);
+        if (n >= 1024 && n % 1024 == 0) return QStringLiteral("%1K").arg(n / 1024);
+        return QLocale().toString(n);
+    };
     auto refreshSessionStats = [&]() {
-        int turns = 0, steps = 0;
-        double prompt = 0, completion = 0, ms = 0;
+        int turns = 0, steps = 0, cachedTurns = 0;
+        double prompt = 0, completion = 0, genMs = 0, genN = 0, cached = 0;
+        int windowUsed = 0;
         for (const QJsonValue &v : assistHistory) {
             const QJsonObject mm2 = v.toObject();
             if (mm2.value(QStringLiteral("role")).toString() != QStringLiteral("assistant")) continue;
@@ -3554,12 +3560,40 @@ vStatus->setVisible(true);
             steps += st.value(QStringLiteral("steps")).toInt();
             prompt += st.value(QStringLiteral("prompt")).toDouble();
             completion += st.value(QStringLiteral("completion")).toDouble();
-            ms += st.value(QStringLiteral("ms")).toDouble();
+            if (st.contains(QStringLiteral("cached"))) { cached += st.value(QStringLiteral("cached")).toDouble(); ++cachedTurns; }
+            genMs += st.value(QStringLiteral("gen_ms")).toDouble();
+            genN += st.value(QStringLiteral("gen_n")).toDouble();
+            if (st.contains(QStringLiteral("window"))) windowUsed = st.value(QStringLiteral("window")).toInt();
         }
         if (turns <= 0) { assistStatsLabel->setText(QString()); return; }
-        const double sec = ms / 1000.0;
-        const double tps = sec > 0 ? completion / sec : 0;
-        assistStatsLabel->setText(T("会话：%1 轮 · %2 步 · %3 tok/s").arg(turns).arg(steps).arg(tps, 0, 'f', 1));
+        const QString dash = QStringLiteral("—");
+        QStringList parts;
+        if (assistCtxLimit > 0)
+            parts << (windowUsed > 0 ? T("窗口 %1 / %2").arg(QLocale().toString(windowUsed), fmtCtxNum(assistCtxLimit))
+                                     : T("窗口 — / %1").arg(fmtCtxNum(assistCtxLimit)));
+        else
+            parts << T("窗口 %1 / %2").arg(dash, dash);
+        parts << T("累计 %1").arg(QLocale().toString(qint64(prompt + completion)));
+        parts << T("%1 轮 · %2 步").arg(turns).arg(steps);
+        const QString spd = (genMs > 0 && genN > 0) ? T("%1 tok/s").arg(genN / (genMs / 1000.0), 0, 'f', 1) : dash;
+        parts << T("生成速度 %1").arg(spd);
+        const QString hit = (cachedTurns > 0 && prompt > 0) ? T("%1%").arg(qlonglong(llround(100.0 * cached / prompt))) : dash;
+        parts << T("缓存命中率 %1").arg(hit);
+        assistStatsLabel->setText(parts.join(QStringLiteral("  ·  ")));
+    };
+    auto refreshCtxLimit = [&]() {
+        auto *p = new QProcess(&win);
+        QStringList args{"-sS", "-m", "5", "http://127.0.0.1:8080/props"};
+        QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [&, p](int code, QProcess::ExitStatus st) {
+            const QByteArray out = p->readAllStandardOutput();
+            p->deleteLater();
+            if (code != 0 || st != QProcess::NormalExit) return;
+            const QJsonObject r = QJsonDocument::fromJson(out).object();
+            const qint64 nctx = qint64(r.value(QStringLiteral("default_generation_settings")).toObject().value(QStringLiteral("n_ctx")).toDouble());
+            if (nctx > 0) { assistCtxLimit = nctx; refreshSessionStats(); }
+        });
+        QObject::connect(p, &QProcess::errorOccurred, [&, p](QProcess::ProcessError) { p->deleteLater(); });
+        p->start(curlBin(), args);
     };
     bool assistBusy = false;
     bool assistStopRequested = false;
@@ -3574,6 +3608,10 @@ vStatus->setVisible(true);
     int turnSteps = 0;
     int turnPromptTokens = 0;
     int turnCompletionTokens = 0;
+    int turnCachedTokens = 0;
+    double turnGenMs = 0;
+    int turnGenN = 0;
+    int turnWindowUsed = 0;
     QVector<ChatMessageRow *> assistRows;
     QVector<ToolCard *> assistToolCards;
     QVector<QLabel *> userAvatarSlots;
@@ -4361,6 +4399,10 @@ vStatus->setVisible(true);
         turnSteps = 0;
         turnPromptTokens = 0;
         turnCompletionTokens = 0;
+        turnCachedTokens = 0;
+        turnGenMs = 0;
+        turnGenN = 0;
+        turnWindowUsed = 0;
         setAssistState(3, QString());
         const QString modelId = assistModelCombo->currentData().toString();
         const QJsonArray toolDefs = assistantToolsSchema();
@@ -4426,6 +4468,9 @@ vStatus->setVisible(true);
                 bool started = false;
                 int promptTokens = -1;
                 int completionTokens = -1;
+                int cachedTokens = -1;
+                double genMs = 0;
+                int genN = 0;
                 QString finish;
                 QMap<int, QJsonObject> tcs;
             };
@@ -4459,7 +4504,11 @@ vStatus->setVisible(true);
                     if (!usage.isEmpty()) {
                         rs->promptTokens = usage.value(QStringLiteral("prompt_tokens")).toInt(-1);
                         rs->completionTokens = usage.value(QStringLiteral("completion_tokens")).toInt(-1);
+                        const QJsonObject ptd = usage.value(QStringLiteral("prompt_tokens_details")).toObject();
+                        if (ptd.contains(QStringLiteral("cached_tokens"))) rs->cachedTokens = ptd.value(QStringLiteral("cached_tokens")).toInt();
                     }
+                    const QJsonObject tim = chunk.value(QStringLiteral("timings")).toObject();
+                    if (!tim.isEmpty()) { rs->genMs = tim.value(QStringLiteral("predicted_ms")).toDouble(); rs->genN = tim.value(QStringLiteral("predicted_n")).toInt(); }
                     const QJsonArray choices = chunk.value(QStringLiteral("choices")).toArray();
                     if (choices.isEmpty()) continue;
                     rs->sawSse = true;
@@ -4548,6 +4597,12 @@ vStatus->setVisible(true);
                     toolCalls = msgObj.value(QStringLiteral("tool_calls")).toArray();
                     rs->promptTokens = r.value(QStringLiteral("usage")).toObject().value(QStringLiteral("prompt_tokens")).toInt(-1);
                     rs->completionTokens = r.value(QStringLiteral("usage")).toObject().value(QStringLiteral("completion_tokens")).toInt(-1);
+                    {
+                        const QJsonObject ptd = r.value(QStringLiteral("usage")).toObject().value(QStringLiteral("prompt_tokens_details")).toObject();
+                        if (ptd.contains(QStringLiteral("cached_tokens"))) rs->cachedTokens = ptd.value(QStringLiteral("cached_tokens")).toInt();
+                        const QJsonObject tim = r.value(QStringLiteral("timings")).toObject();
+                        if (!tim.isEmpty()) { rs->genMs = tim.value(QStringLiteral("predicted_ms")).toDouble(); rs->genN = tim.value(QStringLiteral("predicted_n")).toInt(); }
+                    }
                 }
                 if (toolCalls.isEmpty() && rs->content.contains(QStringLiteral("<tool_call>"))) {
                     static const QRegularExpression callRe(QStringLiteral("<tool_call>\\s*<function=([A-Za-z0-9_]+)>([\\s\\S]*?)</function>\\s*</tool_call>"));
@@ -4582,7 +4637,10 @@ vStatus->setVisible(true);
                 if (!toolCalls.isEmpty() && depth < 8) {
                     if (rs->promptTokens >= 0) turnPromptTokens += rs->promptTokens;
                     if (rs->completionTokens >= 0) turnCompletionTokens += rs->completionTokens;
-                    turnSteps += toolCalls.size();
+                    if (rs->cachedTokens >= 0) turnCachedTokens += rs->cachedTokens;
+                    if (rs->genMs > 0) { turnGenMs += rs->genMs; turnGenN += rs->genN; }
+                    if (rs->promptTokens >= 0) turnWindowUsed = rs->promptTokens + qMax(0, rs->completionTokens);
+                    turnSteps += 1;
                     QJsonObject am{{QStringLiteral("role"), QStringLiteral("assistant")},
                                    {QStringLiteral("content"), content}};
                     am.insert(QStringLiteral("tool_calls"), toolCalls);
@@ -4622,6 +4680,10 @@ vStatus->setVisible(true);
                 }
                 if (rs->promptTokens >= 0) turnPromptTokens += rs->promptTokens;
                 if (rs->completionTokens >= 0) turnCompletionTokens += rs->completionTokens;
+                if (rs->cachedTokens >= 0) turnCachedTokens += rs->cachedTokens;
+                if (rs->genMs > 0) { turnGenMs += rs->genMs; turnGenN += rs->genN; }
+                if (rs->promptTokens >= 0) turnWindowUsed = rs->promptTokens + qMax(0, rs->completionTokens);
+                turnSteps += 1;
                 const qint64 turnMs = qMax<qint64>(0, QDateTime::currentMSecsSinceEpoch() - turnStartMs);
                 const double turnSec = turnMs / 1000.0;
                 const double turnTps = turnSec > 0 ? turnCompletionTokens / turnSec : 0;
@@ -4635,7 +4697,11 @@ vStatus->setVisible(true);
                 finalMsg.insert(QStringLiteral("stats"), QJsonObject{{QStringLiteral("steps"), turnSteps},
                                                                      {QStringLiteral("ms"), double(turnMs)},
                                                                      {QStringLiteral("prompt"), turnPromptTokens},
-                                                                     {QStringLiteral("completion"), turnCompletionTokens}});
+                                                                     {QStringLiteral("completion"), turnCompletionTokens},
+                                                                     {QStringLiteral("cached"), turnCachedTokens},
+                                                                     {QStringLiteral("gen_ms"), turnGenMs},
+                                                                     {QStringLiteral("gen_n"), turnGenN},
+                                                                     {QStringLiteral("window"), turnWindowUsed}});
                 assistHistory.append(finalMsg);
                 lastAssistReply = content;
                 saveSession();
@@ -5060,7 +5126,7 @@ vStatus->setVisible(true);
         QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [&, p](int code, QProcess::ExitStatus) {
             const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
             p->deleteLater();
-            if (code == 0 && out == QStringLiteral("200")) { setAssistState(1, QString()); refreshModelList(false); }
+            if (code == 0 && out == QStringLiteral("200")) { setAssistState(1, QString()); refreshModelList(false); refreshCtxLimit(); }
             else setAssistState(2, T("llama-server 未运行或模型未下载"));
         });
         QObject::connect(p, &QProcess::errorOccurred, [&, p](QProcess::ProcessError) {

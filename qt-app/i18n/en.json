@@ -638,5 +638,15 @@
   "有线键盘": "Wired keyboard",
   "这些功能尚未开放，不会更改设备或固件设置。": "These features are not available yet and will not change device or firmware settings.",
   "主机互联 · 规划中": "Host-to-host · Planned",
-  "%1，%2": "%1, %2"
+  "%1，%2": "%1, %2",
+  "输入内容…  Shift+Enter 发送 · Enter 换行": "Type…  Shift+Enter to send · Enter for a new line",
+  "窗口 %1 / %2": "Context %1 / %2",
+  "窗口 — / %1": "Context — / %1",
+  "累计 %1": "Processed %1",
+  "%1 轮 · %2 步": "%1 turns · %2 steps",
+  "生成速度 %1": "Generation speed %1",
+  "%1 tok/s": "%1 tok/s",
+  "缓存命中率 %1": "Cache hit rate %1",
+  "%1%": "%1%",
+  "—": "—"
 }
