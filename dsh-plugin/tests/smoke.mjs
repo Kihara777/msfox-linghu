@@ -22,7 +22,7 @@ const ok = (cond, m) => { if (!cond) fail(m); };
 
 // --- mock linghud ---
 const sockPath = join(work, 'mock-linghud.sock');
-const server = createServer((sock) => {
+const handler = (sock) => {
   let buf = '';
   sock.on('data', (d) => {
     buf += d.toString('utf8');
@@ -42,8 +42,12 @@ const server = createServer((sock) => {
       sock.write(JSON.stringify({ id: req.id ?? 1, ok: true, result }) + '\n');
     }
   });
-});
+};
+const server = createServer(handler);
 await new Promise((r) => server.listen(sockPath, r));
+const tcpServer = createServer(handler);
+await new Promise((r) => tcpServer.listen(0, '127.0.0.1', r));
+const tcpPort = tcpServer.address().port;
 
 try {
   cpSync(join(pluginDir, 'index.js'), join(work, 'index.js'));
@@ -88,6 +92,11 @@ try {
   ok(setr.ok === true && setr.target === 'tcp:10.1.2.3:7777', 'connect set tcp failed');
   const cfg = JSON.parse(readFileSync(join(work, '.config/linghu/connection.json'), 'utf8'));
   ok(cfg.transport === 'tcp' && cfg.host === '10.1.2.3' && cfg.port === 7777, 'connection.json content wrong: ' + JSON.stringify(cfg));
+  // tcp 连接路径（连 mock 的 TCP 端口）
+  const settcp = await tools.linghu_connect.execute({ action: 'set', transport: 'tcp', host: '127.0.0.1', port: tcpPort }, {});
+  ok(settcp.ok === true, 'connect set tcp(mock) failed');
+  const tcpInfo = await tools.linghu_info.execute({ query: 'state' }, {});
+  ok(tcpInfo.ok === true && tcpInfo.result?.sensors?.cpu_temp_c === 42.5, 'tcp path failed: ' + JSON.stringify(tcpInfo).slice(0, 200));
   const setssh = await tools.linghu_connect.execute({ action: 'set', transport: 'ssh', host: 'dev.lan', user: 'kix', identityFile: '/tmp/key' }, {});
   ok(setssh.ok === true && setssh.target.startsWith('ssh:kix@dev.lan'), 'connect set ssh failed');
   const cleared = await tools.linghu_connect.execute({ action: 'clear' }, {});
@@ -119,6 +128,7 @@ try {
   fail('exception: ' + (e?.stack ?? e));
 } finally {
   server.close();
+  tcpServer.close();
   rmSync(work, { recursive: true, force: true });
 }
 if (failed) process.exit(1);
