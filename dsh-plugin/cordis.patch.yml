@@ -1,4 +1,4 @@
+# dsh-linghu bundle patch
 - insert:
-    - id: dsh-linghu
-      name: dsh-linghu
-      config: {}
+    - id: linghu
+      name: './index.js'
