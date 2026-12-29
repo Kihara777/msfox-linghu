@@ -18,6 +18,7 @@ public:
     std::function<void(const QString &modelId, const QJsonObject &state)> onApply;
     void setOfficialWidget(QWidget *w);
     void setTabIndex(int i);
+    void setStatusText(const QString &t);
 
 private:
     QWidget *buildModelPage(const McCatalog &cat, const McModel &m);

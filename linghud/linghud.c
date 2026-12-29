@@ -1493,6 +1493,115 @@ static void handle_hotkey(int fn)
   }
 }
 
+
+/* ---------- assistant：按组合写参数并重启 llama-server（非 router） ---------- */
+#define ASSISTANT_ARGS_DIR "/var/lib/linghu/assistant"
+#define ASSISTANT_ARGS_FILE "/var/lib/linghu/assistant/args"
+
+static bool json_str_array(const char *json, const char *key, char out[][512], int maxn, int *count, bool *malformed)
+{
+  *count = 0;
+  *malformed = false;
+  const char *p = find_key(json, key);
+  if (!p || *p != '[') { *malformed = true; return false; }
+  p++;
+  for (;;) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == ',') p++;
+    if (*p == ']') return true;
+    if (*p != '"') { *malformed = true; return false; }
+    p++;
+    if (*count >= maxn) { *malformed = true; return false; }
+    char *o = out[*count];
+    size_t i = 0;
+    while (*p && *p != '"') {
+      if (*p == '\\' || *p == '\n' || *p == '\r') { *malformed = true; return false; }
+      if (i + 1 >= 512) { *malformed = true; return false; }
+      o[i++] = *p++;
+    }
+    if (*p != '"') { *malformed = true; return false; }
+    p++;
+    o[i] = 0;
+    (*count)++;
+  }
+}
+
+static int assistant_args_write(char args[][512], int n, char *err, size_t errlen)
+{
+  if (mkdir("/var/lib/linghu", 0755) != 0 && errno != EEXIST) { snprintf(err, errlen, "mkdir /var/lib/linghu: %s", strerror(errno)); return -1; }
+  if (mkdir(ASSISTANT_ARGS_DIR, 0755) != 0 && errno != EEXIST) { snprintf(err, errlen, "mkdir %s: %s", ASSISTANT_ARGS_DIR, strerror(errno)); return -1; }
+  const char *tmp = ASSISTANT_ARGS_FILE ".tmp";
+  FILE *f = fopen(tmp, "w");
+  if (!f) { snprintf(err, errlen, "写 %s 失败：%s", tmp, strerror(errno)); return -1; }
+  for (int i = 0; i < n; i++) {
+    if (strchr(args[i], '\n') || strchr(args[i], '\r')) { fclose(f); unlink(tmp); snprintf(err, errlen, "参数含换行"); return -1; }
+    fprintf(f, "%s\n", args[i]);
+  }
+  if (fclose(f) != 0) { unlink(tmp); snprintf(err, errlen, "关闭 %s 失败", tmp); return -1; }
+  if (rename(tmp, ASSISTANT_ARGS_FILE) != 0) { unlink(tmp); snprintf(err, errlen, "重命名 %s 失败：%s", ASSISTANT_ARGS_FILE, strerror(errno)); return -1; }
+  return 0;
+}
+
+static int assistant_args_read(char out[][512], int maxn, int *count)
+{
+  *count = 0;
+  FILE *f = fopen(ASSISTANT_ARGS_FILE, "r");
+  if (!f) return -1;
+  char line[512];
+  while (fgets(line, sizeof line, f)) {
+    size_t l = strlen(line);
+    while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+    if (*count < maxn) { snprintf(out[*count], 512, "%s", line); (*count)++; }
+  }
+  fclose(f);
+  return 0;
+}
+
+static int run_capture(char *const argv[], char *out, size_t outlen)
+{
+  if (out && outlen) out[0] = 0;
+  int fds[2];
+  if (pipe(fds) != 0) return -1;
+  pid_t pid = fork();
+  if (pid < 0) { close(fds[0]); close(fds[1]); return -1; }
+  if (pid == 0) {
+    close(fds[0]);
+    dup2(fds[1], 1);
+    int dn = open("/dev/null", O_WRONLY);
+    if (dn >= 0) dup2(dn, 2);
+    close(fds[1]);
+    execvp(argv[0], argv);
+    _exit(127);
+  }
+  close(fds[1]);
+  size_t used = 0;
+  for (;;) {
+    char buf[512];
+    ssize_t k = read(fds[0], buf, sizeof buf);
+    if (k <= 0) break;
+    if (out && used + (size_t)k < outlen) {
+      memcpy(out + used, buf, (size_t)k);
+      used += (size_t)k;
+    }
+  }
+  close(fds[0]);
+  int st = 0;
+  waitpid(pid, &st, 0);
+  if (out && outlen) out[used < outlen ? used : outlen - 1] = 0;
+  return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static void json_str_array_append(char *buf, size_t buflen, size_t *used, char arr[][512], int n)
+{
+  *used += (size_t)snprintf(buf + *used, buflen - *used, "[");
+  for (int i = 0; i < n; i++) {
+    if (*used + 1100 > buflen) break;
+    char e[1024];
+    json_escape_str(e, sizeof e, arr[i]);
+    *used += (size_t)snprintf(buf + *used, buflen - *used, "%s\"%s\"", i ? "," : "", e);
+  }
+  *used += (size_t)snprintf(buf + *used, buflen - *used, "]");
+}
+
 static void handle(char *line, char *out, size_t outlen, struct client *cl)
 {
   long id = 0;
@@ -2257,6 +2366,74 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "shutdown") == 0) {
     reply(out, outlen, id, true, "{\"ok\":true}");
     g_stop = 1;
+    return;
+  }
+
+
+  if (strcmp(method, "assistant.apply") == 0) {
+    char args[128][512]; int n = 0; bool malformed = false;
+    json_str_array(line, "args", args, 128, &n, &malformed);
+    if (malformed || n <= 0) { reply(out, outlen, id, false, "\"args 缺失或格式错误\""); return; }
+    char err[256];
+    if (assistant_args_write(args, n, err, sizeof err) != 0) {
+      char e[600], eb[640];
+      json_escape_str(e, sizeof e, err);
+      snprintf(eb, sizeof eb, "\"%s\"", e);
+      reply(out, outlen, id, false, eb);
+      return;
+    }
+    char *st[] = {"systemctl", "restart", "linghu-assistant", NULL};
+    char so[256];
+    int rc = run_capture(st, so, sizeof so);
+    if (rc != 0) {
+      char msg[512], e[600], eb[640];
+      snprintf(msg, sizeof msg, "systemctl restart linghu-assistant 失败 rc=%d %s", rc, so);
+      json_escape_str(e, sizeof e, msg);
+      snprintf(eb, sizeof eb, "\"%s\"", e);
+      reply(out, outlen, id, false, eb);
+      return;
+    }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
+  if (strcmp(method, "assistant.get") == 0) {
+    char args[128][512]; int n = 0;
+    int configured = assistant_args_read(args, 128, &n) == 0 && n > 0;
+    char pidbuf[64] = "", statebuf[64] = "";
+    char *a1[] = {"systemctl", "show", "--property=MainPID", "--value", "linghu-assistant", NULL};
+    char *a2[] = {"systemctl", "show", "--property=ActiveState", "--value", "linghu-assistant", NULL};
+    run_capture(a1, pidbuf, sizeof pidbuf);
+    run_capture(a2, statebuf, sizeof statebuf);
+    char *ep = pidbuf; while (*ep == ' ' || *ep == '\t') ep++;
+    long pid = strtol(ep, NULL, 10);
+    char *es = statebuf; while (*es == ' ' || *es == '\t') es++;
+    size_t sl = strlen(es); while (sl && (es[sl-1] == '\n' || es[sl-1] == '\r')) es[--sl] = 0;
+    char rargs[128][512]; int rn = 0;
+    if (pid > 0) {
+      char p[64]; snprintf(p, sizeof p, "/proc/%ld/cmdline", pid);
+      int fd = open(p, O_RDONLY);
+      if (fd >= 0) {
+        char buf[8192]; ssize_t k = read(fd, buf, sizeof buf - 1); close(fd);
+        if (k > 0) {
+          buf[k] = 0; size_t pos = 0;
+          while (pos < (size_t)k && rn < 128) {
+            size_t l = strlen(buf + pos);
+            if (l == 0) break;
+            snprintf(rargs[rn], 512, "%s", buf + pos); rn++;
+            pos += l + 1;
+          }
+        }
+      }
+    }
+    char es2[256]; json_escape_str(es2, sizeof es2, es);
+    char payload[14000]; size_t used = 0;
+    used += (size_t)snprintf(payload + used, sizeof payload - used, "{\"configured\":%s,\"active\":\"%s\",\"pid\":%ld,\"args\":", configured ? "true" : "false", es2, pid);
+    json_str_array_append(payload, sizeof payload, &used, args, configured ? n : 0);
+    used += (size_t)snprintf(payload + used, sizeof payload - used, ",\"running_args\":");
+    json_str_array_append(payload, sizeof payload, &used, rargs, rn);
+    used += (size_t)snprintf(payload + used, sizeof payload - used, "}");
+    reply(out, outlen, id, true, payload);
     return;
   }
 

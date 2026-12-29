@@ -13,6 +13,15 @@ let
     url = m.url;
     hash = m.hash;
   }) config.services.linghu.assistantModels;
+  # alive: 动态参数文件存在时按它启动（assistant.apply 写入，非 router），否则退回 --models-preset router
+  assistantRun = pkgs.writeShellScript "linghu-assistant-run" ''
+    ARGS=/var/lib/linghu/assistant/args
+    if [ -s "$ARGS" ]; then
+      mapfile -t a < "$ARGS"
+      exec llama-server "''${a[@]}"
+    fi
+    exec llama-server --models-preset ${assistantPresetFile} --host 127.0.0.1 --port 8080
+  '';
   assistantPresetFile = pkgs.writeText "linghu-assistant-model-presets.ini" (builtins.replaceStrings
     (lib.concatMap (id: [ "@MODEL_${id}@" ]) (lib.attrNames config.services.linghu.assistantModels))
     (lib.map (id: "${assistantModelPaths.${id}}") (lib.attrNames config.services.linghu.assistantModels))
@@ -153,8 +162,9 @@ in
       description = "玲狐小姐本地助手（llama.cpp server）";
       wantedBy = [ "multi-user.target" ];
       after = [ "local-fs.target" ];
+      path = [ pkgs.llama-cpp-rocm ];
       serviceConfig = {
-        ExecStart = "${pkgs.llama-cpp-rocm}/bin/llama-server --models-preset ${assistantPresetFile} --host 127.0.0.1 --port 8080";
+        ExecStart = "${assistantRun}";
         Restart = "on-failure";
         RestartSec = 3;
       };
@@ -185,7 +195,7 @@ in
       description = "Linglong Host shared daemon";
       wantedBy = [ "multi-user.target" ];
       after = [ "systemd-udevd.service" ];
-      path = [ pkgs.ryzenadj pkgs.kmod pkgs.networkmanager pkgs.aria2 ];
+      path = [ pkgs.ryzenadj pkgs.kmod pkgs.networkmanager pkgs.aria2 pkgs.systemd ];
       serviceConfig = {
         ExecStart = "${linghud}/libexec/linghud";
         # socket 属组用主组 users（kix 主 gid），避免改组成员后必须重新登录才可访问

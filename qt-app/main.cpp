@@ -3562,6 +3562,62 @@ vStatus->setVisible(true);
     localModelsPage = new LocalModelsPage(shareFile(QStringLiteral("models-catalog.json")), linghuModelsDir(), pageShell);
     localModelsPage->setOfficialWidget(buildModelManagerBody(localModelsPage));
     localModelsPage->onBack = [&] { if (navigateToRow) navigateToRow(0); };
+
+    localModelsPage->onApply = [&](const QString &modelId, const QJsonObject &state) {
+        const McCatalog cat = mcLoad(shareFile(QStringLiteral("models-catalog.json")));
+        const McModel *m = cat.model(modelId);
+        if (!m) { QMessageBox::warning(&win, T("本地模型"), T("找不到模型适配清单条目")); return; }
+        const QStringList args = mcArgs(*m, state, linghuModelsDir()) + mcSamplingArgs(*m, state);
+        const auto ans = QMessageBox::question(&win, T("应用并重启服务"),
+            T("这会重启 llama.cpp 服务并中断当前会话。继续？"), QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (ans != QMessageBox::Yes) return;
+        const QJsonObject r = callDaemon("assistant.apply", QJsonObject{{"model", modelId}, {"args", QJsonArray::fromStringList(args)}});
+        if (!r.value("ok").toBool()) {
+            QMessageBox::warning(&win, T("本地模型"), T("应用失败：%1").arg(r.value("error").toString()));
+            return;
+        }
+        localModelsPage->setStatusText(T("已发送重启请求，等待服务就绪…"));
+        auto tries = std::make_shared<int>(0);
+        auto busy = std::make_shared<bool>(false);
+        auto *timer = new QTimer(&win);
+        QObject::connect(timer, &QTimer::timeout, &win, [&, timer, tries, busy, args]() {
+            if (++(*tries) > 45) {
+                timer->stop(); timer->deleteLater();
+                localModelsPage->setStatusText(T("等待服务就绪超时"));
+                QMessageBox::warning(&win, T("本地模型"), T("等待服务就绪超时：重启命令已返回，但配置回读不一致或服务未就绪。"));
+                return;
+            }
+            const QJsonObject g = callDaemon("assistant.get");
+            const QJsonObject res = g.value("result").toObject();
+            const QString active = res.value("active").toString();
+            if (active != QStringLiteral("active")) {
+                localModelsPage->setStatusText(T("服务状态：%1").arg(active.isEmpty() ? T("未知") : active));
+                return;
+            }
+            QStringList run;
+            for (const QJsonValue &v : res.value("running_args").toArray()) run << v.toString();
+            if (run.isEmpty() || run.mid(1) != args) {
+                localModelsPage->setStatusText(T("服务已启动，等待目标配置回读…"));
+                return;
+            }
+            if (*busy) return;
+            *busy = true;
+            auto *p = new QProcess(&win);
+            QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), &win, [&, timer, busy, p](int code, QProcess::ExitStatus) {
+                const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
+                p->deleteLater();
+                *busy = false;
+                if (code == 0 && out == QStringLiteral("200")) {
+                    timer->stop(); timer->deleteLater();
+                    localModelsPage->setStatusText(T("已就绪（配置回读一致）"));
+                    QMessageBox::information(&win, T("本地模型"), T("模型已应用并就绪。"));
+                }
+            });
+            QObject::connect(p, &QProcess::errorOccurred, &win, [busy, p](QProcess::ProcessError) { *busy = false; p->deleteLater(); });
+            p->start(curlBin(), QStringList{"-sS", "-m", "2", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:8080/health"});
+        });
+        timer->start(2000);
+    };
     localModelsPage->setTabIndex(lmTab);
     stack->addWidget(localModelsPage);
     pageByRow[7] = localModelsPage;

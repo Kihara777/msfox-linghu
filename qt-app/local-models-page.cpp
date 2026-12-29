@@ -195,6 +195,11 @@ LocalModelsPage::LocalModelsPage(const QString &catalogPath, const QString &mode
     }
 }
 
+void LocalModelsPage::setStatusText(const QString &t)
+{
+    if (m_status) m_status->setText(t);
+}
+
 void LocalModelsPage::setTabIndex(int i)
 {
     if (m_tabs && i >= 0 && i < m_tabs->count()) m_tabs->setCurrentIndex(i);

@@ -30,7 +30,7 @@ struct McOption {
     QJsonValue defaultVal;
     QJsonObject visibleIf;
     QJsonArray choices;
-    QStringList onArgs, offArgs;
+    QStringList args, onArgs, offArgs;
 };
 
 struct McPreset {
@@ -58,6 +58,7 @@ struct McModel {
     QVector<McAsset> assets;
     QString measureTitle, measureNote;
     QVector<McRun> runs;
+    QJsonObject samplingPresets; // name -> argv array（thinking / instruct）
     QJsonArray shortBench;      // [[quant, pp128, tg32], ...]
 };
 
@@ -105,3 +106,6 @@ QString mcSourceUrl(const McCatalog &cat, const McModel &m, const QString &sourc
 
 // 生成 llama.cpp 参数数组（不含采样参数）。modelsDir 为本地模型根目录，用于 {asset:xxx} 整条路径。
 QStringList mcArgs(const McModel &m, const QJsonObject &state, const QString &modelsDir);
+
+// 采样参数：按当前选择的 option 的 choice.sampling 去查 samplingPresets[name]。
+QStringList mcSamplingArgs(const McModel &m, const QJsonObject &state);

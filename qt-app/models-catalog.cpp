@@ -76,6 +76,7 @@ McCatalog mcLoad(const QString &path)
             opt.defaultVal = oo.value(QStringLiteral("default"));
             opt.visibleIf = oo.value(QStringLiteral("visibleIf")).toObject();
             opt.choices = oo.value(QStringLiteral("choices")).toArray();
+            opt.args = mcToStringList(oo.value(QStringLiteral("args")));
             opt.onArgs = mcToStringList(oo.value(QStringLiteral("on")));
             opt.offArgs = mcToStringList(oo.value(QStringLiteral("off")));
             if (!opt.id.isEmpty()) m.options.append(opt);
@@ -133,6 +134,7 @@ McCatalog mcLoad(const QString &path)
             m.runs.append(r);
         }
         m.shortBench = meas.value(QStringLiteral("short")).toArray();
+        m.samplingPresets = o.value(QStringLiteral("samplingPresets")).toObject();
         cat.models.append(m);
     }
     return cat;
@@ -259,6 +261,7 @@ QStringList mcArgs(const McModel &m, const QJsonObject &state, const QString &mo
         if (o.kind == QStringLiteral("switch")) {
             raw += v.toBool() ? o.onArgs : o.offArgs;
         } else {
+            raw += o.args;
             for (const QJsonValue &cv : o.choices) {
                 const QJsonObject c = cv.toObject();
                 if (c.value(QStringLiteral("value")) != v) continue;
@@ -278,4 +281,24 @@ QStringList mcArgs(const McModel &m, const QJsonObject &state, const QString &mo
     QStringList out;
     for (const QString &a : raw) out.append(mcSubst(a, state, assetLookup));
     return out;
+}
+
+QStringList mcSamplingArgs(const McModel &m, const QJsonObject &state)
+{
+    for (const McOption &o : m.options) {
+        const QJsonValue v = state.value(o.id);
+        if (!v.isString()) continue;
+        for (const QJsonValue &cv : o.choices) {
+            const QJsonObject c = cv.toObject();
+            if (c.value(QStringLiteral("value")) != v) continue;
+            const QString s = c.value(QStringLiteral("sampling")).toString();
+            if (!s.isEmpty()) {
+                QStringList out;
+                for (const QJsonValue &a : m.samplingPresets.value(s).toArray()) out << a.toString();
+                return out;
+            }
+            break;
+        }
+    }
+    return QStringList();
 }
