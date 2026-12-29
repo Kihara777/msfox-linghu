@@ -62,6 +62,7 @@
 #include <QStringList>
 #include <QSystemTrayIcon>
 #include "models-catalog.h"
+#include "local-models-page.h"
 #include <QTextBrowser>
 #include <cmath>
 #include <functional>
@@ -1287,6 +1288,7 @@ int main(int argc, char **argv)
     int toolApprovalMode = 0;
     int assistContextBudget = 8192;
     QString langArg;
+    int lmTab = -1;
     QString catalogDump;
     for (int i = 1; i < argc; ++i) {
         const QString a = QString::fromLocal8Bit(argv[i]);
@@ -1310,6 +1312,7 @@ int main(int argc, char **argv)
         else if (a == "--tool-deny") toolApprovalMode = 2;
         else if (a == "--context-budget-tokens" && i + 1 < argc) assistContextBudget = qMax(64, QString::fromLocal8Bit(argv[++i]).toInt());
         else if (a == "--lang" && i + 1 < argc) langArg = QString::fromLocal8Bit(argv[++i]);
+        else if (a == "--lm-tab" && i + 1 < argc) lmTab = QString::fromLocal8Bit(argv[++i]).toInt();
         else if (a == "--catalog-dump" && i + 1 < argc) catalogDump = QString::fromLocal8Bit(argv[++i]);
     }
     QApplication app(argc, argv);
@@ -1397,8 +1400,8 @@ int main(int argc, char **argv)
     nav->setAccessibleName(T("页面导航"));
     nav->setIconSize(QSize(20, 20));
     nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    nav->addItems({T("回到首页"), T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("关于设备")});
-    const QStringList icons{"home", "perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "about"};
+    nav->addItems({T("回到首页"), T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("本地模型"), T("关于设备")});
+    const QStringList icons{"home", "perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "models", "about"};
     for (int i = 0; i < nav->count(); ++i) {
         nav->item(i)->setIcon(appIcon(icons[i]));
         nav->item(i)->setToolTip(nav->item(i)->text());
@@ -2123,8 +2126,8 @@ vStatus->setVisible(true);
     assistModelCombo->view()->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     QObject::connect(assistModelCombo, &QComboBox::currentTextChanged, [assistModelCombo](const QString &t) { assistModelCombo->setToolTip(t); });
     assistToolRow->addWidget(assistModelCombo, 1);
-    auto *assistModelManage = new QPushButton(T("管理模型…"));
-    assistModelManage->setAccessibleName(T("管理模型"));
+    auto *assistModelManage = new QPushButton(T("本地模型"));
+    assistModelManage->setAccessibleName(T("本地模型"));
     assistModelManage->setVisible(false);
     assistToolRow->addWidget(assistModelManage);
     auto *assistModeLabel = new QLabel(T("角色"));
@@ -2417,17 +2420,16 @@ vStatus->setVisible(true);
     homeLay->addWidget(mkLabel(T("功能入口"), "sub"));
     auto *hGrid = new QGridLayout;
     hGrid->setSpacing(12);
-    const QStringList hTitles{T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("关于设备")};
-    const QStringList hDescs{T("模式与功耗"), T("性能与显存"), T("网络共享"), T("工作模式"), T("虚拟显示"), T("本地对话与工具"), T("设备信息与玲狐版本")};
-    const QStringList hIcons{"perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "about"};
+    const QStringList hTitles{T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("本地模型"), T("关于设备")};
+    const QStringList hDescs{T("模式与功耗"), T("性能与显存"), T("网络共享"), T("工作模式"), T("虚拟显示"), T("本地对话与工具"), T("下载与配置"), T("设备信息与玲狐版本")};
+    const QStringList hIcons{"perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "models", "about"};
     std::function<void(int)> navigateToRow;
     QVector<HomeEntryButton *> homeBtns;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         auto *b = new HomeEntryButton(appIcon(hIcons[i]), hTitles[i], hDescs[i], homePage);
         QObject::connect(b, &QAbstractButton::clicked, [&, i]() { if (navigateToRow) navigateToRow(i + 1); });
         homeBtns.append(b);
-        if (i < 6) hGrid->addWidget(b, i / 4, i % 4);
-        else hGrid->addWidget(b, 1, 2, 1, 2);
+        hGrid->addWidget(b, i / 4, i % 4);
     }
     for (int i = 0; i < 4; i++) hGrid->setColumnStretch(i, 1);
     auto applyHomeLayout = [&](bool narrow) {
@@ -2440,8 +2442,7 @@ vStatus->setVisible(true);
             hTop->setColumnStretch(0, 1);
             hTop->setColumnStretch(1, 0);
             for (int i = 0; i < homeBtns.size(); i++) {
-                if (i < 6) hGrid->addWidget(homeBtns[i], i / 2, i % 2);
-                else hGrid->addWidget(homeBtns[i], 3, 0, 1, 2);
+                hGrid->addWidget(homeBtns[i], i / 2, i % 2);
             }
             hGrid->setColumnStretch(0, 1);
             hGrid->setColumnStretch(1, 1);
@@ -2453,8 +2454,7 @@ vStatus->setVisible(true);
             hTop->setColumnStretch(0, 64);
             hTop->setColumnStretch(1, 36);
             for (int i = 0; i < homeBtns.size(); i++) {
-                if (i < 6) hGrid->addWidget(homeBtns[i], i / 4, i % 4);
-                else hGrid->addWidget(homeBtns[i], 1, 2, 1, 2);
+                hGrid->addWidget(homeBtns[i], i / 4, i % 4);
             }
             for (int i = 0; i < 4; i++) hGrid->setColumnStretch(i, 1);
         }
@@ -2464,7 +2464,8 @@ vStatus->setVisible(true);
 
     // 导航：0=回到首页，1..7=功能页（性能管理/核显调校/无线热点/键盘模式/虚拟屏幕/玲狐小姐/关于设备）
     std::function<void()> onAssistShow;
-    QVector<QWidget *> pageByRow{nullptr, perf, gpuPage, wifi, kbd, vdisp, assistPage, settings};
+    LocalModelsPage *localModelsPage = nullptr;
+    QVector<QWidget *> pageByRow{nullptr, perf, gpuPage, wifi, kbd, vdisp, assistPage, localModelsPage, settings};
     bool navCollapsed = false;
     navigateToRow = [&](int row) {
         if (row <= 0) {
@@ -3377,11 +3378,8 @@ vStatus->setVisible(true);
         p->start(assistantBase(), args);
     };
 
-    auto showModelManager = [&] {
-        auto *dlg = new QDialog(&win);
-        dlg->setAttribute(Qt::WA_DeleteOnClose);
-        dlg->setWindowTitle(T("模型管理（官方模型下载）"));
-        dlg->resize(860, 620);
+    auto buildModelManagerBody = [&](QWidget *parent) -> QWidget * {
+        auto *dlg = new QWidget(parent);
         auto *dv = new QVBoxLayout(dlg);
         const QString mdir = linghuModelsDir();
         QDir().mkpath(mdir);
@@ -3405,7 +3403,9 @@ vStatus->setVisible(true);
         auto *closeBtn = new QPushButton(T("关闭"));
         closeRow->addWidget(closeBtn);
         dv->addLayout(closeRow);
-        QObject::connect(closeBtn, &QPushButton::clicked, dlg, &QDialog::close);
+        if (qobject_cast<QDialog *>(parent))
+            QObject::connect(closeBtn, &QPushButton::clicked, parent, &QDialog::close);
+        else closeBtn->setVisible(false);
 
         for (const QJsonValue &v : arr) {
             const QJsonObject m = v.toObject();
@@ -3545,8 +3545,26 @@ vStatus->setVisible(true);
                 QTimer::singleShot(400, btn, [btn]() { btn->click(); });
             }
         }
+        return dlg;
+    };
+    auto showModelManager = [&] {
+        auto *dlg = new QDialog(&win);
+        dlg->setAttribute(Qt::WA_DeleteOnClose);
+        dlg->setWindowTitle(T("模型管理（官方模型下载）"));
+        dlg->resize(860, 620);
+        auto *dl = new QVBoxLayout(dlg);
+        dl->setContentsMargins(0, 0, 0, 0);
+        dl->addWidget(buildModelManagerBody(dlg));
         dlg->show();
     };
+
+    // —— 本地模型页（schema 驱动的多模型配置器） ——
+    localModelsPage = new LocalModelsPage(shareFile(QStringLiteral("models-catalog.json")), linghuModelsDir(), pageShell);
+    localModelsPage->setOfficialWidget(buildModelManagerBody(localModelsPage));
+    localModelsPage->onBack = [&] { if (navigateToRow) navigateToRow(0); };
+    localModelsPage->setTabIndex(lmTab);
+    stack->addWidget(localModelsPage);
+    pageByRow[7] = localModelsPage;
 
     auto assistRefreshStatus = [&] {
         setAssistState(0, QString());
@@ -3615,10 +3633,10 @@ vStatus->setVisible(true);
         assistInputEdit->setFocus();
     });
     onAssistShow = [&] { refreshUserAvatar(); };
-    assistModelManage->setVisible(modelManagerFlag || !autoDownloadModel.isEmpty() || !isNixOs());
-    QObject::connect(assistModelManage, &QPushButton::clicked, [&] { showModelManager(); });
+    assistModelManage->setVisible(true);
+    QObject::connect(assistModelManage, &QPushButton::clicked, [&] { if (navigateToRow) navigateToRow(7); });
     if (modelManagerFlag || !autoDownloadModel.isEmpty())
-        QTimer::singleShot(2000, &win, [&] { showModelManager(); });
+        QTimer::singleShot(2000, &win, [&] { if (navigateToRow) navigateToRow(7); });
     loadSession();
     updateWelcome();
     adjustInputHeight();
