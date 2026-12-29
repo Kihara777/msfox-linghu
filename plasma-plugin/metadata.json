@@ -1,0 +1,16 @@
+{
+  "KPlugin": {
+    "Authors": [{ "Name": "kix" }],
+    "Category": "",
+    "Description": "Linghu — host sensors and power mode controls via linghud.",
+    "Description[zh_CN]": "玲狐 — 查看主机性能、切换性能模式和智能模式偏好。",
+    "Icon": "linghu",
+    "Id": "org.kde.linghu.host",
+    "License": "MITNC-1.1",
+    "Name": "玲狐 (Linghu)",
+    "Name[zh_CN]": "玲狐",
+    "Version": "0.1.0"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Linghu (Linglong Host control)",
+    "description": "Reads sensors and controls TDP, fan, LED, touchpad and power policy on a Linglong Host through the shared linghud service; checks required dependencies before acting.",
+    "detail": "docs/DETAIL.md"
+  }
+}

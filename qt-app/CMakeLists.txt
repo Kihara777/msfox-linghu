@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(linghu-qt LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network Svg)
+add_executable(linghu-qt main.cpp)
+target_link_libraries(linghu-qt PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg)
+install(TARGETS linghu-qt RUNTIME DESTINATION bin)

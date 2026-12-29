@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "玲狐",
+    "description": "通过共用服务 linghud 读取传感器，控制 TDP、风扇、指示灯、触控板与功耗模式；执行前检查所需依赖并明确报告缺失项。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,132 @@
+/* SPDX-License-Identifier: LicenseRef-MITNC-1.1 */
+/* liblinghu — 口袋玲珑 (Linglong Host) 硬件控制库公开 C ABI。
+ * 语言标准：gnu11（跟随 Linux 内核的选择）。
+ * 返回 int 的函数：LL_OK(0) 成功，负值见 enum ll_status。
+ */
+#ifndef LINGHU_H
+#define LINGHU_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define LL_VERSION_MAJOR 0
+#define LL_VERSION_MINOR 1
+#define LL_VERSION_PATCH 0
+#define LL_VERSION_STRING "0.1.0"
+
+enum ll_status {
+  LL_OK = 0,
+  LL_ERR_INVAL = -1,
+  LL_ERR_PERM = -2,
+  LL_ERR_IO = -3,
+  LL_ERR_NOT_FOUND = -4,
+  LL_ERR_UNSUPPORTED = -5,
+  LL_ERR_NOMEM = -6,
+  LL_ERR_INTERNAL = -7,
+  LL_ERR_BUSY = -8,
+};
+
+const char *ll_version(void);
+const char *ll_strerror(int status);
+
+/* ---------- sensors ---------- */
+struct ll_sensors {
+  double cpu_temp_c;        /* k10temp Tctl；NAN = 不可用 */
+  double gpu_temp_c;        /* amdgpu edge */
+  double cpu_power_w;       /* RAPL package-0 的 ΔE/Δt（200ms） */
+  double gpu_power_w;       /* amdgpu power1_input */
+  double cpu_usage_pct;     /* /proc/stat 的 200ms 差值 */
+  double gpu_usage_pct;     /* gpu_busy_percent */
+  int    fan_rpm;           /* EC 0x218/0x219；-1 = 不可用 */
+  bool   ac_online;         /* ADP1/online */
+  double battery_current_a; /* BAT0/current_now（µA → A） */
+  double battery_pct;       /* BAT0/capacity */
+};
+int ll_sensors_read(struct ll_sensors *out);
+
+/* ---------- EC（需要 root；经 /dev/port 的 0x4E/0x4F） ---------- */
+int ll_ec_read(uint16_t addr, uint8_t *out);
+int ll_ec_write(uint16_t addr, uint8_t value);
+
+/* ---------- fan ---------- */
+int ll_fan_get_rpm(int *rpm);
+/* enable=true：手动 + 百分比 0..100（EC 0x0F02=0x6C，0x1809=percent*184/100）
+ * enable=false：回自动（EC 0x0F02=0） */
+int ll_fan_set_manual(bool enable, unsigned percent);
+int ll_fan_get_manual(bool *manual, unsigned *percent);
+
+/* ---------- TDP（经 ryzenadj 可执行文件；路径可用 $LINGHU_RYZENADJ 覆盖） ---------- */
+struct ll_tdp_limits {
+  unsigned stapm_mw;
+  unsigned fast_mw;
+  unsigned slow_mw;
+};
+int ll_tdp_get(struct ll_tdp_limits *out);
+int ll_tdp_set(const struct ll_tdp_limits *limits);
+
+/* ---------- LED（EC 0x4A0/0x4A1：0x81 亮 / 0x80 灭） ---------- */
+int ll_led_set(unsigned index /* 1|2 */, bool on);
+int ll_led_get(unsigned index, bool *on);
+
+/* ---------- touchpad（hid-multitouch 的 unbind/bind） ---------- */
+int ll_touchpad_set_enabled(bool enabled);
+int ll_touchpad_get_enabled(bool *enabled);
+
+/* ---------- Wi-Fi 热点（经 NetworkManager / nmcli；连接名固定 linglong-hotspot） ---------- */
+int ll_hotspot_start(const char *ifname, const char *ssid, const char *psk);
+int ll_hotspot_stop(void);
+int ll_hotspot_get_state(bool *active);
+
+/* ---------- 虚拟屏（vkms：modprobe vkms / 检测 cardN-Virtual-1） ---------- */
+int ll_vdisplay_set(bool enable);
+int ll_vdisplay_get_state(bool *active);
+
+/* ---------- Fn 键 / 自定义键（evdev MSC_SCAN，需 root 或 input 组） ---------- */
+/* 扫描码：Fn F1–F8 = 0x81..0x88；L1–L4 = 0xF1/0xF2/0xF4/0xF5（2026-12-27 玲珑实机 evdev 确认） */
+int ll_events_open(void);              /* 返回 fd（找键盘设备），失败返回负错误码 */
+int ll_events_read(int fd, unsigned *scans, int max, int timeout_ms); /* 读到的 scan code 个数 */
+struct ll_input_event { unsigned type; unsigned code; int value; };
+int ll_events_read_raw(int fd, struct ll_input_event *out, int max, int timeout_ms); /* MSC_SCAN + EV_KEY 原始事件 */
+void ll_events_close(int fd);
+
+/* ---------- 依赖自述：本库运行时需要什么 ---------- */
+enum ll_dep_kind {
+  LL_DEP_LIBC = 0,       /* ELF DT_NEEDED */
+  LL_DEP_KERNEL_MODULE,  /* /sys/module/<id> 存在 */
+  LL_DEP_BINARY,         /* 可执行文件（$LINGHU_RYZENADJ 可覆盖） */
+  LL_DEP_DEVICE,         /* 设备节点可读写 */
+  LL_DEP_PATH,           /* sysfs 路径存在 */
+  LL_DEP_PRIVILEGE,      /* 当前进程是否 root */
+};
+
+struct ll_dependency_info {
+  const char *id;        /* "ryzen_smu" / "ryzenadj" / "/dev/port" / "root" 等 */
+  enum ll_dep_kind kind;
+  bool required;         /* 硬依赖（缺了库的核心功能不能用） */
+  bool satisfied;        /* 调用时检查的结果 */
+  const char *detail;    /* 缺了怎么办 / 哪些 API 受影响 */
+  const char *features;  /* 逗号分隔的功能标签："all" / "tdp" / "ec,fan,led" / "sensors" / "touchpad" */
+};
+
+/* 逐项检查当前环境，返回静态表指针；*count = 条目数。
+ * 非线程安全（satisfied 存在静态数组里）。 */
+const struct ll_dependency_info *ll_dependencies(size_t *count);
+
+/* 缺失依赖数（include_optional=false 只数 required）。
+ * buf 非空时写入空格分隔的 id 列表（可能截断）；返回总缺失数。 */
+size_t ll_dependencies_missing(bool include_optional, char *buf, size_t buflen);
+
+/* 子功能是否可用：feature = "sensors" | "tdp" | "ec" | "fan" | "led" | "touchpad" | "hotspot" | "all"。
+ * 有任一所依赖项不满足 → false。未知 feature → false。 */
+bool ll_feature_available(const char *feature);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* LINGHU_H */

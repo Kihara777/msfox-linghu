@@ -1,0 +1,187 @@
+# 玲狐（Linglong Host）系统服务与套件声明式配置：services.linghu.*
+#   linghud（root 服务）/ linglong-qt（含同捆 Plasma 小组件）/ linghu-btkbd（可选）/ autostart
+{ config, lib, pkgs, hostUser, ... }:
+let
+  cfg = config.services.linghu;
+  liblinghu = pkgs.callPackage ../../liblinghu { };
+  linghud = pkgs.callPackage ../../linghud { inherit liblinghu; };
+  qtApp = pkgs.callPackage ../../qt-app { inherit liblinghu; };
+  btKeyboard = pkgs.callPackage ../../bt-keyboard { };
+  nixosSkills = pkgs.callPackage ../../assistant/nixos-skills { };
+  assistantModelPaths = lib.mapAttrs (_: m: pkgs.fetchurl {
+    name = m.fileName;
+    url = m.url;
+    hash = m.hash;
+  }) config.services.linghu.assistantModels;
+  assistantPresetFile = pkgs.writeText "linghu-assistant-model-presets.ini" (builtins.replaceStrings
+    (lib.concatMap (id: [ "@MODEL_${id}@" ]) (lib.attrNames config.services.linghu.assistantModels))
+    (lib.map (id: "${assistantModelPaths.${id}}") (lib.attrNames config.services.linghu.assistantModels))
+    (builtins.readFile ../../assistant/model-presets.ini));
+in
+{
+  options.services.linghu = {
+    enable = lib.mkEnableOption "Linghu (Linglong Host) 套件：linghud 服务 + linghu-qt 前端（同捆 Plasma 小组件）";
+    qtApp = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "安装 linghu-qt 控制面板（同捆 Plasma 小组件 org.kde.linghu.host；plasma5support 同时安装）。";
+    };
+    btKeyboard = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "启用蓝牙键盘（BLE HOGP 外设）服务 linghu-btkbd（需 bluetoothd；Fn+F3 经 btkeyboard.set 控制）。";
+    };
+    testTcp = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "测试用：给 linghud 加 TCP 监听（host:port，例如 \"0.0.0.0:7777\"）；默认关闭。";
+    };
+    autostart = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "登录后自启动 linghu-qt 到托盘（Qt OSD 与 Fn+F1 依赖它常驻；需要 qtApp = true）。";
+    };
+    sunshine = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "安装 Sunshine 串流服务端（虚拟屏幕页的检测项；/run/current-system/sw/bin/sunshine）。";
+    };
+    assistant = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "启用本地「玲狐小姐」助手（llama.cpp server，OpenAI 兼容接口 127.0.0.1:8080；社区版，非玲珑官方助手）。";
+    };
+    assistantModels = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule {
+        options = {
+          fileName = lib.mkOption { type = lib.types.str; description = "GGUF 文件名"; };
+          url = lib.mkOption { type = lib.types.str; description = "模型下载地址（ModelScope 直链等）"; };
+          hash = lib.mkOption { type = lib.types.str; description = "fetchurl 的 SRI 哈希"; };
+          parameters = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            default = { };
+            description = "该模型的 INI 覆盖参数（llama-server 长参数名，去 --）";
+          };
+        };
+      });
+      default = {
+        "deepseek-r1-distill-qwen-1.5b-q4_k_m" = {
+          fileName = "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf";
+          url = "https://www.modelscope.cn/models/unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/master/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf";
+          hash = "sha256-8735zzHe5LV65ORVocsNAbXCwbUNctMRIUHBlVBsKEA=";
+        };
+        "qwen3.5-9b-q4_k_m" = {
+          fileName = "Qwen3.5-9B-Q4_K_M.gguf";
+          url = "https://www.modelscope.cn/models/unsloth/Qwen3.5-9B-GGUF/resolve/master/Qwen3.5-9B-Q4_K_M.gguf";
+          hash = "sha256-A7dHJ6hgpWM44ELEQguz8Esv7Fc0F19MufqFPa9St+g=";
+        };
+      };
+      description = "「玲狐小姐」llama.cpp router 的模型表（键 = router 的模型 id，也是 Qt 下拉显示的 id）。构建时 fetchurl 下载进 store，并填入 assistant/model-presets.ini 的 @MODEL_<id>@ 占位符。";
+    };
+    nixosSkills = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "安装 NixOS 专属技能（/etc/linghu/nixos-skills，默认不提供不激活；只经 Nix 包安装）。";
+    };
+    comfyui = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "启用 ComfyUI ROCm 容器（containerd + nerdctl 跑 ghcr.io/utensils/comfyui-nix:latest-rocm，宿主网络 127.0.0.1:8188，--disable-xformers；数据 /var/lib/linghu/comfyui）。非 NixOS 用户按 ComfyUI 上游安装指南。";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    users.groups.linghu = { };
+    users.users.${hostUser}.extraGroups = [ "linghu" ];
+
+    # 零配置：把依赖检测（deps.get）需要的内核模块由服务模块自己声明
+    boot.kernelModules = [ "amdgpu" "k10temp" "hid_multitouch" "ryzen_smu" ];
+    boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
+
+    environment.systemPackages =
+      [ linghud ]
+      ++ lib.optional cfg.qtApp qtApp
+      ++ lib.optional cfg.qtApp pkgs.kdePackages.plasma5support
+      ++ lib.optional cfg.btKeyboard btKeyboard
+      ++ [ pkgs.ryzenadj pkgs.kmod ]
+      ++ lib.optional cfg.sunshine pkgs.sunshine
+      ++ lib.optional cfg.comfyui pkgs.nerdctl;
+
+    # 登录后自启动 linghu-qt（/etc/xdg/autostart）
+    environment.etc = lib.mkMerge [
+      (lib.mkIf (cfg.qtApp && cfg.autostart) {
+        "xdg/autostart/linglong-qt.desktop".source = "${qtApp}/share/applications/linghu.desktop";
+      })
+      (lib.mkIf cfg.assistant {
+        "linghu/assistant/SOUL.md".source = ../../assistant/md_files/zh/SOUL.md;
+        "linghu/assistant/PROFILE.md".source = ../../assistant/md_files/zh/PROFILE.md;
+        "linghu/assistant/AGENTS.md".source = ../../assistant/md_files/zh/AGENTS.md;
+        "linghu/assistant/MEMORY.md".source = ../../assistant/md_files/zh/MEMORY.md;
+        "linghu/assistant/ENVIRONMENT.md".source = ../../assistant/md_files/zh/ENVIRONMENT.md;
+        "linghu/skills".source = ../../assistant/skills;
+        "linghu/assistant/model-presets.ini".source = assistantPresetFile;
+      })
+      (lib.mkIf (cfg.assistant && cfg.nixosSkills) {
+        "linghu/nixos-skills".source = "${nixosSkills}/share/linghu/nixos-skills";
+      })
+    ];
+
+    systemd.services.linghu-btkbd = lib.mkIf cfg.btKeyboard {
+      description = "Linglong Bluetooth keyboard (BLE HOGP) daemon";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "bluetooth.service" ];
+      serviceConfig = {
+        ExecStart = "${btKeyboard}/bin/linghu-btkbd --listen-timeout 60";
+        Restart = "on-failure";
+        RestartSec = 2;
+      };
+    };
+
+    systemd.services.linghu-assistant = lib.mkIf cfg.assistant {
+      description = "玲狐小姐本地助手（llama.cpp server）";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "local-fs.target" ];
+      serviceConfig = {
+        ExecStart = "${pkgs.llama-cpp-rocm}/bin/llama-server --models-preset ${assistantPresetFile} --host 127.0.0.1 --port 8080";
+        Restart = "on-failure";
+        RestartSec = 3;
+      };
+    };
+
+    # ComfyUI：containerd + nerdctl 跑官方 ROCm 镜像（不用 comfyui-nix/nixkits 的 NixOS 模块）
+    virtualisation.containerd.enable = lib.mkIf cfg.comfyui true;
+    systemd.services.linghu-comfyui = lib.mkIf cfg.comfyui {
+      description = "ComfyUI ROCm (containerd/nerdctl)";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "containerd.service" "network-online.target" ];
+      wants = [ "containerd.service" "network-online.target" ];
+      path = [ pkgs.nerdctl pkgs.containerd pkgs.runc pkgs.coreutils ];
+      serviceConfig = {
+        # 不阻塞 switch：pull 放进服务主进程（Type=simple 立即算 started；nerdctl run 缺镜像会自动拉取）
+        # 注意：不能传 --use-pytorch-cross-attention —— ComfyUI 的 aotriton_supported() 探测在 gfx1103 上 segfault
+        # （model_management.py:524 在 device 上 torch.zeros），它只在 split/quad 都未开启时才会被调用。
+        # --use-split-cross-attention 跳过该探测；2026-12-29 实测 8188 正常监听。
+        ExecStart = "${pkgs.bash}/bin/bash -c 'mkdir -p /var/lib/linghu/comfyui; exec ${pkgs.nerdctl}/bin/nerdctl run --rm --name linghu-comfyui --net host --device /dev/kfd --device /dev/dri -v /var/lib/linghu/comfyui:/data:rw -v /etc/passwd:/etc/passwd:ro ghcr.io/utensils/comfyui-nix:latest-rocm --listen 127.0.0.1 --port 8188 --disable-xformers --use-split-cross-attention'";
+        ExecStop = "${pkgs.nerdctl}/bin/nerdctl rm -f linghu-comfyui";
+        Restart = "on-failure";
+        RestartSec = 5;
+        TimeoutStartSec = 1800;
+      };
+    };
+
+    systemd.services.linghud = {
+      description = "Linglong Host shared daemon";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "systemd-udevd.service" ];
+      path = [ pkgs.ryzenadj pkgs.kmod pkgs.networkmanager ];
+      serviceConfig = {
+        ExecStart = "${linghud}/libexec/linghud";
+        # socket 属组用主组 users（kix 主 gid），避免改组成员后必须重新登录才可访问
+        Environment = [ "LINGHUD_GROUP=users" ] ++ lib.optional (cfg.testTcp != "") ("LINGHUD_TCP=" + cfg.testTcp);
+        StateDirectory = "linghud";
+        Restart = "on-failure";
+        RestartSec = 2;
+      };
+    };
+  };
+}

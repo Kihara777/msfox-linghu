@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Linglong Host Plasma 小组件：经 llctl（plasma5support executable dataengine）读 linghud 状态
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import org.kde.plasma.plasmoid
+import org.kde.plasma.components as PC
+import org.kde.plasma.plasma5support as P5Support
+
+PlasmoidItem {
+    id: root
+
+    property var sensors: ({})
+    property string mode: "--"
+    property string style: "--"
+    property string readError: ""
+    property string writeError: ""
+    property bool pending: false
+    property bool assistantBusy: false
+    property string assistantReply: ""
+    property string assistantError: ""
+    property string assistantPending: ""
+    property var assistantHistory: []
+    // 自有深空色板（与 qt-app/tokens.h 一致；不跟 KDE 主题走）
+    Kirigami.Theme.backgroundColor: "#090B13"
+    Kirigami.Theme.textColor: "#F4F5FF"
+    Kirigami.Theme.highlightColor: "#FFC400"
+    Kirigami.Theme.highlightedTextColor: "#15121C"
+    Kirigami.Theme.negativeTextColor: "#FF879A"
+    readonly property string query: "llctl state.get"
+
+    function valid(v) { return typeof v === "number" && isFinite(v) && v >= 0; }
+    function friendlyError(e) {
+        if (!e) return "";
+        if (/connect|Connection refused|No such file|timed out|not running/i.test(e)) return "服务离线：未连上 linghud";
+        return e;
+    }
+    function reading(v, unit, digits = 1) { return valid(v) ? v.toFixed(digits) + unit : "—"; }
+
+    P5Support.DataSource {
+        id: exec
+        engine: "executable"
+        connectedSources: []
+        onNewData: function (source, data) {
+            disconnectSource(source);
+            if (source.indexOf("v1/chat/completions") >= 0) {
+                root.assistantBusy = false;
+                let reply = "";
+                let aerr = "";
+                try {
+                    const aj = JSON.parse(data.stdout || "{}");
+                    reply = (((aj.choices || [])[0] || {}).message || {}).content || "";
+                    reply = reply.replace(/<think>[\s\S]*?<\/think>\s*/g, "").trim();
+                    if (!reply) {
+                        reply = ((((aj.choices || [])[0] || {}).message || {}).reasoning_content || "")
+                            .replace(/<think>[\s\S]*?<\/think>\s*/g, "").trim();
+                    }
+                    if (!reply) aerr = ((aj.error || {}).message) || data.stderr || "未收到回复";
+                } catch (e) {
+                    aerr = "无法解析回复";
+                }
+                root.assistantReply = reply;
+                root.assistantError = aerr;
+                if (reply) {
+                    root.assistantHistory = root.assistantHistory.concat([
+                        { role: "user", content: root.assistantPending },
+                        { role: "assistant", content: reply }
+                    ]).slice(-8);
+                }
+                root.assistantPending = "";
+                return;
+            }
+            const read = source === root.query;
+            let error = "";
+            try {
+                const r = JSON.parse(data.stdout || "{}");
+                if (!r.ok || !r.result || (read && !r.result.sensors)) {
+                    error = r.error || data.stderr || "未收到有效响应";
+                } else if (read) {
+                    root.sensors = r.result.sensors;
+                    root.mode = r.result.mode;
+                    root.style = r.result.style;
+                }
+            } catch (e) {
+                error = "无法解析响应";
+            }
+            if (read) {
+                root.readError = friendlyError(error);
+                if (error) {
+                    root.sensors = ({});
+                    root.mode = root.style = "--";
+                }
+            } else {
+                root.pending = false;
+                root.writeError = friendlyError(error);
+                exec.run(root.query);
+            }
+        }
+        function run(cmd) { connectSource(cmd); }
+    }
+
+    function askAssistant(text) {
+        const t = (text || "").trim();
+        if (!t || root.assistantBusy) return;
+        const sys = "你是「玲狐小姐」，开源项目 Linghu（玲狐）的本地 AI 助手（社区项目，非玲珑官方）。用简洁可靠的中文回答；不确定就说不确定。";
+        const payload = JSON.stringify({
+            model: "linghu-assistant",
+            messages: [{ role: "system", content: sys }].concat(root.assistantHistory).concat([{ role: "user", content: t }]),
+            temperature: 0.7, max_tokens: 384, stream: false
+        }).replace(/'/g, "'\\''");
+        root.assistantBusy = true;
+        root.assistantPending = t;
+        root.assistantReply = "";
+        root.assistantError = "";
+        exec.run("curl -sS -m 120 -H 'Content-Type: application/json' -d '" + payload + "' http://127.0.0.1:8080/v1/chat/completions");
+    }
+
+    Timer {
+        interval: 2000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: exec.run(root.query)
+    }
+
+    toolTipMainText: "玲狐"
+    toolTipSubText: readError || ("CPU " + reading(sensors.cpu_temp_c, " ℃") + " · GPU " + reading(sensors.gpu_temp_c, " ℃"))
+    compactRepresentation: PC.Label {
+        text: root.reading(root.sensors.cpu_temp_c, "°C", 0)
+        font.bold: true
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        Accessible.name: root.toolTipSubText
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.expanded = !root.expanded
+        }
+    }
+
+    component LoadTile: Rectangle {
+        id: tile
+        required property string title
+        required property var load
+        required property var temperature
+        Layout.fillWidth: true
+        implicitHeight: content.implicitHeight + 2 * Kirigami.Units.largeSpacing
+        radius: Kirigami.Units.smallSpacing * 2
+        color: "#121625"
+        ColumnLayout {
+            id: content
+            anchors.fill: parent
+            anchors.margins: Kirigami.Units.largeSpacing
+            RowLayout {
+                PC.Label { text: tile.title; font.bold: true; Layout.fillWidth: true }
+                PC.Label { text: root.reading(tile.temperature, " ℃") }
+            }
+            Kirigami.Heading { level: 2; text: root.reading(tile.load, "%") }
+            PC.ProgressBar {
+                Layout.fillWidth: true
+                Accessible.name: tile.title + " 利用率"
+                to: 100
+                value: root.valid(tile.load) ? tile.load : 0
+                enabled: root.valid(tile.load)
+            }
+        }
+    }
+
+    component Choices: RowLayout {
+        id: row
+        required property string field
+        required property var options
+        Layout.fillWidth: true
+        enabled: !root.pending && !root.readError && root.mode !== "--"
+        Repeater {
+            model: row.options
+            PC.Button {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                text: modelData.label
+                checked: root[row.field] === modelData.key
+                onClicked: {
+                    root.pending = true;
+                    const params = {};
+                    params[row.field] = modelData.key;
+                    exec.run("llctl " + row.field + ".set '" + JSON.stringify(params) + "'");
+                }
+            }
+        }
+    }
+
+    fullRepresentation: ColumnLayout {
+        Layout.minimumWidth: 19 * Kirigami.Units.gridUnit
+        Layout.minimumHeight: implicitHeight
+        spacing: Kirigami.Units.largeSpacing
+        Kirigami.Heading { level: 2; text: "主机性能" }
+        RowLayout {
+            Layout.fillWidth: true
+            LoadTile { title: "CPU"; load: root.sensors.cpu_usage_pct; temperature: root.sensors.cpu_temp_c }
+            LoadTile { title: "GPU"; load: root.sensors.gpu_usage_pct; temperature: root.sensors.gpu_temp_c }
+        }
+        RowLayout {
+            PC.Label { text: "功耗  " + root.reading(root.sensors.cpu_power_w, " W"); Layout.fillWidth: true }
+            PC.Label { text: "风扇  " + root.reading(root.sensors.fan_rpm, " RPM", 0) }
+        }
+        Kirigami.Heading { level: 3; text: "性能模式" }
+        Choices {
+            field: "mode"
+            options: [{key: "system", label: "系统"}, {key: "smart", label: "智能"}, {key: "manual", label: "专家"}]
+        }
+        PC.Label { text: "智能模式偏好" }
+        Choices {
+            field: "style"
+            options: [{key: "performance", label: "高性能"}, {key: "battery", label: "长续航"}, {key: "quiet", label: "低噪音"}]
+        }
+        Kirigami.Heading { level: 3; text: "玲狐小姐" }
+        RowLayout {
+            Layout.fillWidth: true
+            PC.TextField {
+                id: assistantInput
+                Layout.fillWidth: true
+                placeholderText: "问玲狐小姐…"
+                onAccepted: root.askAssistant(text)
+            }
+            PC.Button {
+                text: root.assistantBusy ? "思考中…" : "发送"
+                enabled: !root.assistantBusy
+                onClicked: root.askAssistant(assistantInput.text)
+            }
+            PC.Button {
+                text: "清空"
+                onClicked: { root.assistantHistory = []; root.assistantReply = ""; root.assistantError = ""; }
+            }
+        }
+        PC.Label {
+            Layout.fillWidth: true
+            text: root.assistantError || root.assistantReply
+            visible: text.length > 0
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: root.assistantError ? "#FF879A" : "#F4F5FF"
+        }
+        PC.Label {
+            Layout.fillWidth: true
+            text: root.readError || root.writeError
+            visible: text.length > 0
+            color: "#FF879A"
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+        }
+        Item { Layout.fillHeight: true }
+    }
+}

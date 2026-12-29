@@ -1,0 +1,4354 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// 玲狐 (Linghu) — Qt 前端（linghud 客户端；界面布局参考官方 WPF 玲珑管家）。
+// 数据与控制全部经 linghud（unix socket / JSON lines），不直接碰硬件。
+#include <QApplication>
+#include "tokens.h"
+#include <QDialog>
+#include <QButtonGroup>
+#include <QClipboard>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGridLayout>
+#include <QGraphicsOpacityEffect>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QLocalSocket>
+#include <QMap>
+#include <QMenu>
+#include <QPair>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QMessageBox>
+#include <QAccessible>
+#include <QKeyEvent>
+#include <QDateTime>
+#include <memory>
+#include <QImageReader>
+#include <QSettings>
+#include <QTextDocument>
+#include <QTextCursor>
+#include <QPainterPath>
+#include <QResizeEvent>
+#include <pwd.h>
+#include <unistd.h>
+#include <QPixmap>
+#include <QProgressBar>
+#include <QRadioButton>
+#include <QProcess>
+#include <QPropertyAnimation>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QScreen>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QStyle>
+#include <QStandardPaths>
+#include <QStringList>
+#include <QSystemTrayIcon>
+#include <QTextBrowser>
+#include <cmath>
+#include <functional>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
+#include <QAbstractButton>
+#include <QEnterEvent>
+#include <QFrame>
+#include <QImage>
+#include <QSvgRenderer>
+#include <QToolButton>
+#include <QVector>
+#include <functional>
+
+// 启动闸门（GPT 设计师方案）：未安装 / 启动中 / 失败 / 就绪
+class GateIndicator : public QWidget
+{
+public:
+    explicit GateIndicator(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        setFixedSize(184, 4);
+        m_timer = new QTimer(this);
+        m_timer->setInterval(30);
+        QObject::connect(m_timer, &QTimer::timeout, this, [this] {
+            m_phase += 0.03;
+            if (m_phase > 2 * M_PI) m_phase -= 2 * M_PI;
+            update();
+        });
+        setAccessibleName(QStringLiteral("正在启动玲狐服务"));
+    }
+    void start() { m_timer->start(); }
+    void stop() { m_timer->stop(); m_phase = 0; update(); }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        const qreal r = height() / 2.0;
+        p.setBrush(Tok::qc(Tok::BorderSubtle));
+        p.drawRoundedRect(QRectF(0, 0, width(), height()), r, r);
+        const qreal bw = width() * 0.32;
+        const qreal t = std::sin(m_phase) * 0.5 + 0.5;
+        p.setBrush(Tok::qc(Tok::Gold));
+        p.drawRoundedRect(QRectF((width() - bw) * t, 0, bw, height()), r, r);
+    }
+private:
+    QTimer *m_timer = nullptr;
+    qreal m_phase = 0;
+};
+
+class StartupGate : public QWidget
+{
+public:
+    std::function<void()> installCb, helpCb, retryCb, logCb;
+    explicit StartupGate(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("startupGate"));
+        setStyleSheet(Tok::gateQss());
+        auto *root = new QVBoxLayout(this);
+        root->setContentsMargins(32, 24, 32, 24);
+        root->setSpacing(0);
+        root->addStretch(9);
+        auto *content = new QWidget(this);
+        content->setMaximumWidth(480);
+        auto *lay = new QVBoxLayout(content);
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(0);
+        m_logo = new QLabel(content);
+        m_logo->setFixedSize(112, 112);
+        m_logo->setAlignment(Qt::AlignCenter);
+        m_logo->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+        QString lp = QStandardPaths::locate(QStandardPaths::GenericDataLocation, QStringLiteral("linghu/linghu-mark.png"));
+        if (lp.isEmpty()) lp = QStringLiteral("/run/current-system/sw/share/linghu/linghu-mark.png");
+        QPixmap pm(lp);
+        if (!pm.isNull()) m_logo->setPixmap(pm.scaled(112, 112, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        lay->addWidget(m_logo, 0, Qt::AlignHCenter);
+        lay->addSpacing(24);
+        m_status = new QLabel(content);
+        m_status->setObjectName(QStringLiteral("gateStatus"));
+        m_status->setAlignment(Qt::AlignCenter);
+        m_status->setWordWrap(true);
+        m_status->setMinimumHeight(28);
+        lay->addWidget(m_status);
+        lay->addSpacing(12);
+        m_desc = new QLabel(content);
+        m_desc->setObjectName(QStringLiteral("gateDesc"));
+        m_desc->setAlignment(Qt::AlignCenter);
+        m_desc->setWordWrap(true);
+        lay->addWidget(m_desc);
+        lay->addSpacing(24);
+        m_indicator = new GateIndicator(content);
+        lay->addWidget(m_indicator, 0, Qt::AlignHCenter);
+        lay->addSpacing(24);
+        m_primary = new QPushButton(content);
+        m_primary->setObjectName(QStringLiteral("gatePrimary"));
+        m_primary->setMinimumSize(184, 42);
+        m_primary->setCursor(Qt::PointingHandCursor);
+        lay->addWidget(m_primary, 0, Qt::AlignHCenter);
+        lay->addSpacing(12);
+        m_secondary = new QPushButton(content);
+        m_secondary->setObjectName(QStringLiteral("gateSecondary"));
+        m_secondary->setMinimumHeight(32);
+        lay->addWidget(m_secondary, 0, Qt::AlignHCenter);
+        root->addWidget(content, 0, Qt::AlignHCenter);
+        root->addStretch(11);
+        QObject::connect(m_primary, &QPushButton::clicked, this, [this] { if (m_primaryAct) m_primaryAct(); });
+        QObject::connect(m_secondary, &QPushButton::clicked, this, [this] { if (m_secondaryAct) m_secondaryAct(); });
+    }
+    void showChecking()
+    {
+        m_indicator->stop();
+        m_status->setProperty("error", false);
+        m_status->style()->unpolish(m_status); m_status->style()->polish(m_status);
+        m_status->setText(QStringLiteral("正在检测玲狐服务…"));
+        m_desc->hide();
+        m_indicator->hide();
+        m_primary->hide();
+        m_secondary->hide();
+    }
+    void showMissing()
+    {
+        m_indicator->stop(); m_indicator->hide();
+        m_status->setProperty("error", false);
+        m_status->style()->unpolish(m_status); m_status->style()->polish(m_status);
+        m_status->setText(QStringLiteral("未检测到玲狐服务，请先安装。"));
+        m_desc->hide();
+        m_primary->setText(QStringLiteral("安装服务"));
+        m_primary->show();
+        m_primaryAct = [this] { if (installCb) installCb(); };
+        m_secondary->setText(QStringLiteral("查看安装说明"));
+        m_secondary->show();
+        m_secondaryAct = [this] { if (helpCb) helpCb(); };
+    }
+    void showStarting(bool slow)
+    {
+        m_status->setProperty("error", false);
+        m_status->style()->unpolish(m_status); m_status->style()->polish(m_status);
+        m_status->setText(QStringLiteral("正在启动玲狐服务…"));
+        m_desc->setText(QStringLiteral("启动时间比平时稍长，请稍候。"));
+        m_desc->setVisible(slow);
+        m_primary->hide();
+        m_secondary->hide();
+        m_indicator->show();
+        m_indicator->start();
+    }
+    void showFailed(const QString &title, const QString &detail)
+    {
+        m_indicator->stop(); m_indicator->hide();
+        m_status->setProperty("error", true);
+        m_status->style()->unpolish(m_status); m_status->style()->polish(m_status);
+        m_status->setText(title);
+        m_desc->setText(detail);
+        m_desc->show();
+        m_primary->setText(QStringLiteral("重试"));
+        m_primary->show();
+        m_primaryAct = [this] { if (retryCb) retryCb(); };
+        m_secondary->setText(QStringLiteral("查看日志"));
+        m_secondary->show();
+        m_secondaryAct = [this] { if (logCb) logCb(); };
+    }
+private:
+    QLabel *m_logo = nullptr, *m_status = nullptr, *m_desc = nullptr;
+    GateIndicator *m_indicator = nullptr;
+    QPushButton *m_primary = nullptr, *m_secondary = nullptr;
+    std::function<void()> m_primaryAct, m_secondaryAct;
+};
+
+static QString socketPath()
+{
+    const QByteArray p = qgetenv("LINGHUD_SOCKET");
+    return p.isEmpty() ? QStringLiteral("/run/linghud.sock") : QString::fromUtf8(p);
+}
+
+
+
+// 首页背景（纯系统主题背景，不用壁纸）
+class HomeBackdrop : public QWidget
+{
+public:
+    explicit HomeBackdrop(QWidget *parent = nullptr) : QWidget(parent) {}
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), Tok::qc(Tok::Bg0));
+    }
+};
+
+// 首页入口卡片（自绘，系统调色板）
+class HomeEntryButton : public QAbstractButton
+{
+public:
+    HomeEntryButton(const QIcon &ic, const QString &title, const QString &desc, QWidget *parent = nullptr)
+        : QAbstractButton(parent), m_desc(desc)
+    {
+        setIcon(ic);
+        setText(title);
+        setAccessibleName(title);
+        setFocusPolicy(Qt::StrongFocus);
+        setToolTip(desc);
+        setCursor(Qt::PointingHandCursor);
+        setMinimumHeight(84);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+    QSize sizeHint() const override { return QSize(200, 88); }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QColor bg = Tok::qc(Tok::Bg1);
+        if (isDown()) bg = Tok::qc(Tok::SurfaceSelected);
+        else if (underMouse()) bg = Tok::qc(Tok::SurfaceHover);
+        p.setPen(QPen(Tok::qc(Tok::BorderControl), 1));
+        p.setBrush(bg);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
+        icon().paint(&p, QRect(16, (height() - 24) / 2, 24, 24), Qt::AlignCenter);
+        const int tx = 52;
+        QFont ft = font();
+        ft.setBold(true);
+        p.setFont(ft);
+        p.setPen(Tok::qc(Tok::TextPrimary));
+        const QRect tr(tx, 14, width() - tx - 12, 26);
+        p.drawText(tr, Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(text(), Qt::ElideRight, tr.width()));
+        QFont fd = font();
+        fd.setPointSizeF(qMax(7.0, font().pointSizeF() * 0.9));
+        p.setFont(fd);
+        QColor dc = Tok::qc(Tok::TextSecondary);
+        dc.setAlphaF(0.9);
+        p.setPen(dc);
+        const QRect dr(tx, 40, width() - tx - 12, 22);
+        p.drawText(dr, Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(m_desc, Qt::ElideRight, dr.width()));
+        if (hasFocus()) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(Tok::qc(Tok::FocusRing), 2));
+            p.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 11, 11);
+        }
+    }
+    void enterEvent(QEnterEvent *) override { update(); }
+    void leaveEvent(QEvent *) override { update(); }
+private:
+    QString m_desc;
+};
+
+// 首页设备线条图（Gemini Helium SVG，按系统文字色着色）
+class DeviceArt : public QWidget
+{
+public:
+    explicit DeviceArt(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        setMinimumSize(220, 160);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    QByteArray svg;
+    void paintEvent(QPaintEvent *) override
+    {
+        if (svg.isEmpty()) return;
+        QSvgRenderer r(svg);
+        if (!r.isValid()) return;
+        const qreal dpr = devicePixelRatioF();
+        QImage img(QSize(qRound(width() * dpr), qRound(height() * dpr)), QImage::Format_ARGB32_Premultiplied);
+        img.setDevicePixelRatio(dpr);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        r.render(&p, QRectF(0, 0, width(), height()));
+        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        QColor c = Tok::qc(Tok::TextPrimary);
+        c.setAlphaF(0.85);
+        p.fillRect(QRectF(0, 0, width(), height()), c);
+        p.end();
+        QPainter pp(this);
+        pp.drawImage(0, 0, img);
+    }
+};
+
+static QJsonObject callDaemon(const QString &method, const QJsonObject &params = {})
+{
+    QLocalSocket sock;
+    sock.connectToServer(socketPath());
+    if (!sock.waitForConnected(1500))
+        return {{"ok", false}, {"error", "cannot connect: " + sock.errorString()}};
+    QJsonObject req{{"id", 1}, {"method", method}};
+    for (auto it = params.begin(); it != params.end(); ++it) req.insert(it.key(), it.value());
+    sock.write(QJsonDocument(req).toJson(QJsonDocument::Compact) + "\n");
+    sock.flush();
+    if (!sock.waitForReadyRead(3000)) return {{"ok", false}, {"error", "linghud timeout"}};
+    QByteArray line = sock.readLine();
+    if (line.trimmed().isEmpty()) line = sock.readAll();
+    QJsonDocument d = QJsonDocument::fromJson(line.trimmed());
+    if (!d.isObject()) return {{"ok", false}, {"error", "non-JSON reply"}};
+    return d.object();
+}
+
+static QString depFixHint(const QString &id)
+{
+    if (id == "ryzen_smu")
+        return QStringLiteral("`boot.kernelModules = [ \"ryzen_smu\" ]; boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];`（内核模块未自带）");
+    if (id == "ryzenadj")
+        return QStringLiteral("`environment.systemPackages = [ pkgs.ryzenadj ];`（或设置 `LINGHU_RYZENADJ=/path/to/ryzenadj`）");
+    if (id == "/dev/port")
+        return QStringLiteral("`/dev/port` 需要 root 读写 —— 让 linghud 以 root 运行（systemd system service）");
+    if (id == "/sys/bus/hid/devices")
+        return QStringLiteral("内核需启用 HID 子系统（`CONFIG_HID`），一般默认开启");
+    if (id == "hid_multitouch")
+        return QStringLiteral("`boot.kernelModules = [ \"hid_multitouch\" ];`");
+    if (id == "amdgpu")
+        return QStringLiteral("`boot.kernelModules = [ \"amdgpu\" ]; hardware.graphics.enable = true;`");
+    if (id == "k10temp")
+        return QStringLiteral("`boot.kernelModules = [ \"k10temp\" ];`");
+    if (id == "root")
+        return QStringLiteral("以 root 运行 linghud（systemd system service），触控板 bind/unbind 需要 root");
+    if (id == "nmcli")
+        return QStringLiteral("`environment.systemPackages = [ pkgs.networkmanager ]; networking.networkmanager.enable = true;`");
+    if (id == "modprobe")
+        return QStringLiteral("`environment.systemPackages = [ pkgs.kmod ];`（确保 modprobe 在 PATH 里）");
+    if (id == "/dev/input")
+        return QStringLiteral("以 root 运行 linghud，或把运行用户加入 input 组");
+    if (id == "libc.so.6")
+        return QStringLiteral("标准 glibc 即可（NixOS 默认提供）");
+    return QStringLiteral("按「说明」字段处理（按 id 搜索对应包/模块）");
+}
+
+static QLabel *mkLabel(const QString &text, const char *cls = nullptr)
+{
+    auto *l = new QLabel(text);
+    l->setTextFormat(Qt::PlainText);
+    if (cls) l->setObjectName(cls);
+    return l;
+}
+
+// 即时控制开关：有位移的滑钮（与 p3 待应用草稿的方框区分形状）。
+// 继承 QCheckBox 以保持 toggled / setChecked / 无障碍接口不变；绘制自管。
+class ToggleSwitch : public QCheckBox
+{
+public:
+    explicit ToggleSwitch(const QString &text, QWidget *parent = nullptr) : QCheckBox(text, parent) {
+        setAccessibleName(text);
+    }
+    QSize sizeHint() const override {
+        const QFontMetrics fm = fontMetrics();
+        return QSize(2 + 40 + 10 + fm.horizontalAdvance(text()) + 2, qMax(28, fm.height() + 12));
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const int th = 22, tw = 40;
+        const QRectF track(2.0, (height() - th) / 2.0, tw, th);
+        const bool on = isChecked();
+        const bool en = isEnabled();
+        QColor trackBg = on ? Tok::qc(Tok::Gold) : Tok::qc(Tok::Bg2);
+        QColor trackEdge = on ? Tok::qc(Tok::Gold) : Tok::qc(Tok::BorderControl);
+        if (!en) { trackBg = Tok::qc(Tok::Bg1); trackEdge = Tok::qc(Tok::BorderSubtle); }
+        p.setPen(QPen(trackEdge, 2));
+        p.setBrush(trackBg);
+        p.drawRoundedRect(track, th / 2.0, th / 2.0);
+        const qreal kr = 7.5;
+        const qreal knobX = on ? track.right() - 2 - kr : track.left() + 2 + kr;
+        p.setPen(Qt::NoPen);
+        p.setBrush(on ? Tok::qc(Tok::OnBright) : Tok::qc(Tok::TextSecondary));
+        p.drawEllipse(QPointF(knobX, track.center().y()), kr, kr);
+        if (hasFocus()) {
+            p.setPen(QPen(Tok::qc(Tok::FocusRing), 2));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(track.adjusted(-4, -4, 4, 4), th / 2.0 + 4, th / 2.0 + 4);
+        }
+        QRect textRect(tw + 14, 0, width() - (tw + 14), height());
+        p.setPen(en ? Tok::qc(Tok::TextPrimary) : Tok::qc(Tok::TextMuted));
+        p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, text());
+    }
+};
+
+// QComboBox：展开时把下拉宽度撑到能装下最长项（过长会话名/模型名展开可读全）。
+class WideCombo : public QComboBox
+{
+public:
+    using QComboBox::QComboBox;
+    void showPopup() override {
+        if (QAbstractItemView *v = view()) {
+            const int w = v->sizeHintForColumn(0) + 32;
+            if (w > 0) v->setMinimumWidth(qMin(w, 680));
+        }
+        QComboBox::showPopup();
+        if (view()) {
+            QWidget *w = view()->window();
+            if (w && w != this) {
+                const int want = qMin(view()->sizeHintForColumn(0) + 48, 680);
+                if (want > w->width()) w->resize(want, w->height());
+            }
+        }
+    }
+};
+
+// Fn 快捷键 OSD：先显示快捷键的简要预览，再渐变为动作结果状态（Wi-Fi 名称/密码、专家模式参数等）。
+class FnOsd : public QWidget
+{
+public:
+    explicit FnOsd(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+                       Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setFixedWidth(640);
+        auto *lay = new QVBoxLayout(this);
+        lay->setContentsMargins(30, 20, 30, 22);
+        lay->setSpacing(6);
+        m_title = new QLabel(this);
+        m_title->setStyleSheet(QStringLiteral("color: %1; font-size: 15pt; font-weight: 700;").arg(Tok::qs(Tok::TextPrimary)));
+        m_title->setAlignment(Qt::AlignCenter);
+        m_detail = new QLabel(this);
+        m_detail->setStyleSheet(QStringLiteral("color: %1; font-size: 11pt;").arg(Tok::qs(Tok::TextSecondary)));
+        m_detail->setAlignment(Qt::AlignCenter);
+        m_detail->setWordWrap(true);
+        m_detail->setTextFormat(Qt::PlainText);
+        lay->addWidget(m_title);
+        lay->addWidget(m_detail);
+        m_eff = new QGraphicsOpacityEffect(this);
+        m_eff->setOpacity(0.0);
+        setGraphicsEffect(m_eff);
+        m_anim = new QPropertyAnimation(m_eff, "opacity", this);
+        m_anim->setDuration(180);
+        QObject::connect(m_anim, &QPropertyAnimation::finished, this, [this] {
+            if (m_done) { auto f = std::move(m_done); m_done = nullptr; f(); }
+        });
+        m_swing = new QTimer(this);
+        m_swing->setSingleShot(true);
+        m_hide = new QTimer(this);
+        m_hide->setSingleShot(true);
+        QObject::connect(m_swing, &QTimer::timeout, this, [this] {
+            fadeTo(0.0, [this] {
+                m_detail->setText(m_result);
+                placeTopCenter();
+                fadeTo(1.0);
+                m_hide->start(2800);
+            });
+        });
+        QObject::connect(m_hide, &QTimer::timeout, this, [this] { fadeTo(0.0, [this] { hide(); }); });
+    }
+    void showKey(const QString &title, const QString &preview, const QString &result)
+    {
+        m_result = result;
+        m_title->setText(title);
+        m_detail->setText(preview);
+        placeTopCenter();
+        show();
+        fadeTo(1.0);
+        m_swing->start(700);
+        m_hide->stop();
+    }
+    void showOnce(const QString &title, const QString &text, int hold_ms = 3500)
+    {
+        m_swing->stop();
+        m_hide->stop();
+        m_result.clear();
+        m_title->setText(title);
+        m_detail->setText(text);
+        placeTopCenter();
+        show();
+        fadeTo(1.0);
+        m_hide->start(hold_ms);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        p.setPen(QPen(QColor(255, 196, 0, 170), 1.5));
+        p.setBrush(QColor(20, 20, 20, 238));
+        p.drawRoundedRect(r, 14, 14);
+    }
+private:
+    void placeTopCenter()
+    {
+        if (layout()) layout()->activate();
+        adjustSize();
+        const QRect g = QGuiApplication::primaryScreen()->availableGeometry();
+        move(g.center().x() - width() / 2, g.top() + 56);
+    }
+    void fadeTo(double to, std::function<void()> done = nullptr)
+    {
+        m_anim->stop();
+        m_done = std::move(done);
+        m_anim->setStartValue(m_eff->opacity());
+        m_anim->setEndValue(to);
+        m_anim->start();
+    }
+    QLabel *m_title = nullptr;
+    QLabel *m_detail = nullptr;
+    QGraphicsOpacityEffect *m_eff = nullptr;
+    QPropertyAnimation *m_anim = nullptr;
+    QTimer *m_swing = nullptr;
+    QTimer *m_hide = nullptr;
+    QString m_result;
+    std::function<void()> m_done;
+};
+
+// 大 OSD（Fn 快捷键 4×3 网格 / L1~L4 自定义键网格）：长显示，高亮当前按键，结果显示在底部
+class GridOsd : public QWidget
+{
+public:
+    GridOsd()
+    {
+        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+                       Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        auto *lay = new QVBoxLayout(this);
+        lay->setContentsMargins(26, 18, 26, 20);
+        lay->setSpacing(10);
+        m_title = new QLabel(this);
+        m_title->setStyleSheet(QStringLiteral("color: %1; font-size: 15pt; font-weight: 700;").arg(Tok::qs(Tok::TextPrimary)));
+        m_title->setAlignment(Qt::AlignCenter);
+        lay->addWidget(m_title);
+        m_grid = new QGridLayout;
+        m_grid->setSpacing(10);
+        lay->addLayout(m_grid);
+        m_detail = new QLabel(this);
+        m_detail->setStyleSheet(QStringLiteral("color: %1; font-size: 10.5pt;").arg(Tok::qs(Tok::TextSecondary)));
+        m_detail->setAlignment(Qt::AlignCenter);
+        m_detail->setWordWrap(true);
+        lay->addWidget(m_detail);
+        m_eff = new QGraphicsOpacityEffect(this);
+        m_eff->setOpacity(0.0);
+        setGraphicsEffect(m_eff);
+        m_anim = new QPropertyAnimation(m_eff, "opacity", this);
+        m_anim->setDuration(180);
+        QObject::connect(m_anim, &QPropertyAnimation::finished, this, [this] {
+            if (m_done) { auto f = std::move(m_done); m_done = nullptr; f(); }
+        });
+        m_revert = new QTimer(this);
+        m_revert->setSingleShot(true);
+        QObject::connect(m_revert, &QTimer::timeout, this, [this] { m_detail->setText(m_hint); });
+    }
+    void open(const QString &title, const QList<QPair<QString, QString>> &items, int cols, const QString &hint)
+    {
+        m_title->setText(title);
+        m_hint = hint;
+        while (QLayoutItem *it = m_grid->takeAt(0)) { delete it->widget(); delete it; }
+        m_cells.clear();
+        for (int i = 0; i < items.size(); i++) {
+            auto *cell = new QLabel(this);
+            cell->setAlignment(Qt::AlignCenter);
+            cell->setTextFormat(Qt::PlainText);
+            cell->setText(items[i].first + QStringLiteral("\n") + items[i].second);
+            cell->setMinimumSize(130, 56);
+            setCellStyle(cell, false);
+            m_grid->addWidget(cell, i / cols, i % cols);
+            m_cells.insert(items[i].first, cell);
+        }
+        m_detail->setText(hint);
+        place();
+        show();
+        fadeTo(1.0);
+    }
+    void closeOsd()
+    {
+        m_revert->stop();
+        fadeTo(0.0, [this] { hide(); });
+    }
+    void highlight(const QString &key)
+    {
+        for (auto it = m_cells.begin(); it != m_cells.end(); ++it) setCellStyle(it.value(), it.key() == key);
+    }
+    void clearHighlight()
+    {
+        for (auto it = m_cells.begin(); it != m_cells.end(); ++it) setCellStyle(it.value(), false);
+    }
+    void result(const QString &text)
+    {
+        m_detail->setText(text);
+        m_revert->start(1800);
+    }
+    bool active() const { return isVisible() && m_eff->opacity() > 0.05; }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        p.setPen(QPen(QColor(255, 196, 0, 170), 1.5));
+        p.setBrush(QColor(20, 20, 20, 238));
+        p.drawRoundedRect(r, 14, 14);
+    }
+private:
+    void setCellStyle(QLabel *l, bool hl)
+    {
+        l->setStyleSheet(hl
+            ? QStringLiteral("color:%1; font-size:10.5pt; font-weight:700; border:2px solid %2; border-radius:10px; background-color: %3; padding:6px;")
+                  .arg(Tok::qs(Tok::TextPrimary), Tok::qs(Tok::Gold), Tok::qs(Tok::SurfaceSelected))
+            : QStringLiteral("color:%1; font-size:10.5pt; border:1px solid %2; border-radius:10px; background-color: %3; padding:6px;")
+                  .arg(Tok::qs(Tok::TextSecondary), Tok::qs(Tok::BorderSubtle), Tok::qs(Tok::Bg1)));
+    }
+    void place()
+    {
+        if (layout()) layout()->activate();
+        adjustSize();
+        const QRect g = QGuiApplication::primaryScreen()->availableGeometry();
+        move(g.center().x() - width() / 2, g.top() + 80);
+    }
+    void fadeTo(double to, std::function<void()> done = nullptr)
+    {
+        m_anim->stop();
+        m_done = std::move(done);
+        m_anim->setStartValue(m_eff->opacity());
+        m_anim->setEndValue(to);
+        m_anim->start();
+    }
+    QLabel *m_title = nullptr;
+    QLabel *m_detail = nullptr;
+    QGridLayout *m_grid = nullptr;
+    QGraphicsOpacityEffect *m_eff = nullptr;
+    QPropertyAnimation *m_anim = nullptr;
+    QTimer *m_revert = nullptr;
+    QMap<QString, QLabel *> m_cells;
+    QString m_hint;
+    std::function<void()> m_done;
+};
+
+// 保留 QProgressBar 的数值与无障碍语义；-1（reset）与实测 0 分开画。
+class LoadRing final : public QProgressBar {
+    QString title;
+public:
+    explicit LoadRing(const QString &name) : title(name) {
+        setAccessibleName(name + " 利用率");
+        setRange(0, 1000);
+        setMinimumSize(144, 144);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const int d = qMin(width(), height()) - 16;
+        QRectF ring((width()-d)/2., (height()-d)/2., d, d);
+        QColor track = Tok::qc(Tok::MeterTrack);
+        p.setPen(QPen(track, 8));
+        p.drawEllipse(ring);
+        p.setPen(QPen(Tok::qc(Tok::Cyan), 8, Qt::SolidLine, Qt::RoundCap));
+        if (value() > 0) p.drawArc(ring, 90*16, -qRound(5760.*value()/maximum()));
+        p.setPen(Tok::qc(Tok::TextPrimary));
+        p.drawText(rect().translated(0, -d/8), Qt::AlignCenter, title);
+        QFont f = font();
+        f.setBold(true);
+        f.setPixelSize(d/6);
+        p.setFont(f);
+        p.drawText(rect().translated(0, d/10), Qt::AlignCenter,
+                   value() < 0 ? QStringLiteral("—") : QString::number(value()/10., 'f', 1) + "%");
+    }
+};
+
+// 只在仪表背板叠一层系统强调色光晕，随桌面换色，不覆盖原生控件。
+class Dashboard final : public QWidget {
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QRadialGradient glow(width()*.22, height(), width()*.8);
+        QColor accent = Tok::qc(Tok::Cyan);
+        accent.setAlphaF(.08);
+        glow.setColorAt(0, accent);
+        accent.setAlphaF(.01);
+        glow.setColorAt(1, accent);
+        p.setPen(Qt::NoPen);
+        p.setBrush(glow);
+        p.drawRoundedRect(rect(), 16, 16);
+    }
+};
+
+// ================= 非 NixOS 模型管理辅助 =================
+static bool isNixOs()
+{
+    return QFileInfo::exists(QStringLiteral("/etc/NIXOS"));
+}
+
+static QString shareFile(const QString &rel)
+{
+    const QStringList roots = {
+        QStringLiteral("/run/current-system/sw/share/linghu"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../share/linghu"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../share/linghu"),
+    };
+    for (const QString &r : roots) {
+        const QString p = r + QLatin1Char('/') + rel;
+        if (QFileInfo::exists(p)) return p;
+    }
+    return QString();
+}
+
+static QIcon appIcon(const QString &name)
+{
+    const QString p = shareFile(QStringLiteral("icons/") + name + QStringLiteral(".svg"));
+    if (!p.isEmpty()) {
+        QIcon ic(p);
+        if (!ic.isNull()) return ic;
+    }
+    return QIcon();
+}
+
+static QString curlBin()
+{
+    const QString p = QStringLiteral("/run/current-system/sw/bin/curl");
+    if (QFileInfo::exists(p)) return p;
+    return QStringLiteral("curl");
+}
+
+static QString linghuModelsDir()
+{
+    return QDir::homePath() + QStringLiteral("/.local/share/linghu/models");
+}
+
+static QString assistantSessionFile()
+{
+    const QString d = QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant");
+    QDir().mkpath(d);
+    return d + QStringLiteral("/session.json");
+}
+
+static QString assistantSessionsDir()
+{
+    const QString d = QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant/sessions");
+    QDir().mkpath(d);
+    return d;
+}
+
+static QString assistantSessionTitle(const QJsonArray &h)
+{
+    for (const QJsonValue &v : h) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
+            const QString c = o.value(QStringLiteral("content")).toString().trimmed().simplified();
+            if (!c.isEmpty()) return c.left(60);
+        }
+    }
+    return QStringLiteral("新会话");
+}
+
+// ================= 玲狐小姐工具调用（P3：对应 NovaPaw 的 file_io / shell / 技能 等） =================
+static QJsonArray assistantToolsSchema()
+{
+    auto fn = [](const QString &name, const QString &desc, const QJsonObject &props, const QJsonArray &required) {
+        QJsonObject params{{QStringLiteral("type"), QStringLiteral("object")},
+                           {QStringLiteral("properties"), props}};
+        if (!required.isEmpty()) params.insert(QStringLiteral("required"), required);
+        QJsonObject f{{QStringLiteral("name"), name}, {QStringLiteral("description"), desc}, {QStringLiteral("parameters"), params}};
+        return QJsonObject{{QStringLiteral("type"), QStringLiteral("function")}, {QStringLiteral("function"), f}};
+    };
+    auto str = [](const QString &d) { return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("description"), d}}; };
+    auto num = [](const QString &d) { return QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("description"), d}}; };
+    QJsonArray out;
+    out.append(fn(QStringLiteral("get_current_time"), QStringLiteral("获取当前日期与时间（含时区）。"), QJsonObject{}, QJsonArray{}));
+    out.append(fn(QStringLiteral("file_read"), QStringLiteral("读取一个本地文本文件（最多 400 行）。路径可用 ~ 开头或绝对路径；相对路径以 home 为基准。"),
+                  QJsonObject{{QStringLiteral("path"), str(QStringLiteral("文件路径"))},
+                              {QStringLiteral("offset"), num(QStringLiteral("起始行号（1 起，默认 1）"))},
+                              {QStringLiteral("limit"), num(QStringLiteral("最多读取行数（默认 200，最大 400）"))}},
+                  QJsonArray{QStringLiteral("path")}));
+    out.append(fn(QStringLiteral("file_list"), QStringLiteral("列出一个目录的条目（名称、类型、大小）。默认 home。"),
+                  QJsonObject{{QStringLiteral("path"), str(QStringLiteral("目录路径（默认 home）"))}}, QJsonArray{}));
+    out.append(fn(QStringLiteral("file_write"), QStringLiteral("把文本写入本地文件（覆盖或新建）。需要用户确认。"),
+                  QJsonObject{{QStringLiteral("path"), str(QStringLiteral("文件路径"))},
+                              {QStringLiteral("content"), str(QStringLiteral("要写入的文本"))}},
+                  QJsonArray{QStringLiteral("path"), QStringLiteral("content")}));
+    out.append(fn(QStringLiteral("shell_exec"), QStringLiteral("在本地运行一条 shell 命令并返回输出。需要用户确认。"),
+                  QJsonObject{{QStringLiteral("command"), str(QStringLiteral("要执行的命令"))},
+                              {QStringLiteral("timeout_ms"), num(QStringLiteral("超时毫秒（默认 10000，最大 30000）"))}},
+                  QJsonArray{QStringLiteral("command")}));
+    out.append(fn(QStringLiteral("load_skill"), QStringLiteral("加载一个本地技能的 SKILL.md 正文（/etc/linghu/skills、/etc/linghu/nixos-skills、~/.local/share/linghu/skills）。"),
+                  QJsonObject{{QStringLiteral("name"), str(QStringLiteral("技能名"))}}, QJsonArray{QStringLiteral("name")}));
+    out.append(fn(QStringLiteral("device_state"), QStringLiteral("读取口袋玲珑设备状态快照（linghud state.get：温度/功耗/风扇/模式等）。"), QJsonObject{}, QJsonArray{}));
+    out.append(fn(QStringLiteral("memory_note"), QStringLiteral("把一条事实/偏好/待办追加写入长期记忆（~/.local/share/linghu/assistant/MEMORY.md）。"), QJsonObject{{QStringLiteral("text"), str(QStringLiteral("要记住的内容"))}}, QJsonArray{QStringLiteral("text")}));
+    out.append(fn(QStringLiteral("memory_search"), QStringLiteral("在长期记忆 MEMORY.md 里按关键词检索（不区分大小写）。"), QJsonObject{{QStringLiteral("query"), str(QStringLiteral("关键词"))}}, QJsonArray{QStringLiteral("query")}));
+    return out;
+}
+
+static QString expandUserPath(const QString &p)
+{
+    if (p.isEmpty()) return QDir::homePath();
+    QString s = p;
+    if (s == QStringLiteral("~")) s = QDir::homePath();
+    else if (s.startsWith(QStringLiteral("~/"))) s = QDir::homePath() + s.mid(1);
+    if (QDir::isRelativePath(s)) s = QDir::homePath() + QLatin1Char('/') + s;
+    return QDir::cleanPath(s);
+}
+
+static QString bashBin()
+{
+    const QString p = QStringLiteral("/run/current-system/sw/bin/bash");
+    if (QFileInfo::exists(p)) return p;
+    return QStringLiteral("bash");
+}
+
+// ================= 玲狐小姐会话页：头像与消息条目（GPT 设计师规范 2026-12-28） =================
+enum class AvatarSource { AccountIcon, AccountFile, FaceIcon, Face, Mark, Missing };
+
+struct AvatarResult
+{
+    QImage image;
+    AvatarSource source = AvatarSource::Missing;
+};
+
+static QColor mixColor(const QColor &a, const QColor &b, qreal t)
+{
+    const qreal u = 1.0 - t;
+    return QColor::fromRgbF(a.redF() * u + b.redF() * t,
+                            a.greenF() * u + b.greenF() * t,
+                            a.blueF() * u + b.blueF() * t);
+}
+
+// 读一个人像候选文件：按内容识别格式、自动方向、限制体积/尺寸，居中裁方缩到 targetPixels；失败返回 false。
+static bool loadAccountPhoto(const QString &path, int targetPixels, QImage *out)
+{
+    if (targetPixels <= 0 || path.isEmpty()) return false;
+    const QFileInfo fi(path);
+    if (!fi.exists() || !fi.isFile()) return false;   // 解析符号链接；目录/断链/设备跳过
+    if (fi.size() <= 0 || fi.size() > 64LL * 1024 * 1024) return false;
+    QImageReader rd(path);
+    rd.setAutoTransform(true);
+    rd.setDecideFormatFromContent(true);
+    const QSize sz = rd.size();
+    if (sz.isValid() && (qint64(sz.width()) * qint64(sz.height()) > 100LL * 1024 * 1024)) return false;
+    QImage img = rd.read();
+    if (img.isNull()) return false;
+    if (img.width() > 4096 || img.height() > 4096)
+        img = img.scaled(4096, 4096, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const int side = qMin(img.width(), img.height());
+    if (side <= 0) return false;
+    QImage sq = img.copy((img.width() - side) / 2, (img.height() - side) / 2, side, side);
+    if (sq.width() != targetPixels || sq.height() != targetPixels)
+        sq = sq.scaled(targetPixels, targetPixels, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    *out = sq;
+    return true;
+}
+
+// 解析顺序（首个真正解码成功的胜出）：AccountsService users/<user> Icon= → icons/<user> → ~/.face.icon → ~/.face → 透明字标。
+static AvatarResult resolveAvatar(const QString &login, const QString &home, const QString &accountsRoot, int targetPixels)
+{
+    AvatarResult r;
+    auto tryPath = [&](const QString &p) -> bool {
+        QImage img;
+        if (!loadAccountPhoto(p, targetPixels, &img)) return false;
+        r.image = img;
+        return true;
+    };
+    if (!login.isEmpty() && !accountsRoot.isEmpty()) {
+        QSettings s(accountsRoot + QStringLiteral("/users/") + login, QSettings::IniFormat);
+        s.beginGroup(QStringLiteral("User"));
+        const QString icon = s.value(QStringLiteral("Icon")).toString();
+        s.endGroup();
+        if (icon.startsWith(QLatin1Char('/')) && tryPath(icon)) { r.source = AvatarSource::AccountIcon; return r; }
+        if (tryPath(accountsRoot + QStringLiteral("/icons/") + login)) { r.source = AvatarSource::AccountFile; return r; }
+    }
+    if (!home.isEmpty()) {
+        if (tryPath(home + QStringLiteral("/.face.icon"))) { r.source = AvatarSource::FaceIcon; return r; }
+        if (tryPath(home + QStringLiteral("/.face"))) { r.source = AvatarSource::Face; return r; }
+    }
+    r.source = AvatarSource::Mark;
+    return r;
+}
+
+// 当前真实 UID 的账户（getpwuid_r）；解析失败时才按 $USER 反查并核对同 UID。
+static QString currentLogin(QString *homeOut)
+{
+    const uid_t uid = getuid();
+    struct passwd pwd;
+    struct passwd *res = nullptr;
+    char buf[16384];
+    if (getpwuid_r(uid, &pwd, buf, sizeof(buf), &res) == 0 && res != nullptr) {
+        if (homeOut) *homeOut = QString::fromLocal8Bit(res->pw_dir);
+        return QString::fromLocal8Bit(res->pw_name);
+    }
+    const QByteArray envUser = qgetenv("USER");
+    if (!envUser.isEmpty()) {
+        struct passwd *p2 = nullptr;
+        if (getpwnam_r(envUser.constData(), &pwd, buf, sizeof(buf), &p2) == 0 && p2 != nullptr && p2->pw_uid == uid) {
+            if (homeOut) *homeOut = QString::fromLocal8Bit(p2->pw_dir);
+            return QString::fromLocal8Bit(p2->pw_name);
+        }
+    }
+    if (homeOut) homeOut->clear();
+    return QString();
+}
+
+static QPixmap svgResourcePixmap(const QString &resPath, int logicalSide, qreal dpr)
+{
+    const int px = qMax(1, int(std::ceil(logicalSide * dpr)));
+    QPixmap pm(px, px);
+    pm.fill(Qt::transparent);
+    QFile f(resPath);
+    if (!f.open(QIODevice::ReadOnly)) return pm;
+    QSvgRenderer r(f.readAll());
+    if (!r.isValid()) return pm;
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    r.render(&p, QRectF(0, 0, px, px));
+    p.end();
+    pm.setDevicePixelRatio(dpr);
+    return pm;
+}
+
+// 助手头像 = 应用 LOGO（深底圆角 linghu-mark-app.svg，原样等比绘制，不再圆切/染色）。
+static QPixmap assistantAvatarPixmap(int logicalSide, qreal dpr)
+{
+    return svgResourcePixmap(shareFile(QStringLiteral("linghu-mark-app.svg")), logicalSide, dpr);
+}
+
+// 用户无照片时的 fallback = 无背景版 LOGO（透明底 linghu-mark.svg，同尺寸完整绘制）。
+static QPixmap markAvatarPixmap(int logicalSide, qreal dpr)
+{
+    return svgResourcePixmap(shareFile(QStringLiteral("linghu-mark.svg")), logicalSide, dpr);
+}
+
+// 账户照片：等比填满、居中裁方（resolveAvatar 已裁方）、抗锯齿圆形遮罩。
+static QPixmap circularPhotoPixmap(const QImage &src, int logicalSide, qreal dpr)
+{
+    if (src.isNull()) return {};
+    const int px = qMax(1, int(std::ceil(logicalSide * dpr)));
+    const QImage img = src.scaled(px, px, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    QPixmap pm(px, px);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath path;
+    path.addEllipse(QRectF(0, 0, px, px));
+    p.setClipPath(path);
+    p.drawImage(0, 0, img);
+    p.end();
+    pm.setDevicePixelRatio(dpr);
+    return pm;
+}
+
+// 消息气泡：自绘圆角 12 + 1px 边框（助手 = Base 叠 Text 6%、边 Mid；我 = Base 叠 Highlight 12%、边 Highlight 35%）。
+class ChatBubble : public QWidget
+{
+public:
+    explicit ChatBubble(bool mine, QWidget *parent = nullptr) : QWidget(parent), m_mine(mine)
+    {
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QColor fill, edge;
+        if (m_mine) {
+            fill = Tok::qc(Tok::SurfaceSelected);
+            edge = Tok::qc(Tok::Violet);
+        } else {
+            fill = Tok::qc(Tok::Bg2);
+            edge = Tok::qc(Tok::BorderSubtle);
+        }
+        p.setPen(QPen(edge, 1));
+        p.setBrush(fill);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+    }
+private:
+    bool m_mine = false;
+};
+
+// 消息条目：头像槽 36×36 + 署名 + 气泡；助手在左、我在右（镜像）。头像与气泡首行对齐。
+class ChatMessageRow : public QWidget
+{
+public:
+    ChatMessageRow(bool mine, const QString &who, const QString &text, const QPixmap &avatar, QWidget *parent = nullptr)
+        : QWidget(parent), m_mine(mine)
+    {
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(10);
+        avatarLabel = new QLabel;
+        avatarLabel->setFixedSize(36, 36);
+        avatarLabel->setAlignment(Qt::AlignCenter);
+        if (!avatar.isNull()) avatarLabel->setPixmap(avatar);
+        else avatarLabel->setText(mine ? QStringLiteral("我") : QStringLiteral("玲"));
+        avatarLabel->setAccessibleName(mine ? QStringLiteral("我的头像") : QStringLiteral("玲狐小姐头像"));
+        nameLabel = new QLabel(who);
+        QFont nf = nameLabel->font();
+        nf.setBold(true);
+        nameLabel->setFont(nf);
+        auto *col = new QVBoxLayout;
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(4);
+        bubble = new ChatBubble(mine);
+        auto *bl = new QVBoxLayout(bubble);
+        bl->setContentsMargins(14, 10, 14, 10);
+        bl->setSpacing(6);
+        thinkToggle = new QPushButton(QStringLiteral("思考过程 ▸"));
+        thinkToggle->setFlat(true);
+        thinkToggle->setStyleSheet(QStringLiteral("text-align: left; color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
+        thinkToggle->setVisible(false);
+        thinkLabel = new QLabel;
+        thinkLabel->setTextFormat(Qt::PlainText);
+        thinkLabel->setWordWrap(true);
+        thinkLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        thinkLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
+        thinkLabel->setVisible(false);
+        QObject::connect(thinkToggle, &QPushButton::clicked, [this]() {
+            const bool show = !thinkLabel->isVisible();
+            thinkLabel->setVisible(show);
+            thinkToggle->setText(show ? QStringLiteral("思考过程 ▾") : QStringLiteral("思考过程 ▸"));
+        });
+        bl->addWidget(thinkToggle, 0, Qt::AlignLeft);
+        bl->addWidget(thinkLabel);
+        textLabel = new QLabel;
+        textLabel->setTextFormat(Qt::PlainText);
+        textLabel->setWordWrap(true);
+        textLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        textLabel->setText(text);
+        bl->addWidget(textLabel);
+        metaLabel = new QLabel;
+        metaLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
+        metaLabel->setVisible(false);
+        auto *avatarCol = new QVBoxLayout;
+        avatarCol->setContentsMargins(0, 0, 0, 0);
+        avatarCol->setSpacing(0);
+        avatarCol->addSpacing(nameLabel->sizeHint().height() + 4);
+        avatarCol->addWidget(avatarLabel);
+        avatarCol->addStretch(1);
+        if (mine) {
+            col->addWidget(nameLabel, 0, Qt::AlignRight);
+            col->addWidget(bubble, 0, Qt::AlignRight);
+            col->addWidget(metaLabel, 0, Qt::AlignRight);
+            row->addStretch(1);
+            row->addLayout(col);
+            row->addLayout(avatarCol);
+        } else {
+            col->addWidget(nameLabel, 0, Qt::AlignLeft);
+            col->addWidget(bubble, 0, Qt::AlignLeft);
+            col->addWidget(metaLabel, 0, Qt::AlignLeft);
+            row->addLayout(avatarCol);
+            row->addLayout(col);
+            row->addStretch(1);
+        }
+    }
+    void setText(const QString &t) { textLabel->setText(t); }
+    void appendText(const QString &t) { if (!t.isEmpty()) textLabel->setText(textLabel->text() + t); }
+    void setThink(const QString &t) {
+        thinkLabel->setText(t);
+        if (!t.isEmpty()) {
+            thinkToggle->setVisible(true);
+            thinkLabel->setVisible(true);
+            thinkToggle->setText(QStringLiteral("思考过程 ▾"));
+        }
+    }
+    void appendThink(const QString &t) {
+        if (t.isEmpty()) return;
+        thinkLabel->setText(thinkLabel->text() + t);
+        if (!thinkToggle->isVisible()) {
+            thinkToggle->setVisible(true);
+            thinkLabel->setVisible(true);
+            thinkToggle->setText(QStringLiteral("思考过程 ▾"));
+        }
+    }
+    void setMeta(const QString &t) { metaLabel->setText(t); metaLabel->setVisible(!t.isEmpty()); }
+    void setMaxTextWidth(int w) { textLabel->setMaximumWidth(qMax(120, w)); }
+    QLabel *avatarLabel = nullptr;
+    QLabel *nameLabel = nullptr;
+    QLabel *textLabel = nullptr;
+    QLabel *thinkLabel = nullptr;
+    QLabel *metaLabel = nullptr;
+    QPushButton *thinkToggle = nullptr;
+    ChatBubble *bubble = nullptr;
+private:
+    bool m_mine = false;
+};
+// 消息滚动区：宽高变化时回调（重排气泡宽度与输入框行数）。
+// ================= 工具调用卡片（评审 v1：bg1 细边、名称+状态+参数/结果分段、等宽可复制） =================
+class ToolCard : public QFrame
+{
+public:
+    ToolCard(const QString &name, const QString &args, QWidget *parent = nullptr)
+        : QFrame(parent)
+    {
+        setObjectName("toolCard");
+        setStyleSheet(QStringLiteral("QFrame#toolCard { background-color: %1; border: 1px solid %2; border-radius: 12px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(12, 10, 12, 10);
+        v->setSpacing(6);
+        auto *h = new QHBoxLayout;
+        h->setSpacing(8);
+        auto *nm = new QLabel(QStringLiteral("工具 · %1").arg(name));
+        QFont nf = nm->font();
+        nf.setBold(true);
+        nm->setFont(nf);
+        nm->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextPrimary)));
+        h->addWidget(nm);
+        m_status = new QLabel(QStringLiteral("执行中…"));
+        m_status->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::Info)));
+        h->addWidget(m_status);
+        h->addStretch(1);
+        v->addLayout(h);
+        m_args = new QLabel(QStringLiteral("参数  ") + args);
+        m_args->setWordWrap(true);
+        m_args->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_args->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent; font-family: monospace;").arg(Tok::qs(Tok::TextSecondary)));
+        v->addWidget(m_args);
+        m_result = new QLabel;
+        m_result->setWordWrap(true);
+        m_result->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_result->setVisible(false);
+        m_result->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent; font-family: monospace;").arg(Tok::qs(Tok::TextSecondary)));
+        v->addWidget(m_result);
+    }
+    void setResult(const QString &result, const QString &status, const char *statusHex)
+    {
+        m_status->setText(status);
+        m_status->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(statusHex)));
+        const QString shown = result.length() > 2000 ? result.left(2000) + QStringLiteral("\n…（仅显示前 2000 字符）") : result;
+        m_result->setText(QStringLiteral("结果  ") + shown);
+        m_result->setVisible(!result.isEmpty());
+    }
+private:
+    QLabel *m_status = nullptr;
+    QLabel *m_args = nullptr;
+    QLabel *m_result = nullptr;
+};
+
+// 页面栈：高度按当前页的 sizeHint 计算（QStackedWidget 默认取所有页的最大值，
+// 短页 p3 无线热点 / p5 虚拟屏幕会跟着长页一起留出长滚动条）。
+class PageStack : public QStackedWidget
+{
+public:
+    using QStackedWidget::QStackedWidget;
+    QSize sizeHint() const override
+    {
+        if (QWidget *w = currentWidget()) return w->sizeHint();
+        return QStackedWidget::sizeHint();
+    }
+    QSize minimumSizeHint() const override
+    {
+        if (QWidget *w = currentWidget()) return w->minimumSizeHint();
+        return QStackedWidget::minimumSizeHint();
+    }
+};
+
+class ChatScroll : public QScrollArea
+{
+public:
+    std::function<void()> onResize;
+protected:
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QScrollArea::resizeEvent(e);
+        if (onResize) onResize();
+    }
+};
+
+// 输入编辑器：Enter/小键盘 Enter 发送，Shift+Enter 换行（忽略自动重复）。
+class ChatInput : public QPlainTextEdit
+{
+public:
+    std::function<void()> onSubmit;
+    explicit ChatInput(QWidget *parent = nullptr) : QPlainTextEdit(parent) {}
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) {
+            if (!e->isAutoRepeat()) { if (onSubmit) onSubmit(); }
+            e->accept();
+            return;
+        }
+        QPlainTextEdit::keyPressEvent(e);
+    }
+};
+
+int main(int argc, char **argv)
+{
+    // --page N：启动时直接打开第 N 个页面（0=性能管理 … 5=设置；便于截图/验证）
+    int startPage = 0;
+    int winW = 1020, winH = 650;
+    bool probeMin = false;
+    bool probeFocus = false;
+    QString osdDemo;
+    bool scrollBottom = false;
+    QString assistAsk;
+    QString autoDownloadModel;
+    bool modelManagerFlag = false;
+    QString assistModelArg;
+    int toolApprovalMode = 0;
+    int assistContextBudget = 8192;
+    for (int i = 1; i < argc; ++i) {
+        const QString a = QString::fromLocal8Bit(argv[i]);
+        if (a == "--page" && i + 1 < argc) startPage = QString::fromLocal8Bit(argv[++i]).toInt();
+        else if (a.startsWith("--page=")) startPage = a.mid(7).toInt();
+        else if (a == "--probe-min") probeMin = true;
+        else if (a == "--probe-focus") probeFocus = true;
+        else if (a == "--osd-demo" && i + 1 < argc) osdDemo = QString::fromLocal8Bit(argv[++i]);
+        else if (a == "--size" && i + 1 < argc) {
+            const QStringList wh = QString::fromLocal8Bit(argv[++i]).split(QLatin1Char('x'));
+            if (wh.size() == 2) { winW = qMax(360, wh.at(0).toInt()); winH = qMax(300, wh.at(1).toInt()); }
+        }
+        else if (a == "--scroll-bottom") scrollBottom = true;
+        else if (a == "--assist-ask" && i + 1 < argc) assistAsk = QString::fromLocal8Bit(argv[++i]);
+        else if (a == "--model-manager") modelManagerFlag = true;
+        else if (a == "--download-model" && i + 1 < argc) autoDownloadModel = QString::fromLocal8Bit(argv[++i]);
+        else if (a == "--model" && i + 1 < argc) assistModelArg = QString::fromLocal8Bit(argv[++i]);
+        else if (a == "--tool-approve") toolApprovalMode = 1;
+        else if (a == "--tool-deny") toolApprovalMode = 2;
+        else if (a == "--context-budget-tokens" && i + 1 < argc) assistContextBudget = qMax(64, QString::fromLocal8Bit(argv[++i]).toInt());
+    }
+    QApplication app(argc, argv);
+    app.setStyle(QStringLiteral("Fusion"));
+    app.setPalette(Tok::palette());
+    QWidget win;
+    win.setWindowTitle("玲狐");
+    win.resize(winW, winH);
+
+    win.setWindowIcon(QIcon(shareFile(QStringLiteral("linghu-mark-app.svg"))));
+    {
+        QString appQss = Tok::globalQss();
+        const QString chevUp = shareFile(QStringLiteral("icons/chevron-up.svg"));
+        const QString chevDown = shareFile(QStringLiteral("icons/chevron-down.svg"));
+        if (!chevUp.isEmpty() && !chevDown.isEmpty()) {
+            appQss += QStringLiteral("QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 22px; border: none; background: transparent; }");
+            appQss += QStringLiteral("QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 22px; border: none; background: transparent; }");
+            appQss += QStringLiteral("QSpinBox::up-arrow { image: url(%1); width: 12px; height: 12px; }").arg(chevUp);
+            appQss += QStringLiteral("QSpinBox::down-arrow { image: url(%1); width: 12px; height: 12px; }").arg(chevDown);
+        }
+        win.setStyleSheet(appQss);
+    }
+
+    auto *nav = new QListWidget;
+    nav->setObjectName("nav");
+    nav->setAccessibleName("页面导航");
+    nav->setIconSize(QSize(20, 20));
+    nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    nav->addItems({"回到首页", "性能管理", "核显调校", "无线热点", "键盘模式", "虚拟屏幕", "玲狐小姐", "关于设备"});
+    const QStringList icons{"home", "perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "about"};
+    for (int i = 0; i < nav->count(); ++i) {
+        nav->item(i)->setIcon(appIcon(icons[i]));
+        nav->item(i)->setToolTip(nav->item(i)->text());
+        nav->item(i)->setData(Qt::UserRole + 1, nav->item(i)->text());
+        nav->item(i)->setData(Qt::AccessibleTextRole, nav->item(i)->text());
+    }
+    nav->setCurrentRow(-1);
+    auto *stack = new PageStack;
+    stack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    auto *scroll = new QScrollArea;
+    scroll->setAccessibleName(QStringLiteral("页面内容"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(false);
+    scroll->setWidget(stack);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto syncStackSize = [&] {
+        const int vw = scroll->viewport()->width();
+        const int vh = scroll->viewport()->height();
+        const int h = qMax(vh, stack->currentWidget() ? stack->currentWidget()->sizeHint().height() : 0);
+        if (vw > 0 && (stack->width() != vw || stack->height() != h)) stack->resize(vw, h);
+    };
+    // 外层：启动闸门 ⇄ 主界面（服务就绪前不展示任何主界面内容）
+    auto *outer = new QVBoxLayout(&win);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSizeConstraint(QLayout::SetNoConstraint);
+    win.setMinimumSize(360, 300);
+    auto *rootStack = new QStackedWidget;
+    outer->addWidget(rootStack);
+    auto *gate = new StartupGate(rootStack);
+    rootStack->addWidget(gate);
+    auto *shell = new QWidget;
+    auto *shellLay = new QVBoxLayout(shell);
+    shellLay->setContentsMargins(0, 0, 0, 0);
+    auto *shellStack = new QStackedWidget;
+    shellLay->addWidget(shellStack);
+    // 功能页容器：可折叠侧栏（汉堡菜单）+ 内容滚动区
+    auto *pageShell = new QWidget;
+    auto *root = new QHBoxLayout(pageShell);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    auto *navPane = new QWidget;
+    navPane->setFixedWidth(200);
+    auto *navPaneLay = new QVBoxLayout(navPane);
+    navPaneLay->setContentsMargins(0, 0, 0, 0);
+    navPaneLay->setSpacing(0);
+    auto *hamburger = new QToolButton;
+    hamburger->setAutoRaise(true);
+    hamburger->setFixedSize(40, 40);
+    hamburger->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    hamburger->setAccessibleName("折叠导航栏");
+    hamburger->setToolTip("折叠 / 展开导航栏");
+    {
+        const QIcon mi = appIcon(QStringLiteral("menu"));
+        if (!mi.isNull()) hamburger->setIcon(mi); else hamburger->setText(QString::fromUtf8("≡"));
+    }
+    navPaneLay->addWidget(hamburger, 0, Qt::AlignLeft);
+    nav->setFixedWidth(200);
+    navPaneLay->addWidget(nav, 1);
+    root->addWidget(navPane);
+    auto *contentStack = new QStackedWidget;
+    contentStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    contentStack->addWidget(scroll);
+    root->addWidget(contentStack, 1);
+    // 首页（无侧栏）+ 功能页容器
+    auto *homePage = new HomeBackdrop();
+    auto *homeScroll = new QScrollArea;
+    homeScroll->setAccessibleName(QStringLiteral("首页内容"));
+    homeScroll->setFrameShape(QFrame::NoFrame);
+    homeScroll->setWidgetResizable(true);
+    homeScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    homeScroll->setWidget(homePage);
+    shellStack->addWidget(homeScroll);
+    shellStack->addWidget(pageShell);
+    shellStack->setCurrentWidget(homeScroll);
+    rootStack->addWidget(shell);
+    rootStack->setCurrentWidget(gate);
+
+    // ================= 性能管理 =================
+    auto *perf = new QWidget;
+    auto *pl = new QVBoxLayout(perf);
+    pl->addWidget(mkLabel("性能管理", "title"));
+
+    auto *cpuVal = new LoadRing("CPU");
+    auto *gpuVal = new LoadRing("GPU");
+    cpuVal->setMinimumSize(112, 112);
+    gpuVal->setMinimumSize(112, 112);
+    auto *dashboard = new Dashboard;
+    auto *top = new QGridLayout(dashboard);
+    top->setContentsMargins(20, 20, 20, 20);
+    top->setSpacing(20);
+    auto *ringsRow = new QWidget(dashboard);
+    auto *rl = new QHBoxLayout(ringsRow);
+    rl->setContentsMargins(0, 0, 0, 0);
+    rl->setSpacing(20);
+    rl->addWidget(cpuVal, 1);
+    rl->addWidget(gpuVal, 1);
+    auto *statsW = new QWidget(dashboard);
+    auto *stats = new QGridLayout(statsW);
+    stats->setContentsMargins(0, 0, 0, 0);
+    auto meter = [&](int row, const QString &name, int max, const QString &unit) {
+        auto *label = mkLabel("—");
+        label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        label->setMinimumWidth(label->fontMetrics().horizontalAdvance(QStringLiteral("9999 RPM")) + 16);
+        auto *bar = new QProgressBar;
+        bar->setObjectName(QStringLiteral("meter"));
+        bar->setRange(0, max * 10);
+        bar->setTextVisible(false);
+        bar->setAccessibleName(name);
+        stats->addWidget(mkLabel(name), row, 0);
+        stats->addWidget(label, row, 1, Qt::AlignRight);
+        stats->addWidget(bar, row+1, 0, 1, 2);
+        return [=](QJsonValue v) {
+            const bool valid = v.isDouble() && v.toDouble() >= 0;
+            label->setText(valid ? QString::number(v.toDouble(), 'f', unit == "RPM" ? 0 : 1) + " " + unit : QStringLiteral("—"));
+            if (valid) bar->setValue(qRound(qMin(v.toDouble(), double(max))*10));
+            else bar->reset();
+        };
+    };
+    auto powerVal = meter(0, "功耗", 30, "W");
+    auto tempVal = meter(2, "温度", 100, "℃");
+    auto fanVal = meter(4, "风扇", 7200, "RPM");
+    top->addWidget(ringsRow, 0, 0);
+    top->addWidget(statsW, 0, 1);
+    top->setColumnStretch(0, 3);
+    top->setColumnStretch(1, 2);
+    dashboard->setMinimumHeight(196);
+    dashboard->setMaximumHeight(216);
+    pl->addWidget(dashboard, 0);
+    auto *tdpLabel = mkLabel("TDP：—", "dim");
+    tdpLabel->setWordWrap(true);
+    tdpLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    pl->addWidget(tdpLabel);
+
+    pl->addWidget(mkLabel("性能模式", "sub"));
+    auto *cardGroup = new QButtonGroup(perf);
+    cardGroup->setExclusive(true);
+    auto mkCard = [&](const QString &name, const QString &desc) {
+        auto *b = new QPushButton;
+        b->setAccessibleName(name);
+        b->setAccessibleDescription(desc);
+        auto *layout = new QVBoxLayout(b);
+        layout->setContentsMargins(16, 12, 16, 12);
+        auto *detail = mkLabel(desc);
+        detail->setWordWrap(true);
+        layout->addWidget(mkLabel(name, "big"));
+        layout->addWidget(detail);
+        for (auto *label : b->findChildren<QLabel *>()) label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        b->setObjectName("card");
+        b->setCheckable(true);
+        b->setMinimumSize(120, 96);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+        cardGroup->addButton(b);
+        return b;
+    };
+    auto *bSystem = mkCard("系统", "不施加参数，由系统管理。");
+    auto *bSmart = mkCard("智能", "按智能模式偏好施加参数。");
+    auto *bExpert = mkCard("专家", "使用自定义参数。");
+    auto *modeRow = new QGridLayout;
+    modeRow->setSpacing(12);
+    modeRow->addWidget(bSystem, 0, 0);
+    modeRow->addWidget(bSmart, 0, 1);
+    modeRow->addWidget(bExpert, 0, 2);
+    modeRow->setColumnStretch(0, 1);
+    modeRow->setColumnStretch(1, 1);
+    modeRow->setColumnStretch(2, 1);
+    pl->addLayout(modeRow);
+    auto applyPerfLayout = [&](bool narrow) {
+        top->removeWidget(ringsRow);
+        top->removeWidget(statsW);
+        modeRow->removeWidget(bSystem);
+        modeRow->removeWidget(bSmart);
+        modeRow->removeWidget(bExpert);
+        if (narrow) {
+            top->addWidget(ringsRow, 0, 0, 1, 2);
+            top->addWidget(statsW, 1, 0, 1, 2);
+            top->setColumnStretch(0, 1);
+            top->setColumnStretch(1, 0);
+            dashboard->setMinimumHeight(380);
+            dashboard->setMaximumHeight(420);
+            cpuVal->setMinimumSize(112, 112);
+            gpuVal->setMinimumSize(112, 112);
+            modeRow->addWidget(bSystem, 0, 0);
+            modeRow->addWidget(bSmart, 1, 0);
+            modeRow->addWidget(bExpert, 2, 0);
+        } else {
+            top->addWidget(ringsRow, 0, 0);
+            top->addWidget(statsW, 0, 1);
+            top->setColumnStretch(0, 3);
+            top->setColumnStretch(1, 2);
+            dashboard->setMinimumHeight(196);
+            dashboard->setMaximumHeight(216);
+            cpuVal->setMinimumSize(112, 112);
+            gpuVal->setMinimumSize(112, 112);
+            modeRow->addWidget(bSystem, 0, 0);
+            modeRow->addWidget(bSmart, 0, 1);
+            modeRow->addWidget(bExpert, 0, 2);
+        }
+    };
+
+    auto *smartPanel = new QWidget;
+    auto *spl = new QVBoxLayout(smartPanel);
+    spl->setContentsMargins(0, 0, 0, 0);
+    spl->setSpacing(10);
+    spl->addWidget(mkLabel("智能模式偏好", "sub"));
+    auto *styleGroup = new QButtonGroup(perf);
+    styleGroup->setExclusive(true);
+    auto mkChoice = [&](const QString &name) {
+        auto *b = new QPushButton(name);
+        b->setObjectName("choice");
+        b->setAccessibleName(name);
+        b->setCheckable(true);
+        b->setMinimumHeight(44);
+        b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        styleGroup->addButton(b);
+        return b;
+    };
+    auto *sPerf = mkChoice("高性能");
+    auto *sBatt = mkChoice("长续航");
+    auto *sQuiet = mkChoice("低噪音");
+    auto *styleRow = new QHBoxLayout;
+    styleRow->addWidget(sPerf);
+    styleRow->addWidget(sBatt);
+    styleRow->addWidget(sQuiet);
+    styleRow->setSpacing(16);
+    spl->addLayout(styleRow);
+    auto *styleProfiles = mkLabel("", "dim");
+    styleProfiles->setWordWrap(true);
+    spl->addWidget(styleProfiles);
+    spl->addWidget(mkLabel("校准", "sub"));
+    auto *calHint = mkLabel("在 CPU 负载下按 TDP 阶梯实测（默认 10–35 W，每档 20 秒），生成 高性能 / 长续航 / 低噪音 三档参数。使用前建议先做一次校准。", "dim");
+    calHint->setWordWrap(true);
+    spl->addWidget(calHint);
+    auto *calOpts = new QHBoxLayout;
+    auto *calAcChk = new QCheckBox("带电（AC）");
+    calAcChk->setChecked(true);
+    auto *calDcChk = new QCheckBox("离电（电池）");
+    auto *calAllStylesChk = new QCheckBox("全风格");
+    calAllStylesChk->setChecked(true);
+    calOpts->addWidget(mkLabel("校准对象：", "dim"));
+    calOpts->addWidget(calAcChk);
+    calOpts->addWidget(calDcChk);
+    calOpts->addSpacing(16);
+    calOpts->addWidget(calAllStylesChk);
+    calOpts->addWidget(mkLabel("（不勾选=仅当前智能风格）", "dim"));
+    calOpts->addStretch();
+    spl->addLayout(calOpts);
+    auto *calBtn = new QPushButton("开始校准");
+    auto *calStatus = mkLabel("", "dim");
+    calStatus->setWordWrap(true);
+    auto *calBar = new QProgressBar;
+    calBar->setTextVisible(false);
+    calBar->setVisible(false);
+    auto *calResults = mkLabel("", "dim");
+    calResults->setWordWrap(true);
+    auto *calSaveBtn = new QPushButton("保存并应用新配置");
+    auto *calDiscardBtn = new QPushButton("不保存");
+    auto *calDoneWidget = new QWidget(smartPanel);
+    auto *calDoneRow = new QHBoxLayout(calDoneWidget);
+    calDoneRow->setContentsMargins(0, 0, 0, 0);
+    calDoneRow->addWidget(calSaveBtn);
+    calDoneRow->addWidget(calDiscardBtn);
+    calDoneRow->addStretch();
+    calDoneWidget->setVisible(false);
+    auto *calRow = new QHBoxLayout;
+    calRow->addWidget(calBtn);
+    calRow->addWidget(calStatus, 1);
+    spl->addLayout(calRow);
+    spl->addWidget(calBar);
+    spl->addWidget(calDoneWidget);
+    spl->addWidget(calResults);
+    bool calRunning = false;
+    QString lastStyle = "battery";
+    QObject::connect(calBtn, &QPushButton::clicked, [&] {
+        if (calRunning) {
+            callDaemon("calibrate.cancel");
+            calRunning = false;
+            calStatus->setText("已取消校准");
+            return;
+        }
+        if (calAcChk->isChecked() == calDcChk->isChecked()) {
+            calStatus->setText("请只勾选一种供电（带电 或 离电）");
+            return;
+        }
+        QJsonObject params;
+        params["source"] = calAcChk->isChecked() ? "ac" : "dc";
+        params["styles"] = calAllStylesChk->isChecked() ? "perf,battery,quiet" : lastStyle;
+        QJsonObject r = callDaemon("calibrate.start", params);
+        if (r.value("ok").toBool()) { calRunning = true; calStatus->setText("正在开始校准…"); calResults->setText(""); calDoneWidget->setVisible(false); }
+        else calStatus->setText("校准启动失败：" + r.value("error").toString());
+    });
+    QObject::connect(calSaveBtn, &QPushButton::clicked, [&] {
+        QJsonObject r = callDaemon("calibrate.apply");
+        calStatus->setText(r.value("ok").toBool() ? "已保存并应用新配置" : "保存失败：" + r.value("error").toString());
+    });
+    QObject::connect(calDiscardBtn, &QPushButton::clicked, [&] {
+        callDaemon("calibrate.discard");
+        calStatus->setText("已放弃本次校准结果");
+    });
+    pl->addWidget(smartPanel);
+    auto *modeStatus = mkLabel("");
+    auto *connection = mkLabel("");
+    pl->addWidget(modeStatus);
+    pl->addWidget(connection);
+
+    // 专家参数（并入性能管理页，仅选中「专家」模式时显示）
+    auto *expertPanel = new QWidget;
+    auto *el = new QVBoxLayout(expertPanel);
+    el->setContentsMargins(0, 0, 0, 0);
+    el->setSpacing(10);
+    el->addWidget(mkLabel("专家参数", "sub"));
+    el->addWidget(mkLabel("CPU实际功耗会受到BIOS和电源功率影响", "dim"));
+    auto *plugW = new QSpinBox;
+    plugW->setRange(6, 35);
+    plugW->setSuffix(" W");
+    plugW->setFixedWidth(160);
+    auto *battW = new QSpinBox;
+    battW->setRange(6, 35);
+    battW->setSuffix(" W");
+    battW->setFixedWidth(160);
+    auto *fanPct = new QSpinBox;
+    fanPct->setRange(0, 100);
+    fanPct->setSuffix(" %");
+    fanPct->setFixedWidth(160);
+    auto *ef = new QGridLayout;
+    ef->addWidget(mkLabel("插电功耗", "dim"), 0, 0);
+    ef->addWidget(plugW, 0, 1);
+    ef->addWidget(mkLabel("未插电功耗", "dim"), 1, 0);
+    ef->addWidget(battW, 1, 1);
+    ef->addWidget(mkLabel("风扇", "dim"), 2, 0);
+    ef->addWidget(fanPct, 2, 1);
+    el->addLayout(ef);
+    auto *expStatus = mkLabel("", "dim");
+    auto *savedProfile = mkLabel("");
+    savedProfile->setWordWrap(true);
+    el->addWidget(savedProfile);
+    el->addWidget(expStatus);
+    auto *expRow = new QHBoxLayout;
+    auto *saveBtn = new QPushButton("保存");
+    auto *restoreBtn = new QPushButton("还原默认设置");
+    auto *applyNow = new QPushButton("立即应用");
+    expRow->addWidget(saveBtn);
+    expRow->addWidget(restoreBtn);
+    expRow->addWidget(applyNow);
+    expRow->addStretch();
+    el->addLayout(expRow);
+    el->addStretch();
+    pl->addWidget(expertPanel);
+    pl->addStretch(1);
+    stack->addWidget(perf);
+    QObject::connect(applyNow, &QPushButton::clicked, [&] {
+        QJsonObject r = callDaemon("policy.apply");
+        expStatus->setText(r.value("ok").toBool() ? "已立即应用" : "应用失败：" + r.value("error").toString());
+    });
+
+    // 手动档 fast、slow 可能超出编辑范围，独立展示，不能静默截断成控件值。
+    auto readProfile = [&] {
+        const auto r = callDaemon("profiles.get");
+        const auto values = r.value("result").toObject().value("manual").toArray();
+        if (values.size() < 4) {
+            savedProfile->setText("无法读取专家设置：" + r.value("error").toString());
+            return;
+        }
+        const int stapmW = qRound(values[0].toDouble()/1000);
+        const int slowW = qRound(values[2].toDouble()/1000);
+        plugW->setRange(qMin(6, stapmW), qMax(35, stapmW));
+        battW->setRange(qMin(6, slowW), qMax(35, slowW));
+        plugW->setValue(stapmW);
+        battW->setValue(slowW);
+        fanPct->setValue(values[3].toInt());
+        savedProfile->setText(QString("已保存：STAPM %1 W · Fast %2 W · Slow %3 W · 风扇 %4%")
+            .arg(values[0].toDouble()/1000).arg(values[1].toDouble()/1000)
+            .arg(values[2].toDouble()/1000).arg(values[3].toInt()));
+    };
+    auto saveExpert = [&] {
+        QJsonObject p{{"which", "manual"},
+                      {"stapm_mw", plugW->value() * 1000},
+                      {"fast_mw", plugW->value() * 1000},
+                      {"slow_mw", battW->value() * 1000},
+                      {"fan_percent", fanPct->value()}};
+        QJsonObject r = callDaemon("profile.set", p);
+        expStatus->setText(r.value("ok").toBool() ? "参数保存成功。" : "参数错误，请检查后再次尝试。");
+        readProfile();
+    };
+    QObject::connect(saveBtn, &QPushButton::clicked, saveExpert);
+    QObject::connect(restoreBtn, &QPushButton::clicked, [&] {
+        plugW->setValue(28);
+        battW->setValue(30);
+        fanPct->setValue(0);
+        saveExpert();
+    });
+    savedProfile->setText("读取已保存参数…");
+
+    // ================= Wi-Fi 热点 =================
+    auto *wifi = new QWidget;
+    auto *wl = new QVBoxLayout(wifi);
+    wl->addWidget(mkLabel("无线热点", "title"));
+    wl->addWidget(mkLabel("打开，管理 Wi-Fi 热点", "dim"));
+    auto *wifiCurrent = mkLabel("当前状态：读取中…", "dim");
+    wl->addWidget(wifiCurrent);
+    auto *wifiCard = new QFrame;
+    wifiCard->setObjectName("wifiCard");
+    wifiCard->setMaximumWidth(600);
+    wifiCard->setStyleSheet(QStringLiteral("QFrame#wifiCard { background-color: %1; border: 1px solid %2; border-radius: 12px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
+    auto *wl2 = new QVBoxLayout(wifiCard);
+    wl2->setContentsMargins(16, 16, 16, 16);
+    wl2->setSpacing(12);
+    auto *wifiOn = new QCheckBox("开启 Wi-Fi 热点（应用后生效）");
+    auto *ssidEdit = new QLineEdit;
+    ssidEdit->setAccessibleName(QStringLiteral("热点名称"));
+    ssidEdit->setPlaceholderText("热点名称");
+    auto *pskEdit = new QLineEdit;
+    pskEdit->setAccessibleName(QStringLiteral("热点密码（至少 8 位）"));
+    pskEdit->setPlaceholderText("输入热点密码");
+    pskEdit->setEchoMode(QLineEdit::Password);
+    auto *wifiApply = new QPushButton("应用");
+    wifiApply->setAccessibleName(QStringLiteral("应用热点设置"));
+    wifiApply->setObjectName("primary");
+    wifiApply->setMinimumHeight(40);
+    auto *wifiStatus = mkLabel("", "dim");
+    auto *wf = new QGridLayout;
+    wf->addWidget(mkLabel("热点名称", "dim"), 0, 0);
+    wf->addWidget(ssidEdit, 0, 1);
+    wf->addWidget(mkLabel("热点密码（至少 8 位）", "dim"), 1, 0);
+    wf->addWidget(pskEdit, 1, 1);
+    wl2->addLayout(wf);
+    wl2->addWidget(wifiOn);
+    auto *wifiActRow = new QHBoxLayout;
+    wifiActRow->addWidget(wifiStatus, 1);
+    wifiActRow->addWidget(wifiApply);
+    wl2->addLayout(wifiActRow);
+    wl->addWidget(wifiCard, 0, Qt::AlignLeft);
+    wl->addStretch();
+    stack->addWidget(wifi);
+
+    bool wifiDirty = false;
+    QObject::connect(wifiOn, &QCheckBox::clicked, [&] { wifiDirty = true; });
+    QObject::connect(wifiApply, &QPushButton::clicked, [&] {
+        QJsonObject r;
+        if (wifiOn->isChecked()) {
+            if (ssidEdit->text().isEmpty() || pskEdit->text().size() < 8) {
+                wifiStatus->setText(QStringLiteral("热点名称不能为空；密码至少 8 位。"));
+                wifiStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+                return;
+            }
+            r = callDaemon("hotspot.start", {{"ifname", "wlan0"}, {"ssid", ssidEdit->text()}, {"psk", pskEdit->text()}});
+        } else {
+            r = callDaemon("hotspot.stop");
+        }
+        wifiDirty = !r.value("ok").toBool();
+        wifiStatus->setText(wifiDirty ? QStringLiteral("操作失败：") + r.value("error").toString() : QStringLiteral("已应用到系统"));
+        wifiStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(wifiDirty ? Tok::Error : Tok::Success)));
+    });
+
+    // ================= 键盘 =================
+    auto *kbd = new QWidget;
+    auto *kl = new QVBoxLayout(kbd);
+    kl->addWidget(mkLabel("键盘模式", "title"));
+    kl->addWidget(mkLabel("开关（立即生效）", "sub"));
+    auto *touchpadCb = new ToggleSwitch("启用触摸板");
+    auto *touchpadStatus = mkLabel("", "dim");
+    touchpadStatus->setVisible(false);
+    kl->addWidget(touchpadCb);
+    kl->addWidget(touchpadStatus);
+    auto *btModeCb = new ToggleSwitch("蓝牙键盘模式（Fn+F3）");
+    auto *btModeStatus = mkLabel("", "dim");
+    btModeStatus->setVisible(false);
+    kl->addWidget(btModeCb);
+    kl->addWidget(btModeStatus);
+    kl->addWidget(mkLabel("功能键", "sub"));
+    auto *hotkeyGuardLabel = mkLabel("Fn 键守护：—", "dim");
+    kl->addWidget(hotkeyGuardLabel);
+    const QStringList keys{"显隐玲狐窗口", "Wi-Fi 热点", "蓝牙键盘模式", "虚拟显示器",
+                           "低噪音档", "智能档", "专家档", "触控板开关", "静音（系统键）", "音量−（系统键）", "音量+（系统键）", "快捷键总览"};
+    auto *shortcuts = new QGridLayout;
+    QVector<QLabel *> kbdHdr, kbdKey, kbdFunc, kbdSt;
+    auto kbdLabel = [&](const QString &t, bool dim) {
+        auto *l = mkLabel(t, dim ? "dim" : "");
+        l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        return l;
+    };
+    kbdHdr << kbdLabel("按键", true) << kbdLabel("功能", true) << kbdLabel("状态", true)
+           << kbdLabel("按键", true) << kbdLabel("功能", true) << kbdLabel("状态", true);
+    QList<QLabel *> fnState;
+    for (int i = 0; i < keys.size(); ++i) {
+        kbdKey << kbdLabel(QString("Fn+F%1").arg(i+1), false);
+        kbdFunc << kbdLabel(keys[i], false);
+        auto *st = kbdLabel("—", true);
+        if (i < 8) fnState.append(st);
+        kbdSt << st;
+    }
+    auto applyKbdLayout = [&](bool narrow) {
+        for (auto *l : kbdHdr) shortcuts->removeWidget(l);
+        for (auto *l : kbdKey) shortcuts->removeWidget(l);
+        for (auto *l : kbdFunc) shortcuts->removeWidget(l);
+        for (auto *l : kbdSt) shortcuts->removeWidget(l);
+        for (int i = 0; i < 3; ++i) shortcuts->addWidget(kbdHdr[i], 0, i);
+        if (!narrow) for (int i = 0; i < 3; ++i) shortcuts->addWidget(kbdHdr[i + 3], 0, 3 + i);
+        for (int i = 0; i < keys.size(); ++i) {
+            const int r = narrow ? i + 1 : i % 6 + 1;
+            const int c = narrow ? 0 : 3 * (i / 6);
+            shortcuts->addWidget(kbdKey[i], r, c);
+            shortcuts->addWidget(kbdFunc[i], r, c + 1);
+            shortcuts->addWidget(kbdSt[i], r, c + 2);
+        }
+    };
+    applyKbdLayout(false);
+    kl->addLayout(shortcuts);
+    auto *lastHotkey = mkLabel("最近按下：—", "dim");
+    kl->addWidget(lastHotkey);
+    auto *l14note = mkLabel("L1–L4：Fn 组合可触发（本页只读显示 Fn 状态，不含映射编辑）。", "dim");
+    l14note->setWordWrap(true);
+    l14note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    kl->addWidget(l14note);
+    kl->addStretch();
+    stack->addWidget(kbd);
+    QObject::connect(touchpadCb, &QCheckBox::toggled, [&](bool on) {
+        const QJsonObject r = callDaemon("touchpad.set", {{"enabled", on}});
+        if (!r.value("ok").toBool()) {
+            QSignalBlocker blk(touchpadCb);
+            touchpadCb->setChecked(!on);
+            touchpadStatus->setText(QStringLiteral("触摸板切换失败：") + r.value("error").toString());
+touchpadStatus->setVisible(true);
+            touchpadStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+        } else {
+            touchpadStatus->setText(QStringLiteral("已应用"));
+touchpadStatus->setVisible(true);
+            touchpadStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+        }
+    });
+    QObject::connect(btModeCb, &QCheckBox::toggled, [&](bool on) {
+        const QJsonObject r = callDaemon("btkeyboard.set", {{"enable", on}});
+        if (!r.value("ok").toBool()) {
+            QSignalBlocker blk(btModeCb);
+            btModeCb->setChecked(!on);
+            btModeStatus->setText("蓝牙键盘操作失败：" + r.value("error").toString());
+btModeStatus->setVisible(true);
+            btModeStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+        } else {
+            btModeStatus->setText(QStringLiteral("已应用"));
+btModeStatus->setVisible(true);
+            btModeStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+        }
+    });
+
+    // ================= 虚拟屏幕 =================
+    auto *vdisp = new QWidget;
+    auto *vl = new QVBoxLayout(vdisp);
+    vl->addWidget(mkLabel("虚拟屏幕", "title"));
+    vl->addWidget(mkLabel("虚拟输出", "sub"));
+    auto *vkmsOn = new ToggleSwitch("开启虚拟显示器（立即生效）");
+    auto *vStatus = mkLabel("", "dim");
+    vStatus->setVisible(false);
+    vl->addWidget(vkmsOn);
+    vl->addWidget(vStatus);
+    auto *vdispNote = mkLabel("Linux 下由 vkms 模块提供（/sys/class/drm/cardN-Virtual-1）。", "dim");
+    vdispNote->setWordWrap(true);
+    vdispNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    vl->addWidget(vdispNote);
+    vl->addWidget(mkLabel("串流（Sunshine）", "sub"));
+    auto *sunshineStatus = mkLabel("Sunshine：检测中…");
+    sunshineStatus->setWordWrap(true);
+    vl->addWidget(sunshineStatus);
+    auto *sunshinePath = mkLabel("", "dim");
+    sunshinePath->setWordWrap(true);
+    sunshinePath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    sunshinePath->setVisible(false);
+    vl->addWidget(sunshinePath);
+    auto *ledHdr = mkLabel("指示灯（只表示灯态，不代表对应功能正在使用）", "sub");
+    ledHdr->setWordWrap(true);
+    ledHdr->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    vl->addWidget(ledHdr);
+    auto *led1Cb = new ToggleSwitch("指示灯 1（虚拟显示器指示）");
+    auto *led2Cb = new ToggleSwitch("指示灯 2（蓝牙键盘 / Wi-Fi Direct 指示）");
+    auto *ledStatus = mkLabel("", "dim");
+    ledStatus->setVisible(false);
+    vl->addWidget(led1Cb);
+    vl->addWidget(led2Cb);
+    vl->addWidget(ledStatus);
+    vl->addStretch();
+    stack->addWidget(vdisp);
+    QObject::connect(led1Cb, &QCheckBox::toggled, [&](bool on) {
+        const QJsonObject r = callDaemon("led.set", {{"index", 1}, {"on", on}});
+        if (!r.value("ok").toBool()) {
+            QSignalBlocker blk(led1Cb);
+            led1Cb->setChecked(!on);
+            ledStatus->setText(QStringLiteral("指示灯 1 操作失败：") + r.value("error").toString());
+ledStatus->setVisible(true);
+            ledStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+        } else {
+            ledStatus->setText(QStringLiteral("已应用"));
+ledStatus->setVisible(true);
+            ledStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+        }
+    });
+    QObject::connect(led2Cb, &QCheckBox::toggled, [&](bool on) {
+        const QJsonObject r = callDaemon("led.set", {{"index", 2}, {"on", on}});
+        if (!r.value("ok").toBool()) {
+            QSignalBlocker blk(led2Cb);
+            led2Cb->setChecked(!on);
+            ledStatus->setText(QStringLiteral("指示灯 2 操作失败：") + r.value("error").toString());
+ledStatus->setVisible(true);
+            ledStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+        } else {
+            ledStatus->setText(QStringLiteral("已应用"));
+ledStatus->setVisible(true);
+            ledStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+        }
+    });
+    QObject::connect(vkmsOn, &QCheckBox::toggled, [&](bool on) {
+        const QJsonObject r = callDaemon("vdisplay.set", {{"enable", on}});
+        if (!r.value("ok").toBool()) {
+            QSignalBlocker blk(vkmsOn);
+            vkmsOn->setChecked(!on);
+            vStatus->setText("错误：" + r.value("error").toString());
+vStatus->setVisible(true);
+            vStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+        } else {
+            vStatus->setText(QStringLiteral("已应用"));
+vStatus->setVisible(true);
+            vStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+        }
+    });
+
+    // ================= 设置 =================
+    auto *settings = new QWidget;
+    auto *sl = new QVBoxLayout(settings);
+    sl->addWidget(mkLabel("关于设备", "title"));
+    sl->addWidget(mkLabel("应用信息", "sub"));
+    auto *aboutRow = new QHBoxLayout;
+    auto *logoLabel = new QLabel;
+    logoLabel->setFixedSize(84, 84);
+    logoLabel->setAlignment(Qt::AlignCenter);
+    QString logoPath = QStandardPaths::locate(QStandardPaths::GenericDataLocation, QStringLiteral("linghu/linghu-mark.png"));
+    if (logoPath.isEmpty()) logoPath = QStringLiteral("/run/current-system/sw/share/linghu/linghu-mark.png");
+    QPixmap logoPm(logoPath);
+    if (!logoPm.isNull())
+        logoLabel->setPixmap(logoPm.scaled(84, 84, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    aboutRow->addWidget(logoLabel);
+    auto *aboutText = new QVBoxLayout;
+    aboutText->setSpacing(3);
+    aboutText->addWidget(mkLabel("玲狐（Linghu）v0.1.0", "sub"));
+    auto *aboutInfo = mkLabel(QStringLiteral(
+        "开源社区项目 · 非玲珑（Linglong）官方产品\n"
+        "组件：linghu-qt 0.1.0 · liblinghu 0.1.0 · linghud 0.1.0\n"
+        "许可：MIT + No Capture License 1.1（MITNC-1.1）\n"
+        "源码：Kitsunome · projects/msfox-linghu\n"
+        "linghud socket: ") + socketPath(), "dim");
+    aboutInfo->setWordWrap(true);
+    aboutInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    aboutText->addWidget(aboutInfo);
+    aboutRow->addLayout(aboutText, 1);
+    sl->addLayout(aboutRow);
+    sl->addWidget(mkLabel("设备与系统", "sub"));
+    auto *sysinfoLabel = mkLabel("读取中…", "dim");
+    sysinfoLabel->setWordWrap(true);
+    sysinfoLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    sl->addWidget(sysinfoLabel);
+    sl->addWidget(mkLabel("组件与依赖", "sub"));
+    auto *depsSummary = mkLabel("依赖：读取中…", "dim");
+    sl->addWidget(depsSummary);
+    auto *depsList = new QListWidget;
+    depsList->setAccessibleName(QStringLiteral("依赖列表"));
+    depsList->setWordWrap(true);
+    depsList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    sl->addWidget(depsList, 0);
+    auto *promptTitle = mkLabel("缺失依赖提示词", "sub");
+    auto *promptHint = mkLabel("检测发现缺少以下项目时自动生成；可复制给 AI 或按其中的 NixOS 修复建议操作。", "dim");
+    promptHint->setWordWrap(true);
+    auto *promptEdit = new QPlainTextEdit;
+    promptEdit->setReadOnly(true);
+    promptEdit->setFixedHeight(240);
+    promptEdit->setStyleSheet(QStringLiteral("QPlainTextEdit { font-family: monospace; font-size: 9pt; }"));
+    auto *copyPromptBtn = new QPushButton("复制提示词");
+    auto *promptBox = new QVBoxLayout;
+    promptBox->addWidget(promptTitle);
+    promptBox->addWidget(promptHint);
+    promptBox->addWidget(promptEdit);
+    promptBox->addWidget(copyPromptBtn, 0, Qt::AlignLeft);
+    sl->addLayout(promptBox);
+    promptTitle->setVisible(false);
+    promptHint->setVisible(false);
+    promptEdit->setVisible(false);
+    copyPromptBtn->setVisible(false);
+    QObject::connect(copyPromptBtn, &QPushButton::clicked, [&] {
+        QGuiApplication::clipboard()->setText(promptEdit->toPlainText());
+    });
+    stack->addWidget(settings);
+
+    // ================= 玲狐小姐（本地助手，GPT 设计师会话页规范 2026-12-28） =================
+    auto *assistPage = new QWidget;
+    assistPage->setObjectName(QStringLiteral("assistPage"));
+    auto *asl = new QVBoxLayout(assistPage);
+    asl->setContentsMargins(16, 16, 16, 16);
+    asl->setSpacing(12);
+    // 页头：标题 + 角色 + 新对话
+    auto *assistHead = new QHBoxLayout;
+    assistHead->setSpacing(8);
+    assistHead->addWidget(mkLabel("玲狐小姐", "title"));
+    assistHead->addWidget(new QLabel(QStringLiteral("会话")));
+    auto *assistSessionCombo = new WideCombo;
+    assistSessionCombo->setAccessibleName(QStringLiteral("会话列表"));
+    assistSessionCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    assistSessionCombo->setMinimumContentsLength(6);
+    assistSessionCombo->view()->setTextElideMode(Qt::ElideNone);
+    assistSessionCombo->view()->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    QObject::connect(assistSessionCombo, &QComboBox::currentTextChanged, [assistSessionCombo](const QString &t) { assistSessionCombo->setToolTip(t); });
+    assistHead->addWidget(assistSessionCombo, 1);
+    auto *assistClear = new QPushButton(QStringLiteral("新对话"));
+    assistClear->setAccessibleName(QStringLiteral("开始新对话"));
+    assistHead->addWidget(assistClear);
+    asl->addLayout(assistHead);
+    auto *assistToolRow = new QHBoxLayout;
+    assistToolRow->setSpacing(8);
+    auto *assistModelLabel = new QLabel(QStringLiteral("模型"));
+    assistToolRow->addWidget(assistModelLabel);
+    auto *assistModelCombo = new WideCombo;
+    assistModelCombo->setAccessibleName(QStringLiteral("模型"));
+    assistModelCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    assistModelCombo->setMinimumContentsLength(8);
+    assistModelCombo->setVisible(false);
+    assistModelCombo->view()->setTextElideMode(Qt::ElideNone);
+    assistModelCombo->view()->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    QObject::connect(assistModelCombo, &QComboBox::currentTextChanged, [assistModelCombo](const QString &t) { assistModelCombo->setToolTip(t); });
+    assistToolRow->addWidget(assistModelCombo, 1);
+    auto *assistModelManage = new QPushButton(QStringLiteral("管理模型…"));
+    assistModelManage->setAccessibleName(QStringLiteral("管理模型"));
+    assistModelManage->setVisible(false);
+    assistToolRow->addWidget(assistModelManage);
+    auto *assistModeLabel = new QLabel(QStringLiteral("角色"));
+    assistToolRow->addWidget(assistModeLabel);
+    auto *assistMode = new QComboBox;
+    assistMode->setAccessibleName(QStringLiteral("对话角色"));
+    assistMode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    assistMode->setMinimumContentsLength(6);
+    assistMode->addItems({"自由对话", "翻译助手", "文本续写", "文件解读", "会议纪要", "周报助手", "PC 助手"});
+    assistToolRow->addWidget(assistMode);
+    asl->addLayout(assistToolRow);
+    auto *assistDesc = mkLabel("本地运行（llama.cpp · 127.0.0.1:8080）· 社区项目 Linghu 的 AI 助手，非玲珑官方助手", "dim");
+    assistDesc->setWordWrap(true);
+    assistDesc->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    asl->addWidget(assistDesc);
+
+    // 消息区：欢迎块 / 历史（QScrollArea；整页不再滚动）
+    auto *assistMessageStack = new QStackedWidget;
+    assistMessageStack->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    assistMessageStack->setMinimumHeight(0);
+    auto *assistWelcome = new QWidget;
+    auto *welcomeLay = new QVBoxLayout(assistWelcome);
+    welcomeLay->setContentsMargins(24, 16, 24, 16);
+    welcomeLay->setSpacing(0);
+    welcomeLay->addStretch(45);
+    auto *welcomeLogo = new QLabel;
+    welcomeLogo->setAlignment(Qt::AlignHCenter);
+    welcomeLogo->setPixmap(assistantAvatarPixmap(48, win.devicePixelRatioF()));
+    welcomeLay->addWidget(welcomeLogo);
+    welcomeLay->addSpacing(12);
+    auto *welcomeTitle = new QLabel(QStringLiteral("想从哪件事开始？"));
+    welcomeTitle->setAlignment(Qt::AlignHCenter);
+    {
+        QFont f = welcomeTitle->font();
+        f.setPointSizeF(f.pointSizeF() * 1.2);
+        f.setBold(true);
+        welcomeTitle->setFont(f);
+    }
+    welcomeLay->addWidget(welcomeTitle);
+    welcomeLay->addSpacing(8);
+    auto *welcomeSub = new QLabel(QStringLiteral("直接输入问题，或选一个开头再补充。"));
+    welcomeSub->setAlignment(Qt::AlignHCenter);
+    welcomeSub->setWordWrap(true);
+    welcomeLay->addWidget(welcomeSub);
+    welcomeLay->addSpacing(16);
+    auto *welcomeBtns = new QWidget;
+    auto *welcomeBtnLay = new QHBoxLayout(welcomeBtns);
+    welcomeBtnLay->setContentsMargins(0, 0, 0, 0);
+    welcomeBtnLay->setSpacing(8);
+    auto *welcomeTodo = new QPushButton(QStringLiteral("整理待办"));
+    auto *welcomeErr = new QPushButton(QStringLiteral("解释报错"));
+    welcomeBtnLay->addStretch(1);
+    welcomeBtnLay->addWidget(welcomeTodo);
+    welcomeBtnLay->addWidget(welcomeErr);
+    welcomeBtnLay->addStretch(1);
+    welcomeLay->addWidget(welcomeBtns);
+    welcomeLay->addStretch(55);
+    auto *assistChatPage = new QWidget;
+    auto *chatPageLay = new QVBoxLayout(assistChatPage);
+    chatPageLay->setContentsMargins(0, 0, 0, 0);
+    auto *assistChatScroll = new ChatScroll;
+    assistChatScroll->setAccessibleName(QStringLiteral("对话记录"));
+    assistChatScroll->setFrameShape(QFrame::NoFrame);
+    assistChatScroll->setWidgetResizable(true);
+    assistChatScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *assistChatInner = new QWidget;
+    assistChatInner->setMaximumWidth(760);
+    auto *assistChatLay = new QVBoxLayout(assistChatInner);
+    assistChatLay->setContentsMargins(12, 12, 12, 12);
+    assistChatLay->setSpacing(10);
+    assistChatLay->addStretch(1);
+    assistChatScroll->setWidget(assistChatInner);
+    assistChatScroll->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    chatPageLay->addWidget(assistChatScroll);
+    assistMessageStack->addWidget(assistWelcome);
+    assistMessageStack->addWidget(assistChatPage);
+    assistMessageStack->setCurrentWidget(assistWelcome);
+    asl->addWidget(assistMessageStack, 1);
+
+    // 状态条（输入上方）
+    auto *assistStatusRow = new QHBoxLayout;
+    assistStatusRow->setSpacing(8);
+    auto *assistStatusIcon = new QLabel;
+    assistStatusRow->addWidget(assistStatusIcon);
+    auto *assistStatusLabel = new QLabel(QStringLiteral("正在检查本地助手…"));
+    assistStatusLabel->setAccessibleName(QStringLiteral("本地助手状态"));
+    assistStatusLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    assistStatusLabel->setWordWrap(true);
+    assistStatusRow->addWidget(assistStatusLabel, 1);
+    auto *assistRecheck = new QPushButton(QStringLiteral("重新检查"));
+    assistRecheck->setVisible(false);
+    assistStatusRow->addWidget(assistRecheck);
+    auto *assistStopBtn = new QPushButton(QStringLiteral("停止"));
+    assistStopBtn->setVisible(false);
+    assistStatusRow->addWidget(assistStopBtn);
+    auto *assistLatestBtn = new QPushButton(QStringLiteral("回到最新"));
+    assistLatestBtn->setVisible(false);
+    assistStatusRow->addWidget(assistLatestBtn);
+    auto *assistCopyBtn = new QPushButton(QStringLiteral("复制回复"));
+    assistCopyBtn->setAccessibleName(QStringLiteral("复制最近一条完整回复"));
+    assistCopyBtn->setEnabled(false);
+    assistStatusRow->addWidget(assistCopyBtn);
+    asl->addLayout(assistStatusRow);
+
+    // 输入卡：多行输入 + 快捷键提示 + 发送
+    auto *assistInputCard = new QFrame;
+    assistInputCard->setObjectName(QStringLiteral("assistInputCard"));
+    auto *inputCardLay = new QVBoxLayout(assistInputCard);
+    inputCardLay->setContentsMargins(12, 12, 12, 12);
+    inputCardLay->setSpacing(8);
+    auto *assistInputEdit = new ChatInput;
+    assistInputEdit->setObjectName(QStringLiteral("assistInput"));
+    assistInputEdit->setAccessibleName(QStringLiteral("消息输入"));
+    assistInputEdit->setAccessibleDescription(QStringLiteral("Enter 发送，Shift+Enter 换行"));
+    assistInputEdit->setPlaceholderText(QStringLiteral("输入消息…"));
+    assistInputEdit->setFrameShape(QFrame::NoFrame);
+    assistInputEdit->setTabChangesFocus(true);
+    inputCardLay->addWidget(assistInputEdit);
+    auto *inputFoot = new QHBoxLayout;
+    inputFoot->setSpacing(8);
+    auto *assistHint = new QLabel(QStringLiteral("Enter 发送 · Shift+Enter 换行"));
+    inputFoot->addWidget(assistHint);
+    inputFoot->addStretch(1);
+    auto *assistSend = new QPushButton(QStringLiteral("发送"));
+    assistSend->setObjectName(QStringLiteral("assistSend"));
+    assistSend->setAccessibleName(QStringLiteral("发送消息"));
+    assistSend->setMinimumSize(88, 36);
+    assistSend->setEnabled(false);
+    inputFoot->addWidget(assistSend);
+    inputCardLay->addLayout(inputFoot);
+    asl->addWidget(assistInputCard);
+    contentStack->addWidget(assistPage);
+    // ================= GPU（配置隶属性能配置档，非全局） =================
+    auto *gpuPage = new QWidget;
+    auto *gpl = new QVBoxLayout(gpuPage);
+    gpl->addWidget(mkLabel("核显调校", "title"));
+    auto *gpuIntro = mkLabel("GPU 配置随性能配置档保存；系统模式下不施加。", "dim");
+    gpuIntro->setWordWrap(true);
+    gpuIntro->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    gpl->addWidget(gpuIntro);
+    auto *gpuActiveLabel = mkLabel(QStringLiteral("正在生效：读取中…"), "");
+    {
+        QFont af = gpuActiveLabel->font();
+        af.setBold(true);
+        gpuActiveLabel->setFont(af);
+    }
+    gpl->addWidget(gpuActiveLabel);
+    auto *gpuProfRow = new QHBoxLayout;
+    gpuProfRow->addWidget(mkLabel("配置档", "dim"));
+    auto *gpuProf = new QComboBox;
+    gpuProf->setAccessibleName(QStringLiteral("GPU 配置档"));
+    gpuProf->addItems({"高性能 · 带电", "长续航 · 带电", "低噪音 · 带电",
+                       "高性能 · 离电", "长续航 · 离电", "低噪音 · 离电", "专家（手动）"});
+    const QStringList gpuIds{"perf", "battery", "quiet", "perf_dc", "battery_dc", "quiet_dc", "manual"};
+    gpuProfRow->addWidget(gpuProf, 1);
+    gpl->addLayout(gpuProfRow);
+    auto *gpuStatus = mkLabel("", "dim");
+    gpuStatus->setWordWrap(true);
+    gpuStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    gpl->addWidget(gpuStatus);
+    gpl->addWidget(mkLabel("GPU 性能级别（自动超频/降频）", "sub"));
+    auto *gpuAuto = new QRadioButton("自动（驱动按负载调频）");
+    auto *gpuHigh = new QRadioButton("高性能（强制最高 SCLK 2700 MHz）");
+    auto *gpuLow = new QRadioButton("低功耗（强制最低 SCLK 800 MHz）");
+    gpl->addWidget(gpuAuto);
+    gpl->addWidget(gpuHigh);
+    gpl->addWidget(gpuLow);
+    auto *gpuPlHint = mkLabel("通过 amdgpu power_dpm_force_performance_level 设置；SCLK 最高 2700 MHz（OD 范围 800–2700，不能超出）。", "dim");
+    gpuPlHint->setWordWrap(true);
+    gpuPlHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto *gpuGttRow = new QHBoxLayout;
+    gpuGttRow->addWidget(mkLabel("GTT 共享显存（0 = 不改）", "dim"));
+    auto *gpuGtt = new QSpinBox;
+    gpuGtt->setAccessibleName(QStringLiteral("GTT 共享显存（0=不改）"));
+    gpuGtt->setRange(0, 64);
+    gpuGtt->setSuffix(" GiB");
+    gpuGtt->setSpecialValueText("不改");
+    gpuGttRow->addWidget(gpuGtt);
+    gpuGttRow->addStretch(1);
+    gpl->addLayout(gpuGttRow);
+    auto *gpuUma = mkLabel("", "dim");
+    gpuUma->setWordWrap(true);
+    gpuUma->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    gpl->addWidget(gpuUma);
+    auto *gpuBtnRow = new QHBoxLayout;
+    auto *gpuSave = new QPushButton("保存到配置档");
+    gpuSave->setAccessibleName(QStringLiteral("保存到配置档"));
+    gpuSave->setObjectName("primary");
+    gpuSave->setMinimumHeight(40);
+    auto *gpuApplyBtn = new QPushButton("应用并验证");
+    gpuApplyBtn->setAccessibleName(QStringLiteral("应用并验证"));
+    gpuApplyBtn->setMinimumHeight(40);
+    auto *gpuClear = new QPushButton("清除");
+    gpuClear->setAccessibleName(QStringLiteral("清除 GPU 配置"));
+    gpuClear->setObjectName("danger");
+    gpuClear->setMinimumHeight(40);
+    gpuBtnRow->addWidget(gpuSave);
+    gpuBtnRow->addWidget(gpuApplyBtn);
+    gpuBtnRow->addWidget(gpuClear);
+    gpuBtnRow->addStretch();
+    gpl->addWidget(mkLabel("验证会先保存，约 5 秒", "dim"));
+    gpl->addLayout(gpuBtnRow);
+    auto *gpuVerifyLabel = mkLabel("", "dim");
+    gpuVerifyLabel->setWordWrap(true);
+    gpuVerifyLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    gpl->addWidget(gpuVerifyLabel);
+    auto *gpuAutoApply = new QCheckBox("开机自动应用（需先通过负载验证）");
+    gpl->addWidget(gpuAutoApply);
+    auto *gpuNote = mkLabel("UMA 显存（carve-out）由 BIOS 启动时分配，Linux 运行期不能改；要改需重启进 BIOS：F2 → Advanced → GFX Configuration → iGPU Configuration=UMA_SPECIFIED → UMA Frame buffer Size → F10。", "dim");
+    gpuNote->setWordWrap(true);
+    gpuNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    gpl->addWidget(gpuPlHint);
+    gpl->addWidget(gpuNote);
+    gpl->addStretch();
+    stack->addWidget(gpuPage);
+    bool gpuDirty = false;
+    bool gpuProfileInit = false;
+
+    // 常规侧栏顺序：功能页 → 助手 → 设置（设置永远在最后）
+    stack->removeWidget(settings);
+    stack->addWidget(settings);
+
+    // ================= 首页（无侧栏）：系统状态 + 功能入口 =================
+    auto *homeLay = new QVBoxLayout(homePage);
+    homeLay->setContentsMargins(32, 24, 32, 24);
+    homeLay->setSpacing(16);
+    auto *hBrandRow = new QHBoxLayout;
+    auto *hBrandCol = new QVBoxLayout;
+    hBrandCol->setSpacing(0);
+    hBrandCol->addWidget(mkLabel("玲狐 Linghu", "title"));
+    hBrandCol->addWidget(mkLabel("口袋玲珑", "dim"));
+    hBrandRow->addLayout(hBrandCol);
+    hBrandRow->addStretch(1);
+    auto *homeConn = mkLabel("正在连接…", "dim");
+    hBrandRow->addWidget(homeConn, 0, Qt::AlignRight | Qt::AlignVCenter);
+    homeLay->addLayout(hBrandRow);
+
+    auto *hTop = new QGridLayout;
+    auto *hCard = new QFrame;
+    hCard->setObjectName("homeCard");
+    hCard->setStyleSheet(QStringLiteral("QFrame#homeCard { background-color: %1; color: %2; border: 1px solid %3; border-radius: 12px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::TextPrimary), Tok::qs(Tok::BorderSubtle)));
+    auto *hCardL = new QVBoxLayout(hCard);
+    hCardL->setContentsMargins(20, 16, 20, 16);
+    hCardL->setSpacing(10);
+    hCardL->addWidget(mkLabel("系统状态", "sub"));
+    auto *hMetrics = new QHBoxLayout;
+    hMetrics->setSpacing(24);
+    auto metric = [&](const QString &cap) -> QLabel * {
+        auto *col = new QVBoxLayout;
+        col->setSpacing(2);
+        auto *val = mkLabel("—");
+        val->setStyleSheet("font-size: 15pt; font-weight: 600;");
+        col->addWidget(val);
+        col->addWidget(mkLabel(cap, "dim"));
+        hMetrics->addLayout(col, 1);
+        return val;
+    };
+    auto *homeCpu = metric("CPU 温度");
+    auto *homeGpu = metric("GPU 温度");
+    auto *homePwr = metric("功耗");
+    auto *homeFan = metric("风扇");
+    hCardL->addLayout(hMetrics);
+    auto *hSep = new QFrame;
+    hSep->setFrameShape(QFrame::HLine);
+    hSep->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::BorderSubtle)));
+    hCardL->addWidget(hSep);
+    auto *hModeRow = new QHBoxLayout;
+    hModeRow->addWidget(mkLabel("性能模式", "dim"));
+    hModeRow->addStretch(1);
+    auto *homeMode = mkLabel("—");
+    hModeRow->addWidget(homeMode);
+    hCardL->addLayout(hModeRow);
+    auto *hSupRow = new QHBoxLayout;
+    hSupRow->addWidget(mkLabel("电源状态", "dim"));
+    hSupRow->addStretch(1);
+    auto *homeSupply = mkLabel("—");
+    hSupRow->addWidget(homeSupply);
+    hCardL->addLayout(hSupRow);
+    hTop->addWidget(hCard, 0, 0);
+    auto *deviceArt = new DeviceArt;
+    {
+        QFile f(QStringLiteral("/run/current-system/sw/share/linghu/linglong-outline.svg"));
+        if (f.open(QIODevice::ReadOnly)) deviceArt->svg = f.readAll();
+    }
+    hTop->addWidget(deviceArt, 0, 1);
+    hTop->setColumnStretch(0, 64);
+    hTop->setColumnStretch(1, 36);
+    homeLay->addLayout(hTop);
+
+    homeLay->addWidget(mkLabel("功能入口", "sub"));
+    auto *hGrid = new QGridLayout;
+    hGrid->setSpacing(12);
+    const QStringList hTitles{"性能管理", "核显调校", "无线热点", "键盘模式", "虚拟屏幕", "玲狐小姐", "关于设备"};
+    const QStringList hDescs{"模式与功耗", "性能与显存", "网络共享", "工作模式", "虚拟显示", "本地对话与工具", "设备信息与玲狐版本"};
+    const QStringList hIcons{"perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "about"};
+    std::function<void(int)> navigateToRow;
+    QVector<HomeEntryButton *> homeBtns;
+    for (int i = 0; i < 7; i++) {
+        auto *b = new HomeEntryButton(appIcon(hIcons[i]), hTitles[i], hDescs[i], homePage);
+        QObject::connect(b, &QAbstractButton::clicked, [&, i]() { if (navigateToRow) navigateToRow(i + 1); });
+        homeBtns.append(b);
+        if (i < 6) hGrid->addWidget(b, i / 4, i % 4);
+        else hGrid->addWidget(b, 1, 2, 1, 2);
+    }
+    for (int i = 0; i < 4; i++) hGrid->setColumnStretch(i, 1);
+    auto applyHomeLayout = [&](bool narrow) {
+        for (auto *b : homeBtns) hGrid->removeWidget(b);
+        hTop->removeWidget(hCard);
+        hTop->removeWidget(deviceArt);
+        if (narrow) {
+            hTop->addWidget(hCard, 0, 0);
+            hTop->addWidget(deviceArt, 1, 0);
+            hTop->setColumnStretch(0, 1);
+            hTop->setColumnStretch(1, 0);
+            for (int i = 0; i < homeBtns.size(); i++) {
+                if (i < 6) hGrid->addWidget(homeBtns[i], i / 2, i % 2);
+                else hGrid->addWidget(homeBtns[i], 3, 0, 1, 2);
+            }
+            hGrid->setColumnStretch(0, 1);
+            hGrid->setColumnStretch(1, 1);
+            hGrid->setColumnStretch(2, 0);
+            hGrid->setColumnStretch(3, 0);
+        } else {
+            hTop->addWidget(hCard, 0, 0);
+            hTop->addWidget(deviceArt, 0, 1);
+            hTop->setColumnStretch(0, 64);
+            hTop->setColumnStretch(1, 36);
+            for (int i = 0; i < homeBtns.size(); i++) {
+                if (i < 6) hGrid->addWidget(homeBtns[i], i / 4, i % 4);
+                else hGrid->addWidget(homeBtns[i], 1, 2, 1, 2);
+            }
+            for (int i = 0; i < 4; i++) hGrid->setColumnStretch(i, 1);
+        }
+    };
+    homeLay->addLayout(hGrid);
+    homeLay->addStretch(1);
+
+    // 导航：0=回到首页，1..7=功能页（性能管理/核显调校/无线热点/键盘模式/虚拟屏幕/玲狐小姐/关于设备）
+    std::function<void()> onAssistShow;
+    QVector<QWidget *> pageByRow{nullptr, perf, gpuPage, wifi, kbd, vdisp, assistPage, settings};
+    bool navCollapsed = false;
+    navigateToRow = [&](int row) {
+        if (row <= 0) {
+            shellStack->setCurrentWidget(homeScroll);
+            QSignalBlocker b(nav);
+            nav->setCurrentRow(-1);
+            return;
+        }
+        if (row >= pageByRow.size()) return;
+        shellStack->setCurrentWidget(pageShell);
+        QSignalBlocker b(nav);
+        nav->setCurrentRow(row);
+        if (row == 6) {
+            contentStack->setCurrentWidget(assistPage);
+            if (onAssistShow) onAssistShow();
+        } else {
+            contentStack->setCurrentWidget(scroll);
+            stack->setCurrentWidget(pageByRow[row]);
+            syncStackSize();
+        }
+    };
+    QObject::connect(nav, &QListWidget::currentRowChanged, [&](int row) {
+        if (row == 0) { navigateToRow(0); return; }
+        if (row > 0 && row < pageByRow.size()) {
+            shellStack->setCurrentWidget(pageShell);
+            if (row == 6) {
+                contentStack->setCurrentWidget(assistPage);
+                if (onAssistShow) onAssistShow();
+            } else {
+                contentStack->setCurrentWidget(scroll);
+                stack->setCurrentWidget(pageByRow[row]);
+                syncStackSize();
+            }
+        }
+    });
+    std::function<void(bool)> setNavCollapsed = [&](bool collapsed) {
+        navCollapsed = collapsed;
+        const int w = navCollapsed ? 56 : 200;
+        navPane->setFixedWidth(w);
+        nav->setFixedWidth(w);
+        for (int i = 0; i < nav->count(); i++) {
+            QListWidgetItem *it = nav->item(i);
+            it->setText(navCollapsed ? QString() : it->data(Qt::UserRole + 1).toString());
+            it->setTextAlignment(navCollapsed ? Qt::AlignCenter : (Qt::AlignLeft | Qt::AlignVCenter));
+        }
+        hamburger->setAccessibleName(navCollapsed ? "展开导航栏" : "折叠导航栏");
+    };
+    QObject::connect(hamburger, &QToolButton::clicked, [&] { setNavCollapsed(!navCollapsed); });
+    {
+        auto navLastNarrow = std::make_shared<bool>(win.width() < 900);
+        if (*navLastNarrow) setNavCollapsed(true);
+        auto perfNarrow = std::make_shared<bool>((win.width() - (navCollapsed ? 56 : 200)) < 680);
+        applyPerfLayout(*perfNarrow);
+        auto homeNarrow = std::make_shared<bool>((win.width() - (navCollapsed ? 56 : 200)) < 680);
+        applyHomeLayout(*homeNarrow);
+        auto kbdNarrow = std::make_shared<bool>((win.width() - (navCollapsed ? 56 : 200)) < 680);
+        applyKbdLayout(*kbdNarrow);
+        QTimer *autoNav = new QTimer(&win);
+        QObject::connect(autoNav, &QTimer::timeout, &win, [&, navLastNarrow, perfNarrow, homeNarrow, kbdNarrow] {
+            syncStackSize();
+            const bool narrow = win.width() < 900;
+            if (narrow != *navLastNarrow) {
+                *navLastNarrow = narrow;
+                setNavCollapsed(narrow);
+            }
+            const bool pn = (win.width() - (navCollapsed ? 56 : 200)) < 680;
+            if (pn != *perfNarrow) {
+                *perfNarrow = pn;
+                applyPerfLayout(pn);
+            }
+            if (pn != *homeNarrow) {
+                *homeNarrow = pn;
+                applyHomeLayout(pn);
+            }
+            if (pn != *kbdNarrow) {
+                *kbdNarrow = pn;
+                applyKbdLayout(pn);
+            }
+        });
+        autoNav->start(400);
+    }
+
+    auto assistantBase = [] { return curlBin(); };
+    auto assistantSystemPrompt = [&](const QString &mode) {
+        QString persona;
+        for (const QString &fn : {QStringLiteral("AGENTS.md"), QStringLiteral("SOUL.md"), QStringLiteral("PROFILE.md"), QStringLiteral("MEMORY.md"), QStringLiteral("ENVIRONMENT.md")}) {
+            QFile f(QStringLiteral("/etc/linghu/assistant/") + fn);
+            if (f.open(QIODevice::ReadOnly)) {
+                const QString t = QString::fromUtf8(f.readAll()).trimmed();
+                if (!t.isEmpty()) persona += QStringLiteral("\n\n---\n") + t;
+            }
+        }
+        {
+            QFile uf(QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant/MEMORY.md"));
+            if (uf.open(QIODevice::ReadOnly)) {
+                const QString t = QString::fromUtf8(uf.readAll()).trimmed();
+                if (!t.isEmpty()) persona += QStringLiteral("\n\n---\n用户记忆（~/.local/share/linghu/assistant/MEMORY.md）：\n") + t;
+            }
+        }
+        QDir sd(QStringLiteral("/etc/linghu/skills"));
+        if (sd.exists()) {
+            const QStringList names = sd.entryList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+            if (!names.isEmpty())
+                persona += QStringLiteral("\n\n通用 Linux 技能（/etc/linghu/skills/）：") + names.join(QStringLiteral(", ")) +
+                           QStringLiteral("。");
+        }
+        QDir nsd(QStringLiteral("/etc/linghu/nixos-skills"));
+        if (nsd.exists() && QFile::exists(QStringLiteral("/etc/NIXOS"))) {
+            const QStringList names = nsd.entryList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+            if (!names.isEmpty())
+                persona += QStringLiteral("\n\nNixOS 技能（/etc/linghu/nixos-skills/，本机是 NixOS）：") + names.join(QStringLiteral(", ")) +
+                           QStringLiteral("。涉及 NixOS 操作（构建/清理/恢复/系统配置）时先读对应 SKILL.md 再回答。");
+        }
+        QString p = QStringLiteral("你是「玲狐小姐」，开源项目 Linghu（玲狐）的本地 AI 助手（社区项目，非玲珑/Linglong 官方产品）。"
+                                   "用简洁、可靠的中文回答；不确定就说不确定，不编造设备状态、参数或事实。你可以使用工具（get_current_time、file_read、file_list、file_write、shell_exec、load_skill、device_state）：需要实时、文件或设备信息时先调用工具并依据结果回答；file_write 与 shell_exec 会请用户审批，被拒绝时不要重试；需要技能时先 load_skill 读取正文再照做。调用工具时请直接发起工具调用（function call），不要用文字请求批准或复述参数让人批准——写文件/执行命令的批准由系统弹窗处理。") + persona;
+        if (mode == QStringLiteral("翻译助手"))
+            return p + QStringLiteral(" 任务：翻译用户给出的文本（默认中译英或英译中，保留专有名词与格式）。");
+        if (mode == QStringLiteral("文本续写"))
+            return p + QStringLiteral(" 任务：按用户给的片段与原意续写，保持风格一致，不添加无关解释。");
+        if (mode == QStringLiteral("文件解读"))
+            return p + QStringLiteral(" 任务：解读用户粘贴的文档或代码，给出要点、风险与行动项。");
+        if (mode == QStringLiteral("会议纪要"))
+            return p + QStringLiteral(" 任务：把用户给的记录整理成会议纪要（议题 / 结论 / 待办 / 负责人）。");
+        if (mode == QStringLiteral("周报助手"))
+            return p + QStringLiteral(" 任务：把用户给的流水整理成周报（本周完成 / 进行中 / 风险 / 下周计划）。");
+        if (mode == QStringLiteral("PC 助手")) {
+            QJsonObject st = callDaemon("state.get");
+            return p + QStringLiteral(" 任务：作为设备助手，结合下面的本机快照回答性能/模式/硬件问题，可给出 llctl 控制命令建议（不假装已执行）。"
+                                      "可用 llctl 方法：state.get、sensors.get、mode.set、style.set、profiles.get、profile.set、tdp.get/set、fan.set、led.set、touchpad.get/set、vdisplay.get/set、hotspot.start/stop、btkeyboard.get/set、sunshine.get、sysinfo.get、deps.get、calibrate.start/status/cancel。本机快照：")
+                      + QString::fromUtf8(QJsonDocument(st.value("result").toObject()).toJson(QJsonDocument::Compact));
+        }
+        return p;
+    };
+
+    QJsonArray assistHistory;
+    bool assistBusy = false;
+    bool assistStopRequested = false;
+    QString assistSessionId;
+    QProcess *assistActiveProc = nullptr;
+    int assistState = 0;   // 0 检查中 / 1 就绪 / 2 未就绪 / 3 思考中 / 4 错误
+    QString lastAssistReply;
+    ChatMessageRow *pendingRow = nullptr;
+    QVector<ChatMessageRow *> assistRows;
+    QVector<ToolCard *> assistToolCards;
+    QVector<QLabel *> userAvatarSlots;
+
+    auto stripThink = [](QString s) {
+        s.remove(QRegularExpression(QStringLiteral("(?s)<think>.*?</think>\\s*")));
+        return s.trimmed();
+    };
+    const QPixmap assistantAvatar = assistantAvatarPixmap(36, win.devicePixelRatioF());
+
+    auto userAvatarPixmap = [&](int side) -> QPixmap {
+        QString home;
+        const QString login = currentLogin(&home);
+        const qreal dpr = win.devicePixelRatioF();
+        const AvatarResult ar = resolveAvatar(login, home, QStringLiteral("/var/lib/AccountsService"), qMax(1, int(std::ceil(side * dpr))));
+        if (ar.source == AvatarSource::Mark || ar.source == AvatarSource::Missing)
+            return markAvatarPixmap(side, dpr);
+        return circularPhotoPixmap(ar.image, side, dpr);
+    };
+    auto refreshUserAvatar = [&] {
+        const QPixmap pm = userAvatarPixmap(36);
+        for (QLabel *slot : userAvatarSlots) {
+            if (!slot) continue;
+            if (!pm.isNull()) { slot->setPixmap(pm); slot->setText(QString()); }
+            else slot->setText(QStringLiteral("我"));
+        }
+    };
+
+    auto adjustInputHeight = [&] {
+        QTextDocument *doc = assistInputEdit->document();
+        doc->setTextWidth(qMax(120, assistInputEdit->viewport()->width()));
+        const qreal lineH = qMax<qreal>(1.0, assistInputEdit->fontMetrics().lineSpacing());
+        const qreal docH = doc->size().height();
+        const int lines = qBound(2, int(std::ceil(docH / lineH - 0.01)), 6);
+        const int h = int(std::ceil(lines * lineH)) + 2 * int(std::ceil(doc->documentMargin())) + 6;
+        if (assistInputEdit->height() != h) assistInputEdit->setFixedHeight(h);
+    };
+    auto chatMaxTextWidth = [&] {
+        const int vw = qMin(assistChatScroll->viewport()->width(), 760);
+        const int fontH = qMax(1, assistInputEdit->fontMetrics().height());
+        int w = int(vw * 0.76) - 36 - 10 - 28;
+        w = qMin(w, 42 * fontH);
+        return qMax(140, w);
+    };
+    auto updateSendEnabled = [&] {
+        assistSend->setEnabled(assistState == 1 && !assistBusy && !assistInputEdit->toPlainText().trimmed().isEmpty());
+    };
+    auto setAssistState = [&](int st, const QString &detail) {
+        assistState = st;
+        QString glyph;
+        QString text;
+        QString iconStyle;
+        bool recheck = false;
+        bool bold = false;
+        switch (st) {
+        case 0: glyph = QStringLiteral("status-checking"); text = QStringLiteral("正在检查本地助手…"); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)); break;
+        case 1: glyph = QStringLiteral("status-ok"); text = QStringLiteral("本地助手就绪"); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)); break;
+        case 2: glyph = QStringLiteral("status-unready"); text = QStringLiteral("本地助手未就绪") + (detail.isEmpty() ? QString() : QStringLiteral("：") + detail); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Warning)); recheck = true; break;
+        case 3: glyph = QStringLiteral("status-busy"); text = QStringLiteral("思考中，可先写下一条"); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)); break;
+        case 4: glyph = QStringLiteral("status-error"); text = QStringLiteral("回复失败：") + (detail.isEmpty() ? QStringLiteral("未收到有效回复") : detail); iconStyle = QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)); recheck = true; bold = true; break;
+        default: break;
+        }
+        const QString statusIconPath = glyph.isEmpty() ? QString() : shareFile(QStringLiteral("icons/") + glyph + QStringLiteral(".svg"));
+        if (!statusIconPath.isEmpty()) {
+            assistStatusIcon->setText(QString());
+            assistStatusIcon->setPixmap(svgResourcePixmap(statusIconPath, 16, assistStatusIcon->devicePixelRatioF()));
+            assistStatusIcon->setStyleSheet(QString());
+        } else {
+            assistStatusIcon->setText(glyph);
+            assistStatusIcon->setStyleSheet(iconStyle);
+        }
+        assistStatusLabel->setText(text);
+        assistStatusLabel->setStyleSheet(bold ? QStringLiteral("font-weight: 700;") : QString());
+        assistRecheck->setVisible(recheck);
+        assistMode->setEnabled(st != 3);
+        assistClear->setEnabled(st != 3);
+        assistModelCombo->setEnabled(st != 3);
+        assistStopBtn->setVisible(st == 3);
+        updateSendEnabled();
+    };
+    auto addChatRow = [&](bool mine, const QString &text) -> ChatMessageRow * {
+        const QPixmap av = mine ? userAvatarPixmap(36) : assistantAvatar;
+        auto *row = new ChatMessageRow(mine, mine ? QStringLiteral("我") : QStringLiteral("玲狐小姐"), text, av, assistChatInner);
+        if (mine) userAvatarSlots.append(row->avatarLabel);
+        row->setMaxTextWidth(chatMaxTextWidth());
+        assistChatLay->insertWidget(qMax(0, assistChatLay->count() - 1), row);
+        assistRows.append(row);
+        return row;
+    };
+    auto addToolCard = [&](const QString &name, const QString &args) -> ToolCard * {
+        auto *card = new ToolCard(name, args, assistChatInner);
+        assistChatLay->insertWidget(qMax(0, assistChatLay->count() - 1), card);
+        assistToolCards.append(card);
+        return card;
+    };
+    auto removeRow = [&](ChatMessageRow *row) {
+        if (!row) return;
+        assistChatLay->removeWidget(row);
+        const int i = userAvatarSlots.indexOf(row->avatarLabel);
+        if (i >= 0) userAvatarSlots.removeAt(i);
+        assistRows.removeAll(row);
+        row->deleteLater();
+    };
+    auto scrollToLatest = [&] {
+        QScrollBar *sb = assistChatScroll->verticalScrollBar();
+        QTimer::singleShot(0, assistChatScroll, [sb] { sb->setValue(sb->maximum()); });
+    };
+    auto summarizeForContext = [&](const QJsonArray &dropped) -> QString {
+        QStringList lines;
+        for (const QJsonValue &v : dropped) {
+            const QJsonObject m = v.toObject();
+            const QString r = m.value(QStringLiteral("role")).toString();
+            const QString c = m.value(QStringLiteral("content")).toString().left(4000);
+            if (!c.isEmpty()) lines << QStringLiteral("[%1] %2").arg(r, c);
+        }
+        const QString joined = lines.join(QLatin1Char('\n')).left(24000);
+        const QString mid = assistModelCombo->currentData().toString();
+        QJsonObject body{{QStringLiteral("model"), mid.isEmpty() ? QStringLiteral("linghu-assistant") : mid},
+                         {QStringLiteral("messages"), QJsonArray{
+                             QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), QStringLiteral("你是一个对话摘要器。把以下对话历史压缩成简洁要点，保留关键事实、决定、待办、用户偏好与设备状态。只输出摘要（不超过 400 字）。")}},
+                             QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), joined}}}},
+                         {QStringLiteral("max_tokens"), 600},
+                         {QStringLiteral("temperature"), 0.8},
+                         {QStringLiteral("stream"), false}};
+        QProcess sp;
+        sp.start(assistantBase(), QStringList{"-sS", "-m", "120", "-H", "Content-Type: application/json", "--data-binary", "@-", "http://127.0.0.1:8080/v1/chat/completions"});
+        if (!sp.waitForStarted(2000)) return QString();
+        sp.write(QJsonDocument(body).toJson(QJsonDocument::Compact));
+        sp.closeWriteChannel();
+        if (!sp.waitForFinished(120000)) { sp.kill(); return QString(); }
+        const QJsonObject r = QJsonDocument::fromJson(sp.readAllStandardOutput()).object();
+        const QJsonObject msg = r.value(QStringLiteral("choices")).toArray().at(0).toObject().value(QStringLiteral("message")).toObject();
+        QString c = msg.value(QStringLiteral("content")).toString();
+        if (c.trimmed().isEmpty()) c = msg.value(QStringLiteral("reasoning_content")).toString();
+        return stripThink(c).trimmed().left(4000);
+    };
+
+    auto clearAssistRows = [&] {
+        for (ChatMessageRow *r : assistRows) {
+            assistChatLay->removeWidget(r);
+            r->deleteLater();
+        }
+        assistRows.clear();
+        for (ToolCard *t : assistToolCards) {
+            assistChatLay->removeWidget(t);
+            t->deleteLater();
+        }
+        assistToolCards.clear();
+        userAvatarSlots.clear();
+        pendingRow = nullptr;
+    };
+
+    auto refreshSessionCombo = [&] {
+        const QSignalBlocker b(assistSessionCombo);
+        assistSessionCombo->clear();
+        assistSessionCombo->addItem(QStringLiteral("＋ 新建会话"), QStringLiteral("__new__"));
+        const QDir dir(assistantSessionsDir());
+        const QStringList files = dir.entryList(QStringList{QStringLiteral("*.json")}, QDir::Files, QDir::Time);
+        int cur = 0;
+        for (const QString &fn : files) {
+            const QString id = fn.left(fn.length() - 5);
+            QString title;
+            QFile f(dir.absoluteFilePath(fn));
+            if (f.open(QIODevice::ReadOnly)) {
+                const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+                title = o.value(QStringLiteral("title")).toString();
+                const QString derivedTitle = assistantSessionTitle(o.value(QStringLiteral("history")).toArray());
+                if (title.isEmpty() || derivedTitle.size() > title.size()) title = derivedTitle;
+            }
+            if (title.isEmpty()) title = QStringLiteral("会话");
+            assistSessionCombo->addItem(title, id);
+            assistSessionCombo->setItemData(assistSessionCombo->count() - 1, title, Qt::ToolTipRole);
+            if (id == assistSessionId) cur = assistSessionCombo->count() - 1;
+        }
+        assistSessionCombo->setCurrentIndex(cur);
+        {
+            const int w = assistSessionCombo->view()->sizeHintForColumn(0);
+            assistSessionCombo->view()->setMinimumWidth(w > 0 ? qMin(w + 32, 680) : 0);
+        }
+    };
+
+    auto saveSession = [&] {
+        if (assistSessionId.isEmpty())
+            assistSessionId = QString::number(QDateTime::currentMSecsSinceEpoch());
+        QJsonObject o{{QStringLiteral("version"), 1},
+                      {QStringLiteral("history"), assistHistory},
+                      {QStringLiteral("model"), assistModelCombo->currentData().toString()},
+                      {QStringLiteral("role"), assistMode->currentText()},
+                      {QStringLiteral("title"), assistantSessionTitle(assistHistory)}};
+        QFile f(assistantSessionsDir() + QLatin1Char('/') + assistSessionId + QStringLiteral(".json"));
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+            f.close();
+        }
+        QFile cf(QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant/current-session"));
+        if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            cf.write(assistSessionId.toUtf8());
+            cf.close();
+        }
+        refreshSessionCombo();
+    };
+
+    auto applySessionObject = [&](const QJsonObject &o) {
+        const QJsonArray h = o.value(QStringLiteral("history")).toArray();
+        const QString role = o.value(QStringLiteral("role")).toString();
+        const QString model = o.value(QStringLiteral("model")).toString();
+        if (!role.isEmpty()) {
+            const QSignalBlocker b(assistMode);
+            const int ri = assistMode->findText(role);
+            if (ri >= 0) assistMode->setCurrentIndex(ri);
+        }
+        if (!model.isEmpty()) {
+            const int mi = assistModelCombo->findData(model);
+            if (mi >= 0) assistModelCombo->setCurrentIndex(mi);
+            assistModelArg = model;
+        }
+        assistHistory = h;
+        lastAssistReply.clear();
+        for (const QJsonValue &v : h) {
+            const QJsonObject m = v.toObject();
+            const QString r = m.value(QStringLiteral("role")).toString();
+            const QString c = m.value(QStringLiteral("content")).toString();
+            if (r == QStringLiteral("user") && !c.isEmpty()) addChatRow(true, c);
+            else if (r == QStringLiteral("assistant") && !c.isEmpty() && !m.contains(QStringLiteral("tool_calls"))) addChatRow(false, c);
+        }
+        for (int i = h.size() - 1; i >= 0; --i) {
+            const QJsonObject m = h.at(i).toObject();
+            if (m.value(QStringLiteral("role")).toString() == QStringLiteral("assistant")
+                && !m.value(QStringLiteral("content")).toString().isEmpty()
+                && !m.contains(QStringLiteral("tool_calls"))) {
+                lastAssistReply = m.value(QStringLiteral("content")).toString();
+                break;
+            }
+        }
+        assistCopyBtn->setEnabled(!lastAssistReply.isEmpty());
+        assistMessageStack->setCurrentWidget(h.isEmpty() ? assistWelcome : assistChatPage);
+    };
+
+    auto loadSession = [&] {
+        QString id;
+        QFile cf(QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant/current-session"));
+        if (cf.open(QIODevice::ReadOnly)) id = QString::fromUtf8(cf.readAll()).trimmed();
+        if (id.isEmpty()) {
+            QFile old(assistantSessionFile());
+            if (old.open(QIODevice::ReadOnly)) {
+                id = QString::number(QDateTime::currentMSecsSinceEpoch());
+                QFile nf(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
+                if (nf.open(QIODevice::WriteOnly | QIODevice::Truncate)) { nf.write(old.readAll()); nf.close(); }
+            }
+        }
+        if (id.isEmpty()) id = QString::number(QDateTime::currentMSecsSinceEpoch());
+        assistSessionId = id;
+        QFile f(assistantSessionsDir() + QLatin1Char('/') + assistSessionId + QStringLiteral(".json"));
+        if (f.open(QIODevice::ReadOnly)) {
+            const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+            applySessionObject(o);
+        }
+        refreshSessionCombo();
+    };
+
+    auto newSession = [&] {
+        if (assistState == 3) return;
+        if (!assistHistory.isEmpty() || !assistRows.isEmpty()) saveSession();
+        clearAssistRows();
+        assistHistory = QJsonArray();
+        lastAssistReply.clear();
+        assistCopyBtn->setEnabled(false);
+        assistSessionId = QString::number(QDateTime::currentMSecsSinceEpoch());
+        QFile cf(QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant/current-session"));
+        if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) cf.write(assistSessionId.toUtf8());
+        assistInputEdit->clear();
+        assistMessageStack->setCurrentWidget(assistWelcome);
+        refreshSessionCombo();
+        assistInputEdit->setFocus();
+    };
+
+    auto switchSession = [&](const QString &id) {
+        if (assistState == 3 || id.isEmpty() || id == assistSessionId) return;
+        saveSession();
+        QFile f(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
+        if (!f.open(QIODevice::ReadOnly)) { refreshSessionCombo(); return; }
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        clearAssistRows();
+        assistHistory = QJsonArray();
+        lastAssistReply.clear();
+        assistCopyBtn->setEnabled(false);
+        assistSessionId = id;
+        applySessionObject(o);
+        refreshSessionCombo();
+        QFile cf(QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant/current-session"));
+        if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) cf.write(assistSessionId.toUtf8());
+    };
+
+    auto updateWelcome = [&] {
+        const QString m = assistMode->currentText();
+        const bool free = (m == QStringLiteral("自由对话"));
+        if (free) {
+            welcomeTitle->setText(QStringLiteral("想从哪件事开始？"));
+            welcomeSub->setText(QStringLiteral("直接输入问题，或选一个开头再补充。"));
+        } else {
+            welcomeTitle->setText(QStringLiteral("当前角色：%1").arg(m));
+            welcomeSub->setText(QStringLiteral("在下方输入要处理的内容。"));
+        }
+        welcomeBtns->setVisible(free);
+    };
+
+    auto performTool = [&](const QString &name, const QJsonObject &args) -> QString {
+        auto errJson = [](const QString &e) {
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), e}}).toJson(QJsonDocument::Compact);
+        };
+        auto okJson = [](const QJsonValue &v) {
+            return QJsonDocument(QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("result"), v}}).toJson(QJsonDocument::Compact);
+        };
+        auto approve = [&](const QString &what) -> bool {
+            if (toolApprovalMode == 1) return true;
+            if (toolApprovalMode == 2) return false;
+            const auto ans = QMessageBox::question(&win, QStringLiteral("工具调用审批"),
+                QStringLiteral("玲狐小姐想执行：\n\n%1\n\n允许这一次吗？").arg(what.left(1500)),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            return ans == QMessageBox::Yes;
+        };
+        if (name == QStringLiteral("get_current_time")) {
+            const QDateTime now = QDateTime::currentDateTime();
+            return okJson(now.toString(Qt::ISODateWithMs) + QStringLiteral(" (") + now.timeZoneAbbreviation() + QLatin1Char(')'));
+        }
+        if (name == QStringLiteral("device_state")) {
+            return okJson(callDaemon(QStringLiteral("state.get")));
+        }
+        if (name == QStringLiteral("file_read")) {
+            const QString path = expandUserPath(args.value(QStringLiteral("path")).toString());
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly)) return errJson(QStringLiteral("无法打开 ") + path + QStringLiteral("：") + f.errorString());
+            const QString all = QString::fromUtf8(f.readAll());
+            const QStringList lines = all.split(QLatin1Char('\n'));
+            const int off = qMax(1, args.value(QStringLiteral("offset")).toInt(1));
+            const int lim = qBound(1, args.value(QStringLiteral("limit")).toInt(200), 400);
+            QStringList part;
+            for (int i = off - 1; i < lines.size() && i < off - 1 + lim; ++i)
+                part << QStringLiteral("%1: %2").arg(i + 1).arg(lines.at(i));
+            return okJson(QJsonObject{{QStringLiteral("path"), path},
+                                      {QStringLiteral("total_lines"), lines.size()},
+                                      {QStringLiteral("text"), part.join(QLatin1Char('\n')).left(60000)}});
+        }
+        if (name == QStringLiteral("file_list")) {
+            const QString path = expandUserPath(args.value(QStringLiteral("path")).toString());
+            QDir dir(path);
+            if (!dir.exists()) return errJson(QStringLiteral("目录不存在：") + path);
+            QStringList out;
+            const QFileInfoList list = dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name);
+            for (const QFileInfo &fi : list.mid(0, 200))
+                out << QStringLiteral("%1 %2 %3").arg(fi.isDir() ? QStringLiteral("d") : QStringLiteral("-")).arg(fi.size()).arg(fi.fileName());
+            return okJson(QJsonObject{{QStringLiteral("path"), path},
+                                      {QStringLiteral("entries"), out.join(QLatin1Char('\n')).left(20000)}});
+        }
+        if (name == QStringLiteral("file_write")) {
+            const QString path = expandUserPath(args.value(QStringLiteral("path")).toString());
+            const QString content = args.value(QStringLiteral("content")).toString();
+            if (!approve(QStringLiteral("file_write：写入 %1（%2 字节）").arg(path).arg(content.toUtf8().size())))
+                return errJson(QStringLiteral("用户拒绝了这次工具调用（user denied）"));
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return errJson(QStringLiteral("无法写入 ") + path + QStringLiteral("：") + f.errorString());
+            const qint64 n = f.write(content.toUtf8());
+            f.close();
+            return okJson(QJsonObject{{QStringLiteral("path"), path}, {QStringLiteral("bytes"), n}});
+        }
+        if (name == QStringLiteral("shell_exec")) {
+            const QString cmd = args.value(QStringLiteral("command")).toString();
+            if (cmd.trimmed().isEmpty()) return errJson(QStringLiteral("command 为空"));
+            if (!approve(QStringLiteral("shell_exec：\n%1").arg(cmd.left(1200))))
+                return errJson(QStringLiteral("用户拒绝了这次工具调用（user denied）"));
+            const int timeout = qBound(500, args.value(QStringLiteral("timeout_ms")).toInt(10000), 30000);
+            QProcess sp;
+            sp.setProcessChannelMode(QProcess::MergedChannels);
+            sp.start(bashBin(), {QStringLiteral("-lc"), cmd});
+            if (!sp.waitForStarted(2000)) return errJson(QStringLiteral("无法启动 bash"));
+            if (!sp.waitForFinished(timeout)) {
+                sp.kill();
+                sp.waitForFinished(1000);
+                const QString out = QString::fromUtf8(sp.readAll()).left(4000);
+                return errJson(QStringLiteral("超时（%1 ms），已终止。输出：%2").arg(timeout).arg(out));
+            }
+            const QString out = QString::fromUtf8(sp.readAll()).left(4000);
+            return okJson(QJsonObject{{QStringLiteral("exit_code"), sp.exitCode()}, {QStringLiteral("output"), out}});
+        }
+        if (name == QStringLiteral("load_skill")) {
+            const QString nm = args.value(QStringLiteral("name")).toString();
+            if (nm.contains(QLatin1Char('/')) || nm.contains(QStringLiteral("..")))
+                return errJson(QStringLiteral("技能名不合法"));
+            const QStringList roots = {QStringLiteral("/etc/linghu/skills"),
+                                       QStringLiteral("/etc/linghu/nixos-skills"),
+                                       QDir::homePath() + QStringLiteral("/.local/share/linghu/skills")};
+            if (!nm.isEmpty()) {
+                for (const QString &r : roots) {
+                    const QStringList cands = {r + QLatin1Char('/') + nm,
+                                               r + QLatin1Char('/') + nm + QStringLiteral(".md"),
+                                               r + QLatin1Char('/') + nm + QStringLiteral("/SKILL.md"),
+                                               r + QLatin1Char('/') + nm + QStringLiteral("/skill.md")};
+                    for (const QString &p : cands) {
+                        QFile f(p);
+                        if (f.open(QIODevice::ReadOnly))
+                            return okJson(QStringLiteral("<skill name=\"%1\" path=\"%2\">\n%3\n</skill>").arg(nm, p, QString::fromUtf8(f.readAll()).left(12000)));
+                    }
+                }
+            }
+            QStringList avail;
+            for (const QString &r : roots) {
+                QDir d(r);
+                if (!d.exists()) continue;
+                const QStringList ents = d.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name);
+                for (const QString &e : ents) {
+                    QString label = e;
+                    if (label.endsWith(QStringLiteral(".md"))) label.chop(3);
+                    if (label == QStringLiteral("README")) continue;
+                    avail << label;
+                }
+            }
+            return errJson((nm.isEmpty() ? QStringLiteral("需要 name 参数。") : QStringLiteral("找不到技能 ") + nm + QStringLiteral("。")) + QStringLiteral(" 可用技能：") + avail.join(QStringLiteral(", ")));
+        }
+        if (name == QStringLiteral("memory_note")) {
+            const QString t = args.value(QStringLiteral("text")).toString().trimmed();
+            if (t.isEmpty()) return errJson(QStringLiteral("text 为空"));
+            const QString dir = QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant");
+            QDir().mkpath(dir);
+            QFile f(dir + QStringLiteral("/MEMORY.md"));
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Append)) return errJson(QStringLiteral("无法写入 MEMORY.md：") + f.errorString());
+            QString one = t; one.replace(QLatin1Char('\n'), QLatin1Char(' '));
+            const QString line = QStringLiteral("- ") + QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")) + QLatin1Char(' ') + one.left(1000) + QLatin1Char('\n');
+            f.write(line.toUtf8());
+            f.close();
+            return okJson(QJsonObject{{QStringLiteral("saved"), line.trimmed()}, {QStringLiteral("path"), f.fileName()}});
+        }
+        if (name == QStringLiteral("memory_search")) {
+            const QString q = args.value(QStringLiteral("query")).toString().trimmed();
+            QFile f(QDir::homePath() + QStringLiteral("/.local/share/linghu/assistant/MEMORY.md"));
+            if (!f.open(QIODevice::ReadOnly)) return okJson(QJsonObject{{QStringLiteral("matches"), QString()}});
+            const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+            QStringList hits;
+            for (const QString &l : lines) if (q.isEmpty() || l.contains(q, Qt::CaseInsensitive)) hits << l;
+            return okJson(QJsonObject{{QStringLiteral("matches"), hits.mid(0, 50).join(QLatin1Char('\n')).left(8000)}});
+        }
+        return errJson(QStringLiteral("未知工具：") + name);
+    };
+
+    auto sendAssistant = [&] {
+        if (assistBusy || assistState != 1) return;
+        const QString text = assistInputEdit->toPlainText();
+        if (text.trimmed().isEmpty()) return;
+        const QString mode = assistMode->currentText();
+        addChatRow(true, text);
+        assistMessageStack->setCurrentWidget(assistChatPage);
+        assistInputEdit->clear();
+        adjustInputHeight();
+        assistBusy = true;
+        assistStopRequested = false;
+        setAssistState(3, QString());
+        const QString modelId = assistModelCombo->currentData().toString();
+        const QJsonArray toolDefs = assistantToolsSchema();
+        auto conversation = std::make_shared<QJsonArray>();
+        conversation->append(QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), assistantSystemPrompt(mode)}});
+        for (const QJsonValue &v : assistHistory) conversation->append(v);
+        conversation->append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), text}});
+
+        {
+            auto estTokens = [](const QJsonArray &arr) {
+                int t = 0;
+                for (int i = 1; i < arr.size(); ++i) {
+                    const QJsonObject m = arr.at(i).toObject();
+                    const QString c = m.value(QStringLiteral("content")).toString();
+                    t += int(c.length() / 3) + 8;
+                    if (m.contains(QStringLiteral("tool_calls"))) t += 32;
+                }
+                return t;
+            };
+            const int est = estTokens(*conversation);
+            if (est > assistContextBudget && conversation->size() > 5) {
+                const QJsonArray old = *conversation;
+                const int keepFrom = qMax(1, old.size() - 4);
+                QJsonArray dropped;
+                for (int i = 1; i < keepFrom; ++i) dropped.append(old.at(i));
+                if (!dropped.isEmpty()) {
+                    const QString sum = summarizeForContext(dropped);
+                    QJsonArray neu;
+                    neu.append(old.at(0));
+                    if (!sum.isEmpty())
+                        neu.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), QStringLiteral("[此前对话摘要] ") + sum}});
+                    for (int i = keepFrom; i < old.size(); ++i) neu.append(old.at(i));
+                    *conversation = neu;
+                    addChatRow(false, sum.isEmpty()
+                        ? QStringLiteral("上下文已压缩：丢弃前 %1 条消息（摘要失败）").arg(dropped.size())
+                        : QStringLiteral("上下文已压缩：前 %1 条 → 摘要 %2 字（预算 %3 tokens，估算 %4）").arg(dropped.size()).arg(sum.length()).arg(assistContextBudget).arg(est));
+                }
+            }
+        }
+
+        pendingRow = addChatRow(false, QStringLiteral("正在思考…"));
+        scrollToLatest();
+        auto failNow = [&, text](const QString &reason) {
+            if (pendingRow) { removeRow(pendingRow); pendingRow = nullptr; }
+            if (assistInputEdit->toPlainText().trimmed().isEmpty()) assistInputEdit->setPlainText(text);
+            assistBusy = false;
+            setAssistState(4, reason);
+        };
+
+        auto rr = std::make_shared<std::function<void(int)>>();
+        *rr = [&, conversation, toolDefs, modelId, rr, failNow](int depth) {
+            struct RS {
+                QByteArray buf;
+                QString think;
+                QString content;
+                bool sawSse = false;
+                bool started = false;
+                int promptTokens = -1;
+                int completionTokens = -1;
+                QString finish;
+                QMap<int, QJsonObject> tcs;
+            };
+            auto rs = std::make_shared<RS>();
+            auto *p = new QProcess(&win);
+            assistActiveProc = p;
+            QJsonObject body{{QStringLiteral("model"), modelId.isEmpty() ? QStringLiteral("linghu-assistant") : modelId},
+                             {QStringLiteral("messages"), *conversation},
+                             {QStringLiteral("max_tokens"), 512},
+                             {QStringLiteral("stream"), true},
+                             {QStringLiteral("stream_options"), QJsonObject{{QStringLiteral("include_usage"), true}}},
+                             {QStringLiteral("tools"), toolDefs},
+                             {QStringLiteral("tool_choice"), QStringLiteral("auto")},
+                             {QStringLiteral("chat_template_kwargs"), QJsonObject{{QStringLiteral("enable_thinking"), true}}}};
+            const QByteArray payload = QJsonDocument(body).toJson(QJsonDocument::Compact);
+            QStringList args{"-sS", "-N", "-m", "300", "-H", "Content-Type: application/json", "--data-binary", "@-",
+                             "http://127.0.0.1:8080/v1/chat/completions"};
+            QObject::connect(p, &QProcess::readyReadStandardOutput, [&, p, rs]() {
+                rs->buf += p->readAllStandardOutput();
+                for (;;) {
+                    const int nl = rs->buf.indexOf('\n');
+                    if (nl < 0) break;
+                    const QByteArray line = rs->buf.left(nl);
+                    rs->buf.remove(0, nl + 1);
+                    const QByteArray raw = line.trimmed();
+                    if (!raw.startsWith("data:")) continue;
+                    const QByteArray data = raw.mid(5).trimmed();
+                    if (data == "[DONE]") continue;
+                    const QJsonObject chunk = QJsonDocument::fromJson(data).object();
+                    const QJsonObject usage = chunk.value(QStringLiteral("usage")).toObject();
+                    if (!usage.isEmpty()) {
+                        rs->promptTokens = usage.value(QStringLiteral("prompt_tokens")).toInt(-1);
+                        rs->completionTokens = usage.value(QStringLiteral("completion_tokens")).toInt(-1);
+                    }
+                    const QJsonArray choices = chunk.value(QStringLiteral("choices")).toArray();
+                    if (choices.isEmpty()) continue;
+                    rs->sawSse = true;
+                    const QJsonObject c0 = choices.at(0).toObject();
+                    const QJsonObject delta = c0.value(QStringLiteral("delta")).toObject();
+                    const QString rc = delta.value(QStringLiteral("reasoning_content")).toString();
+                    const QString cc = delta.value(QStringLiteral("content")).toString();
+                    const QString fr = c0.value(QStringLiteral("finish_reason")).toString();
+                    if (!fr.isEmpty()) rs->finish = fr;
+                    const QJsonArray dtc = delta.value(QStringLiteral("tool_calls")).toArray();
+                    for (const QJsonValue &tv : dtc) {
+                        const QJsonObject t = tv.toObject();
+                        const int ix = t.value(QStringLiteral("index")).toInt(0);
+                        QJsonObject cur = rs->tcs.value(ix);
+                        const QString tid = t.value(QStringLiteral("id")).toString();
+                        if (!tid.isEmpty()) cur.insert(QStringLiteral("id"), tid);
+                        const QJsonObject fn = t.value(QStringLiteral("function")).toObject();
+                        const QString fname = fn.value(QStringLiteral("name")).toString();
+                        if (!fname.isEmpty()) cur.insert(QStringLiteral("name"), cur.value(QStringLiteral("name")).toString() + fname);
+                        const QString fargs = fn.value(QStringLiteral("arguments")).toString();
+                        if (!fargs.isEmpty()) cur.insert(QStringLiteral("arguments"), cur.value(QStringLiteral("arguments")).toString() + fargs);
+                        rs->tcs.insert(ix, cur);
+                    }
+                    if (!pendingRow) continue;
+                    if (!rc.isEmpty()) {
+                        rs->think += rc;
+                        if (!rs->started) { rs->started = true; pendingRow->setText(QString()); }
+                        pendingRow->appendThink(rc);
+                    }
+                    if (!cc.isEmpty()) {
+                        rs->content += cc;
+                        if (!rs->started) { rs->started = true; pendingRow->setText(QString()); }
+                        pendingRow->appendText(cc);
+                    }
+                }
+            });
+            QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                             [&, p, rs, depth, conversation, toolDefs, modelId, rr, failNow](int code, QProcess::ExitStatus status) {
+                const QByteArray rest = p->readAllStandardOutput();
+                const QString err = QString::fromUtf8(p->readAllStandardError()).trimmed();
+                p->deleteLater();
+                assistActiveProc = nullptr;
+                const bool stopped = assistStopRequested;
+                assistStopRequested = false;
+                if (stopped) {
+                    assistBusy = false;
+                    const QString got = stripThink(rs->content).trimmed();
+                    const QString th = rs->think.trimmed();
+                    if (!pendingRow && !got.isEmpty()) pendingRow = addChatRow(false, got);
+                    if (pendingRow) {
+                        if (got.isEmpty() && th.isEmpty()) removeRow(pendingRow);
+                        else {
+                            pendingRow->setText(got.isEmpty() ? QStringLiteral("（已停止，未生成正文）") : got);
+                            pendingRow->setMeta(QStringLiteral("已停止 · 回复中断"));
+                        }
+                        pendingRow = nullptr;
+                    }
+                    setAssistState(1, QString());
+                    scrollToLatest();
+                    return;
+                }
+                if (code != 0 || status != QProcess::NormalExit) {
+                    failNow(err.isEmpty() ? QStringLiteral("curl 失败") : err.left(200));
+                    return;
+                }
+                QString content = stripThink(rs->content).trimmed();
+                const QString think = rs->think.trimmed();
+                QJsonArray toolCalls;
+                if (rs->sawSse || rs->started || !rs->tcs.isEmpty()) {
+                    for (auto it = rs->tcs.constBegin(); it != rs->tcs.constEnd(); ++it) {
+                        QJsonObject t = it.value();
+                        QString id = t.value(QStringLiteral("id")).toString();
+                        if (id.isEmpty()) id = QStringLiteral("call_%1_%2").arg(depth).arg(it.key());
+                        toolCalls.append(QJsonObject{{QStringLiteral("id"), id},
+                                                     {QStringLiteral("type"), QStringLiteral("function")},
+                                                     {QStringLiteral("function"), QJsonObject{{QStringLiteral("name"), t.value(QStringLiteral("name")).toString()},
+                                                                                              {QStringLiteral("arguments"), t.value(QStringLiteral("arguments")).toString()}}}});
+                    }
+                } else {
+                    const QByteArray all = rs->buf.isEmpty() ? rest : rs->buf + rest;
+                    const QJsonObject r = QJsonDocument::fromJson(all).object();
+                    const QJsonObject msgObj = r.value(QStringLiteral("choices")).toArray().at(0).toObject()
+                        .value(QStringLiteral("message")).toObject();
+                    content = stripThink(msgObj.value(QStringLiteral("content")).toString());
+                    toolCalls = msgObj.value(QStringLiteral("tool_calls")).toArray();
+                    rs->promptTokens = r.value(QStringLiteral("usage")).toObject().value(QStringLiteral("prompt_tokens")).toInt(-1);
+                    rs->completionTokens = r.value(QStringLiteral("usage")).toObject().value(QStringLiteral("completion_tokens")).toInt(-1);
+                }
+                if (toolCalls.isEmpty() && rs->content.contains(QStringLiteral("<tool_call>"))) {
+                    static const QRegularExpression callRe(QStringLiteral("<tool_call>\\s*<function=([A-Za-z0-9_]+)>([\\s\\S]*?)</function>\\s*</tool_call>"));
+                    static const QRegularExpression paramRe(QStringLiteral("<parameter=([A-Za-z0-9_]+)>\\s*([\\s\\S]*?)\\s*</parameter>"));
+                    QString cleaned = rs->content;
+                    QRegularExpressionMatchIterator it = callRe.globalMatch(rs->content);
+                    int ci = 0;
+                    while (it.hasNext()) {
+                        const QRegularExpressionMatch m = it.next();
+                        const QString fname = m.captured(1);
+                        QJsonObject targs;
+                        QRegularExpressionMatchIterator pi = paramRe.globalMatch(m.captured(2));
+                        while (pi.hasNext()) {
+                            const QRegularExpressionMatch pm = pi.next();
+                            const QString k = pm.captured(1);
+                            const QString v = pm.captured(2).trimmed();
+                            bool isNum = false;
+                            const qlonglong n = v.toLongLong(&isNum);
+                            targs.insert(k, isNum ? QJsonValue(n) : QJsonValue(v));
+                        }
+                        toolCalls.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("call_txt_%1_%2").arg(depth).arg(ci++)},
+                                                     {QStringLiteral("type"), QStringLiteral("function")},
+                                                     {QStringLiteral("function"), QJsonObject{{QStringLiteral("name"), fname},
+                                                                                              {QStringLiteral("arguments"), QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact))}}}});
+                        cleaned.remove(m.captured(0));
+                    }
+                    if (!toolCalls.isEmpty()) {
+                        content = cleaned.trimmed();
+                        if (pendingRow) pendingRow->setText(content);
+                    }
+                }
+                if (!toolCalls.isEmpty() && depth < 8) {
+                    QJsonObject am{{QStringLiteral("role"), QStringLiteral("assistant")},
+                                   {QStringLiteral("content"), content}};
+                    am.insert(QStringLiteral("tool_calls"), toolCalls);
+                    conversation->append(am);
+                    for (const QJsonValue &cv : toolCalls) {
+                        const QJsonObject tc = cv.toObject();
+                        const QString fnName = tc.value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
+                        const QString argStr = tc.value(QStringLiteral("function")).toObject().value(QStringLiteral("arguments")).toString();
+                        QJsonObject targs = QJsonDocument::fromJson(argStr.toUtf8()).object();
+                        const QString compactArgs = QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact)).left(500);
+                        ToolCard *tcard = addToolCard(fnName, compactArgs);
+                        const QString res = performTool(fnName, targs);
+                        {
+                            const QJsonObject rj = QJsonDocument::fromJson(res.toUtf8()).object();
+                            const QString errtxt = rj.value(QStringLiteral("error")).toString();
+                            if (rj.value(QStringLiteral("ok")).toBool())
+                                tcard->setResult(res, QStringLiteral("已完成"), Tok::Success);
+                            else if (errtxt.contains(QStringLiteral("拒绝")))
+                                tcard->setResult(res, QStringLiteral("已拒绝"), Tok::Error);
+                            else
+                                tcard->setResult(res, QStringLiteral("失败"), Tok::Error);
+                        }
+                        conversation->append(QJsonObject{{QStringLiteral("role"), QStringLiteral("tool")},
+                                                         {QStringLiteral("tool_call_id"), tc.value(QStringLiteral("id")).toString()},
+                                                         {QStringLiteral("content"), res}});
+                    }
+                    scrollToLatest();
+                    (*rr)(depth + 1);
+                    return;
+                }
+                if (content.isEmpty() && !think.isEmpty() && toolCalls.isEmpty()) content = think;
+                if (content.isEmpty()) {
+                    if (!toolCalls.isEmpty()) failNow(QStringLiteral("工具调用超过 8 步仍未得到最终回复"));
+                    else failNow(QStringLiteral("未收到有效回复"));
+                    return;
+                }
+                assistBusy = false;
+                assistHistory = QJsonArray();
+                for (int i = 1; i < conversation->size(); ++i) assistHistory.append(conversation->at(i));
+                assistHistory.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), content}});
+                lastAssistReply = content;
+                saveSession();
+                if (pendingRow) {
+                    pendingRow->setText(content);
+                    if (pendingRow->thinkLabel->text().isEmpty() && !think.isEmpty()) pendingRow->setThink(think);
+                    if (rs->promptTokens >= 0)
+                        pendingRow->setMeta(QStringLiteral("tokens %1 → %2%3").arg(rs->promptTokens).arg(rs->completionTokens)
+                                            .arg(rs->finish == QStringLiteral("length") ? QStringLiteral(" · 达到长度上限") : QString()));
+                    pendingRow = nullptr;
+                }
+                assistCopyBtn->setEnabled(true);
+                setAssistState(1, QString());
+                scrollToLatest();
+            });
+            QObject::connect(p, &QProcess::errorOccurred, [&, p, failNow](QProcess::ProcessError err) {
+                if (err != QProcess::FailedToStart) return;
+                p->deleteLater();
+                assistActiveProc = nullptr;
+                failNow(QStringLiteral("无法启动 curl"));
+            });
+            p->start(assistantBase(), args);
+            p->write(payload);
+            p->closeWriteChannel();
+        };
+        (*rr)(0);
+    };
+
+    auto refreshModelList = [&](bool reload) {
+        auto *p = new QProcess(&win);
+        QStringList args{"-sS", "-m", "5", reload ? QStringLiteral("http://127.0.0.1:8080/models?reload=1") : QStringLiteral("http://127.0.0.1:8080/models")};
+        QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [&, p](int code, QProcess::ExitStatus st) {
+            const QByteArray out = p->readAllStandardOutput();
+            p->deleteLater();
+            if (code != 0 || st != QProcess::NormalExit) return;
+            const QJsonObject r = QJsonDocument::fromJson(out).object();
+            const QJsonArray data = r.value(QStringLiteral("data")).toArray();
+            QStringList ids;
+            for (const QJsonValue &v : data) {
+                const QString id = v.toObject().value(QStringLiteral("id")).toString();
+                if (!id.isEmpty()) ids << id;
+            }
+            if (ids.isEmpty()) { assistModelCombo->setVisible(false); return; }
+            const QString current = assistModelCombo->currentData().toString();
+            QSignalBlocker b(assistModelCombo);
+            assistModelCombo->clear();
+            for (const QString &id : ids) {
+                assistModelCombo->addItem(id, id);
+                assistModelCombo->setItemData(assistModelCombo->count() - 1, id, Qt::ToolTipRole);
+            }
+            {
+                const int w = assistModelCombo->view()->sizeHintForColumn(0);
+                assistModelCombo->view()->setMinimumWidth(w > 0 ? qMin(w + 32, 680) : 0);
+            }
+            int idx = current.isEmpty() ? 0 : qMax(0, ids.indexOf(current));
+            if (!assistModelArg.isEmpty()) { const int fi = ids.indexOf(assistModelArg); if (fi >= 0) idx = fi; }
+            assistModelCombo->setCurrentIndex(idx);
+            assistModelCombo->setVisible(true);
+        });
+        QObject::connect(p, &QProcess::errorOccurred, [&, p](QProcess::ProcessError) { p->deleteLater(); });
+        p->start(assistantBase(), args);
+    };
+
+    auto showModelManager = [&] {
+        auto *dlg = new QDialog(&win);
+        dlg->setAttribute(Qt::WA_DeleteOnClose);
+        dlg->setWindowTitle(QStringLiteral("模型管理（官方模型下载）"));
+        dlg->resize(860, 620);
+        auto *dv = new QVBoxLayout(dlg);
+        const QString mdir = linghuModelsDir();
+        QDir().mkpath(mdir);
+        auto *dirLabel = new QLabel(QStringLiteral("模型目录：%1\n非 NixOS：用 `llama-server --models-dir %1` 启动 router，模型下载完成后会出现在「模型」下拉里。").arg(mdir));
+        dirLabel->setWordWrap(true);
+        dirLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        dv->addWidget(dirLabel);
+        QFile mf(shareFile(QStringLiteral("official-models.json")));
+        QJsonArray arr;
+        if (mf.open(QIODevice::ReadOnly)) arr = QJsonDocument::fromJson(mf.readAll()).array();
+        auto *note = new QLabel(arr.isEmpty()
+            ? QStringLiteral("找不到官方模型清单（official-models.json）——本机未安装 share/linghu 数据。")
+            : QStringLiteral("官方 NovaMax 模型清单（代表量化；共 %1 项）。「已下载」按文件存在且大小一致判断；下载支持断点续传（curl -C -）。").arg(arr.size()));
+        note->setWordWrap(true);
+        dv->addWidget(note);
+        auto *list = new QListWidget;
+        list->setSelectionMode(QAbstractItemView::NoSelection);
+        dv->addWidget(list, 1);
+        auto *closeRow = new QHBoxLayout;
+        closeRow->addStretch(1);
+        auto *closeBtn = new QPushButton(QStringLiteral("关闭"));
+        closeRow->addWidget(closeBtn);
+        dv->addLayout(closeRow);
+        QObject::connect(closeBtn, &QPushButton::clicked, dlg, &QDialog::close);
+
+        for (const QJsonValue &v : arr) {
+            const QJsonObject m = v.toObject();
+            const QJsonArray files = m.value(QStringLiteral("files")).toArray();
+            if (files.isEmpty()) continue;
+            const QJsonObject f0 = files.at(0).toObject();
+            const QString fname = f0.value(QStringLiteral("name")).toString();
+            const qint64 fsize = qint64(f0.value(QStringLiteral("size")).toDouble());
+            const QString url = f0.value(QStringLiteral("url")).toString();
+            const bool multi = m.value(QStringLiteral("multi")).toBool();
+            const QString mname = m.value(QStringLiteral("name")).toString();
+            const QString mquant = m.value(QStringLiteral("quant")).toString();
+            auto *item = new QListWidgetItem(list);
+            auto *w = new QWidget;
+            auto *hl = new QHBoxLayout(w);
+            hl->setContentsMargins(8, 4, 8, 4);
+            hl->setSpacing(8);
+            auto *title = new QLabel(QStringLiteral("%1 · %2").arg(mname, mquant));
+            QFont tf = title->font();
+            tf.setBold(true);
+            title->setFont(tf);
+            hl->addWidget(title, 3);
+            auto *sizeLbl = new QLabel(QStringLiteral("%1 GB").arg(double(fsize) / 1e9, 0, 'f', 1));
+            hl->addWidget(sizeLbl);
+            auto *status = new QLabel;
+            status->setMinimumWidth(150);
+            hl->addWidget(status, 2);
+            auto *bar = new QProgressBar;
+            bar->setMaximum(100);
+            bar->setFixedWidth(140);
+            hl->addWidget(bar);
+            auto *btn = new QPushButton;
+            hl->addWidget(btn);
+            const QString finalPath = mdir + QLatin1Char('/') + fname;
+            const QString partPath = finalPath + QStringLiteral(".part");
+            auto refreshState = [=]() {
+                if (multi) {
+                    status->setText(QStringLiteral("多文件（暂不支持）"));
+                    btn->setText(QStringLiteral("未下载"));
+                    btn->setEnabled(false);
+                    bar->setVisible(false);
+                    return;
+                }
+                if (QFileInfo::exists(finalPath) && QFileInfo(finalPath).size() == fsize) {
+                    status->setText(QStringLiteral("已下载"));
+                    btn->setText(QStringLiteral("已下载"));
+                    btn->setEnabled(false);
+                    bar->setVisible(false);
+                } else if (QFileInfo::exists(partPath) && QFileInfo(partPath).size() > 0) {
+                    const int pct = fsize > 0 ? int(qMin<qint64>(100, 100 * QFileInfo(partPath).size() / fsize)) : 0;
+                    status->setText(QStringLiteral("未完成 %1%（可续传）").arg(pct));
+                    btn->setText(QStringLiteral("继续下载"));
+                    btn->setEnabled(true);
+                    bar->setVisible(true);
+                    bar->setValue(pct);
+                } else {
+                    status->setText(QStringLiteral("未下载"));
+                    btn->setText(QStringLiteral("下载"));
+                    btn->setEnabled(true);
+                    bar->setVisible(false);
+                    bar->setValue(0);
+                }
+            };
+            refreshState();
+            if (!multi) {
+                QObject::connect(btn, &QPushButton::clicked, [=]() {
+                    btn->setEnabled(false);
+                    bar->setVisible(true);
+                    bar->setValue(0);
+                    status->setText(QStringLiteral("下载中…"));
+                    auto *p = new QProcess(dlg);
+                    auto *timer = new QTimer(dlg);
+                    timer->setInterval(500);
+                    QObject::connect(timer, &QTimer::timeout, [=]() {
+                        const qint64 got = QFileInfo(partPath).size();
+                        const int pct = fsize > 0 ? int(qMin<qint64>(100, 100 * got / fsize)) : 0;
+                        bar->setValue(pct);
+                        status->setText(fsize > 0 ? QStringLiteral("下载中 %1%").arg(pct)
+                                                  : QStringLiteral("下载中 %1 MB").arg(double(got) / 1e6, 0, 'f', 1));
+                    });
+                    timer->start();
+                    QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [=](int code, QProcess::ExitStatus st) {
+                        timer->stop();
+                        timer->deleteLater();
+                        if (code == 0 && st == QProcess::NormalExit) {
+                            QFile::remove(finalPath);
+                            if (QFile::rename(partPath, finalPath)) {
+                                status->setText(QStringLiteral("已下载"));
+                                btn->setText(QStringLiteral("已下载"));
+                                bar->setValue(100);
+                                bar->setVisible(false);
+                                refreshModelList(true);
+                            } else {
+                                status->setText(QStringLiteral("重命名失败"));
+                                btn->setEnabled(true);
+                            }
+                        } else {
+                            const QString e = QString::fromUtf8(p->readAllStandardError()).trimmed();
+                            status->setText(QStringLiteral("下载失败：%1").arg(e.left(80)));
+                            btn->setText(QStringLiteral("重试"));
+                            btn->setEnabled(true);
+                        }
+                        p->deleteLater();
+                    });
+                    QObject::connect(p, &QProcess::errorOccurred, [=](QProcess::ProcessError) {
+                        timer->stop();
+                        status->setText(QStringLiteral("无法启动 curl"));
+                        btn->setEnabled(true);
+                        p->deleteLater();
+                    });
+                    p->start(curlBin(), QStringList{"-sS", "-L", "--fail", "-C", "-", "-o", partPath, url});
+                });
+            }
+            list->setItemWidget(item, w);
+            item->setSizeHint(w->sizeHint());
+            if (!autoDownloadModel.isEmpty() && m.value(QStringLiteral("id")).toString() == autoDownloadModel && !multi) {
+                QTimer::singleShot(400, btn, [btn]() { btn->click(); });
+            }
+        }
+        dlg->show();
+    };
+
+    auto assistRefreshStatus = [&] {
+        setAssistState(0, QString());
+        auto *p = new QProcess(&win);
+        QStringList args{"-sS", "-m", "3", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:8080/health"};
+        QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [&, p](int code, QProcess::ExitStatus) {
+            const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
+            p->deleteLater();
+            if (code == 0 && out == QStringLiteral("200")) { setAssistState(1, QString()); refreshModelList(false); }
+            else setAssistState(2, QStringLiteral("llama-server 未运行或模型未下载"));
+        });
+        QObject::connect(p, &QProcess::errorOccurred, [&, p](QProcess::ProcessError) {
+            p->deleteLater();
+            setAssistState(2, QStringLiteral("找不到 curl 或无法启动"));
+        });
+        p->start(assistantBase(), args);
+    };
+
+    QObject::connect(assistSend, &QPushButton::clicked, sendAssistant);
+    QObject::connect(assistStopBtn, &QPushButton::clicked, [&] {
+        assistStopRequested = true;
+        if (assistActiveProc) assistActiveProc->kill();
+    });
+    assistInputEdit->onSubmit = sendAssistant;
+    QObject::connect(assistInputEdit, &QPlainTextEdit::textChanged, [&] {
+        updateSendEnabled();
+        adjustInputHeight();
+    });
+    QObject::connect(assistRecheck, &QPushButton::clicked, assistRefreshStatus);
+    QObject::connect(assistCopyBtn, &QPushButton::clicked, [&] {
+        if (!lastAssistReply.isEmpty()) QGuiApplication::clipboard()->setText(lastAssistReply);
+    });
+    QObject::connect(assistClear, &QPushButton::clicked, [&] { newSession(); updateWelcome(); });
+    QObject::connect(assistSessionCombo, QOverload<int>::of(&QComboBox::activated), [&](int idx) {
+        const QString id = assistSessionCombo->itemData(idx).toString();
+        if (id == QStringLiteral("__new__")) newSession();
+        else switchSession(id);
+        updateWelcome();
+    });
+    QObject::connect(assistMode, &QComboBox::currentTextChanged, [&](const QString &) { updateWelcome(); });
+    QObject::connect(assistLatestBtn, &QPushButton::clicked, [&] {
+        assistChatScroll->verticalScrollBar()->setValue(assistChatScroll->verticalScrollBar()->maximum());
+    });
+    auto refreshLatestBtn = [&] {
+        QScrollBar *sb = assistChatScroll->verticalScrollBar();
+        const bool away = sb->maximum() > 0 && (sb->maximum() - sb->value()) > qMax(16, assistInputEdit->fontMetrics().lineSpacing());
+        assistLatestBtn->setVisible(away);
+    };
+    QObject::connect(assistChatScroll->verticalScrollBar(), &QScrollBar::valueChanged, [&](int) { refreshLatestBtn(); });
+    QObject::connect(assistChatScroll->verticalScrollBar(), &QScrollBar::rangeChanged, [&](int, int) { refreshLatestBtn(); });
+    assistChatScroll->onResize = [&] {
+        const int w = chatMaxTextWidth();
+        for (ChatMessageRow *r : assistRows) if (r) r->setMaxTextWidth(w);
+        adjustInputHeight();
+    };
+    QObject::connect(welcomeTodo, &QPushButton::clicked, [&] {
+        if (!assistInputEdit->toPlainText().trimmed().isEmpty()) return;
+        assistInputEdit->setPlainText(QStringLiteral("请把下面的笔记整理成待办，分别列出负责人和期限：\n"));
+        assistInputEdit->moveCursor(QTextCursor::End);
+        assistInputEdit->setFocus();
+    });
+    QObject::connect(welcomeErr, &QPushButton::clicked, [&] {
+        if (!assistInputEdit->toPlainText().trimmed().isEmpty()) return;
+        assistInputEdit->setPlainText(QStringLiteral("请解释下面的报错，并告诉我第一步该检查什么：\n"));
+        assistInputEdit->moveCursor(QTextCursor::End);
+        assistInputEdit->setFocus();
+    });
+    onAssistShow = [&] { refreshUserAvatar(); };
+    assistModelManage->setVisible(modelManagerFlag || !autoDownloadModel.isEmpty() || !isNixOs());
+    QObject::connect(assistModelManage, &QPushButton::clicked, [&] { showModelManager(); });
+    if (modelManagerFlag || !autoDownloadModel.isEmpty())
+        QTimer::singleShot(2000, &win, [&] { showModelManager(); });
+    loadSession();
+    updateWelcome();
+    adjustInputHeight();
+    QTimer::singleShot(1200, &win, assistRefreshStatus);
+    if (!assistAsk.isEmpty()) {
+        QTimer::singleShot(4000, &win, [&] {
+            if (assistState != 1) return;
+            assistInputEdit->setPlainText(assistAsk);
+            sendAssistant();
+        });
+    }
+
+    for (int i = 0; i < stack->count(); ++i) {
+        auto *layout = stack->widget(i)->layout();
+        layout->setContentsMargins(32, 24, 32, 24);
+        layout->setSpacing(16);
+    }
+    // ================= 数据刷新 =================
+    auto refreshDeps = [&] {
+        QJsonObject si = callDaemon("sysinfo.get");
+        QString sysHost = QStringLiteral("?"), sysOs = QStringLiteral("?"), sysKernel = QStringLiteral("?");
+        QString sysArch = QStringLiteral("?"), sysVendor = QStringLiteral("?"), sysProduct = QStringLiteral("?");
+        QString sysCpu = QStringLiteral("?");
+        int sysCores = 0;
+        double sysMemGb = 0;
+        if (si.value("ok").toBool()) {
+            const QJsonObject s = si.value("result").toObject();
+            sysHost = s.value("hostname").toString();
+            sysOs = s.value("os").toString();
+            sysKernel = s.value("kernel").toString();
+            sysArch = s.value("arch").toString();
+            sysVendor = s.value("vendor").toString();
+            sysProduct = s.value("product").toString();
+            sysCpu = s.value("cpu").toString();
+            sysCores = s.value("cores").toInt();
+            sysMemGb = s.value("mem_total_kb").toDouble() / (1024.0 * 1024.0);
+            const QString keyStyle = QStringLiteral("padding-right: 18px; color: %1;").arg(Tok::qs(Tok::TextMuted));
+            auto kvRow = [&](const QString &k, const QString &v) {
+                return QStringLiteral("<tr><td style=\"") + keyStyle + QStringLiteral("\">") + k.toHtmlEscaped()
+                     + QStringLiteral("</td><td>") + v.toHtmlEscaped() + QStringLiteral("</td></tr>");
+            };
+            sysinfoLabel->setTextFormat(Qt::RichText);
+            sysinfoLabel->setText(QStringLiteral("<table cellspacing=\"0\" cellpadding=\"2\">")
+                + kvRow(QStringLiteral("主机名"), sysHost)
+                + kvRow(QStringLiteral("系统"), sysOs)
+                + kvRow(QStringLiteral("内核"), sysKernel + QStringLiteral("（") + sysArch + QStringLiteral("）"))
+                + kvRow(QStringLiteral("设备"), sysVendor + QStringLiteral(" ") + sysProduct)
+                + kvRow(QStringLiteral("CPU"), sysCpu + QStringLiteral("（") + QString::number(sysCores) + QStringLiteral(" 个逻辑处理器）"))
+                + kvRow(QStringLiteral("内存"), QString::number(sysMemGb, 'f', 1) + QStringLiteral(" GiB"))
+                + QStringLiteral("</table>"));
+        } else {
+            sysinfoLabel->setTextFormat(Qt::PlainText);
+            sysinfoLabel->setText(QStringLiteral("系统信息读取失败：") + si.value("error").toString());
+        }
+        QJsonObject r = callDaemon("deps.get");
+        depsList->clear();
+        QStringList missing;
+        int depMissingCount = 0;
+        if (!r.value("ok").toBool()) {
+            depsList->addItem("deps.get 失败：" + r.value("error").toString());
+        } else {
+            const QJsonArray deps = r.value("result").toObject().value("deps").toArray();
+            QStringList depMissingRows, depOkRows;
+            for (const QJsonValue &v : deps) {
+                const QJsonObject d = v.toObject();
+                const bool depOk = d.value("satisfied").toBool();
+                const QString row = QString("%1 %2 — %3")
+                    .arg(depOk ? "OK     " : "MISSING")
+                    .arg(d.value("id").toString())
+                    .arg(d.value("detail").toString());
+                if (depOk) depOkRows << row; else { depMissingRows << row; depMissingCount++; }
+                if (!depOk) {
+                    const QString id = d.value("id").toString();
+                    missing << QStringLiteral("### 缺失项：%1\n- id：`%1`\n- kind：`%2`\n- 影响功能：`%3`\n- 要求：%4\n- 说明：%5\n- NixOS 修复建议：%6\n")
+                        .arg(id)
+                        .arg(d.value("kind").toString())
+                        .arg(d.value("features").toString())
+                        .arg(d.value("required").toBool() ? QStringLiteral("必需") : QStringLiteral("可选"))
+                        .arg(d.value("detail").toString())
+                        .arg(depFixHint(id));
+                }
+            }
+            depsList->addItems(depMissingRows);
+            depsList->addItems(depOkRows);
+        }
+        QJsonObject sr = callDaemon("sunshine.get");
+        if (sr.value("ok").toBool() && !sr.value("result").toObject().value("installed").toBool())
+            missing << QStringLiteral("### 缺失项：sunshine\n- id：`sunshine`\n- kind：`binary`\n- 影响功能：`vdisplay`（虚拟投屏）\n- 要求：可选\n- 说明：虚拟投屏需要 Sunshine 服务端\n- NixOS 修复建议：`environment.systemPackages = [ pkgs.sunshine ];`（本仓模块：`kix.linghud.sunshine = true;`）\n");
+        const bool hasMissing = !missing.isEmpty();
+        depsSummary->setText(hasMissing
+            ? QStringLiteral("依赖：缺 %1 项（已置顶显示）").arg(depMissingCount)
+            : QStringLiteral("依赖：全部满足"));
+        const int depRowH = depsList->fontMetrics().lineSpacing() * 2 + 12;
+        depsList->setFixedHeight(qBound(56, qMax(1, depsList->count()) * depRowH + 8, 560));
+        promptTitle->setVisible(hasMissing);
+        promptHint->setVisible(hasMissing);
+        promptEdit->setVisible(hasMissing);
+        copyPromptBtn->setVisible(hasMissing);
+        if (hasMissing) {
+            QStringList p;
+            p << QStringLiteral("# 任务：为「玲狐（Linglong Host）」补齐缺失依赖")
+              << QString()
+              << QStringLiteral("## 1. 系统信息")
+              << QStringLiteral("- 主机名：%1").arg(sysHost)
+              << QStringLiteral("- 系统：%1").arg(sysOs)
+              << QStringLiteral("- 内核：%1（%2）").arg(sysKernel).arg(sysArch)
+              << QStringLiteral("- 设备：%1 %2").arg(sysVendor).arg(sysProduct)
+              << QStringLiteral("- CPU：%1（%2 核）").arg(sysCpu).arg(sysCores)
+              << QStringLiteral("- 内存：%1 GiB").arg(sysMemGb, 0, 'f', 1)
+              << QStringLiteral("- linghud：v0.1 · socket `%1`").arg(socketPath())
+              << QString()
+              << QStringLiteral("## 2. 缺失项（由检测结果自动生成，逐项处理）")
+              << QString()
+              << missing.join(QStringLiteral("\n"))
+              << QStringLiteral("## 3. 目标与验收")
+              << QStringLiteral("- 补齐以上全部缺失项后，`llctl deps.get` 所有项 satisfied=true；虚拟投屏另需 `llctl sunshine.get` installed=true。")
+              << QStringLiteral("- 只修改与以上缺失项相关的配置，不动其它设置，不静默跳过任何一项。")
+              << QStringLiteral("- 逐项输出：原因 → 可执行的 NixOS 配置片段（或命令）→ 如何验证该项。");
+            promptEdit->setPlainText(p.join(QStringLiteral("\n")));
+        }
+    };
+
+    auto setGroupChecked = [](QButtonGroup *g, QAbstractButton *b, bool on) {
+        g->setExclusive(false);
+        b->setChecked(on);
+        g->setExclusive(true);
+    };
+
+    auto refresh = [&] {
+        QJsonObject r = callDaemon("state.get");
+        const bool online = r.value("ok").toBool();
+        const QJsonObject res = r.value("result").toObject();
+        const QJsonObject s = res.value("sensors").toObject();
+        connection->setText(online ? QString() : "无法读取主机性能：" + r.value("error").toString());
+        for (auto *button : cardGroup->buttons()) button->setEnabled(online);
+        for (auto *button : styleGroup->buttons()) button->setEnabled(online);
+        auto load = [](LoadRing *ring, QJsonValue v) {
+            const double pct = v.toDouble(-1);
+            if (pct >= 0 && pct <= 100) ring->setValue(qRound(pct*10));
+            else ring->reset();
+        };
+        load(cpuVal, s.value("cpu_usage_pct"));
+        load(gpuVal, s.value("gpu_usage_pct"));
+        powerVal(s.value("cpu_power_w"));
+        tempVal(s.value("cpu_temp_c"));
+        fanVal(s.value("fan_rpm"));
+
+        const QString mode = res.value("mode").toString();
+        const QString style = res.value("style").toString();
+        lastStyle = style;
+        smartPanel->setVisible(mode == "smart");
+        expertPanel->setVisible(mode == "manual");
+        if (mode == "manual") readProfile();
+        setGroupChecked(cardGroup, bSmart, mode == "smart");
+        setGroupChecked(cardGroup, bExpert, mode == "manual");
+        setGroupChecked(cardGroup, bSystem, mode == "system");
+        setGroupChecked(styleGroup, sPerf, style == "performance");
+        setGroupChecked(styleGroup, sBatt, style == "battery");
+        setGroupChecked(styleGroup, sQuiet, style == "quiet");
+        const QJsonObject tdp = res.value("tdp").toObject();
+        if (tdp.value("available").toBool())
+            tdpLabel->setText(QString("TDP  STAPM %1 mW · Fast %2 mW · Slow %3 mW")
+                .arg(tdp.value("stapm_mw").toInt()).arg(tdp.value("fast_mw").toInt()).arg(tdp.value("slow_mw").toInt()));
+        else
+            tdpLabel->setText("TDP  不可用");
+        {
+            QJsonObject pr = callDaemon("profiles.get");
+            const QJsonObject prr = pr.value("result").toObject();
+            auto fmt = [](const QString &name, const QString &src, const QJsonArray &a) -> QString {
+                if (a.size() < 5) return name + QStringLiteral("：—");
+                return QStringLiteral("%1（%2）：STAPM %3 W · Fast %4 W · Slow %5 W · 风扇 %6 · 温度上限 %7 ℃")
+                    .arg(name, src).arg(a[0].toDouble() / 1000).arg(a[1].toDouble() / 1000).arg(a[2].toDouble() / 1000)
+                    .arg(a[3].toInt() == 0 ? QStringLiteral("自动") : QString::number(a[3].toInt()) + QStringLiteral("%"))
+                    .arg(a[4].toInt());
+            };
+            styleProfiles->setText(pr.value("ok").toBool()
+                ? QStringList{fmt(QStringLiteral("高性能"), QStringLiteral("带电"), prr.value("perf").toArray()),
+                              fmt(QStringLiteral("高性能"), QStringLiteral("离电"), prr.value("perf_dc").toArray()),
+                              fmt(QStringLiteral("长续航"), QStringLiteral("带电"), prr.value("battery").toArray()),
+                              fmt(QStringLiteral("长续航"), QStringLiteral("离电"), prr.value("battery_dc").toArray()),
+                              fmt(QStringLiteral("低噪音"), QStringLiteral("带电"), prr.value("quiet").toArray()),
+                              fmt(QStringLiteral("低噪音"), QStringLiteral("离电"), prr.value("quiet_dc").toArray())}.join(QStringLiteral("\n"))
+                : QStringLiteral("无法读取智能模式 profile：") + pr.value("error").toString());
+        }
+        {
+            QJsonObject cr = callDaemon("calibrate.status");
+            if (cr.value("ok").toBool()) {
+                const QJsonObject crr = cr.value("result").toObject();
+                const bool running = crr.value("running").toBool();
+                const bool pending = crr.value("pending").toBool();
+                const int steps = crr.value("steps").toInt();
+                const QJsonObject pt = crr.value("pending_tdp").toObject();
+                const QJsonArray res = crr.value("results").toArray();
+                QStringList lines;
+                for (const QJsonValue &v : res) {
+                    const QJsonObject o = v.toObject();
+                    lines << QStringLiteral("· %1 W：最高 %2 ℃ · 平均 %3 ℃ · 风扇 %4 RPM · 平均功耗 %5 W · 降温 %6→%7 ℃%8")
+                        .arg(o.value("tdp_mw").toInt() / 1000)
+                        .arg(o.value("max_temp_c").toDouble(), 0, 'f', 1)
+                        .arg(o.value("avg_temp_c").toDouble(), 0, 'f', 1)
+                        .arg(o.value("avg_fan_rpm").toDouble(), 0, 'f', 0)
+                        .arg(o.value("avg_power_w").toDouble(), 0, 'f', 2)
+                        .arg(o.value("cool_start_c").toDouble(), 0, 'f', 1)
+                        .arg(o.value("cool_end_c").toDouble(), 0, 'f', 1)
+                        .arg(o.value("cool_ok").toBool() ? QString() : QStringLiteral("（未降至稳定）"));
+                }
+                calResults->setText(lines.join(QStringLiteral("\n")));
+                calBar->setVisible(running);
+                calDoneWidget->setVisible(pending && !running);
+                calBtn->setText(running ? QStringLiteral("取消校准") : QStringLiteral("开始校准"));
+                if (running) {
+                    calRunning = true;
+                    calBar->setRange(0, qMax(1, steps));
+                    calBar->setValue(qMin(steps, crr.value("step_index").toInt() + 1));
+                    const QString phase = crr.value("phase").toString();
+                    if (crr.value("paused").toBool()) {
+                        calStatus->setText(QStringLiteral("校准已暂停：%1").arg(crr.value("pause_reason").toString()));
+                    } else if (phase == "cool") {
+                        calStatus->setText(QStringLiteral("降温中：%1 ℃（最低功耗 + 最大风扇，已 %2 秒）…")
+                            .arg(crr.value("cool_temp_c").toDouble(), 0, 'f', 1)
+                            .arg(crr.value("cool_elapsed_ms").toInt() / 1000));
+                    } else {
+                        calStatus->setText(QStringLiteral("校准中：第 %1 / %2 档（%3 W）…")
+                            .arg(crr.value("step_index").toInt() + 1).arg(steps)
+                            .arg(crr.value("current_tdp_mw").toInt() / 1000));
+                    }
+                } else if (pending) {
+                    calRunning = false;
+                    const QString srcName = crr.value("source").toString() == "dc" ? QStringLiteral("离电") : QStringLiteral("带电");
+                    calStatus->setText(QStringLiteral("校准完成（%1）：新配置待确认（高性能 %2 W · 长续航 %3 W · 低噪音 %4 W）")
+                        .arg(srcName)
+                        .arg(pt.value("perf").toInt() / 1000).arg(pt.value("battery").toInt() / 1000).arg(pt.value("quiet").toInt() / 1000));
+                } else if (calRunning) {
+                    calRunning = false;
+                    calStatus->setText(QStringLiteral("校准已完成"));
+                }
+            }
+        }
+        {
+            QJsonObject gr = callDaemon("gpu.get");
+            if (gr.value("ok").toBool()) {
+                const QJsonObject grr = gr.value("result").toObject();
+                const QJsonArray profs = grr.value("profiles").toArray();
+                const QJsonObject st = grr.value("state").toObject();
+                const QJsonObject vf = grr.value("verify").toObject();
+                const QString cur = grr.value("current_profile").toString();
+                if (!gpuProfileInit && !cur.isEmpty()) {
+                    const int idx = gpuIds.indexOf(cur);
+                    if (idx >= 0) { QSignalBlocker b(gpuProf); gpuProf->setCurrentIndex(idx); }
+                    gpuProfileInit = true;
+                }
+                const QString selId = gpuIds.value(gpuProf->currentIndex());
+                QJsonObject sel;
+                for (const QJsonValue &pv : profs) {
+                    const QJsonObject o = pv.toObject();
+                    if (o.value("id").toString() == selId) sel = o;
+                }
+                const QString vfErr = vf.value("error").toString();
+                if (vf.value("running").toBool())
+                    gpuVerifyLabel->setText(QStringLiteral("正在运行 GPU 负载验证（ffmpeg VAAPI，约 5 秒）…"));
+                else if (vf.value("ok").toBool())
+                    gpuVerifyLabel->setText(QStringLiteral("负载验证通过"));
+                else if (!vfErr.isEmpty())
+                    gpuVerifyLabel->setText(QStringLiteral("负载验证失败：") + vfErr);
+                gpuActiveLabel->setText(QStringLiteral("正在生效：%1")
+                    .arg(cur.isEmpty() ? QStringLiteral("系统模式（不施加 GPU 配置）") : cur));
+                gpuStatus->setText(QStringLiteral("所选配置档「%1」：%2").arg(gpuProf->currentText(),
+                         sel.value("custom").toBool() ? QStringLiteral("已保存自定义 GPU 配置") : QStringLiteral("未保存自定义 GPU 配置")));
+                if (!gpuDirty) {
+                    const int pl = sel.value("pl").toInt();
+                    { QSignalBlocker b1(gpuAuto), b2(gpuHigh), b3(gpuLow);
+                      gpuAuto->setChecked(pl == 0); gpuHigh->setChecked(pl == 1); gpuLow->setChecked(pl == 2); }
+                    { QSignalBlocker b(gpuGtt); gpuGtt->setValue(qRound(sel.value("gtt_pages").toDouble() / 262144.0)); }
+                    { QSignalBlocker b(gpuAutoApply); gpuAutoApply->setChecked(sel.value("auto_apply").toBool()); }
+                }
+                gpuAutoApply->setEnabled(sel.value("verified").toBool() || sel.value("auto_apply").toBool());
+                const double vram = st.value("vram_total_bytes").toDouble() / 1073741824.0;
+                const double gttb = st.value("gtt_total_bytes").toDouble() / 1073741824.0;
+                gpuUma->setText(QStringLiteral("GPU 状态：性能级别 %1 · UMA 显存 %2 GiB（BIOS 分配，运行期只读）\nGTT 上限 %3 GiB（ttm.pages_limit %4 页）")
+                    .arg(st.value("performance_level").toString())
+                    .arg(vram, 0, 'f', 1).arg(gttb, 0, 'f', 1)
+                    .arg(qint64(st.value("ttm_pages_limit").toDouble())));
+            }
+        }
+        {
+            auto fmt = [](QJsonValue v, const QString &unit, int prec) -> QString {
+                return v.isDouble() ? QString::number(v.toDouble(), 'f', prec) + " " + unit : QStringLiteral("—");
+            };
+            homeCpu->setText(fmt(s.value("cpu_temp_c"), "℃", 1));
+            homeGpu->setText(fmt(s.value("gpu_temp_c"), "℃", 1));
+            homePwr->setText(online ? fmt(s.value("cpu_power_w"), "W", 1) : QStringLiteral("—"));
+            const QJsonValue fanV = s.value("fan_rpm");
+            homeFan->setText(fanV.isDouble() && fanV.toInt() >= 0 ? QString::number(fanV.toInt()) + " RPM" : QStringLiteral("—"));
+            const QString m = res.value("mode").toString();
+            QString modeText;
+            if (m == "smart") {
+                const QString st = res.value("style").toString();
+                modeText = QStringLiteral("智能 · ") + (st == "performance" ? QStringLiteral("高性能") : (st == "quiet" ? QStringLiteral("低噪音") : QStringLiteral("长续航")));
+            } else if (m == "manual") modeText = QStringLiteral("专家 · 自定义配置");
+            else modeText = QStringLiteral("系统 · 由系统管理");
+            homeMode->setText(online ? modeText : QStringLiteral("—"));
+            const bool ac = s.value("ac_online").toBool();
+            const double pct = s.value("battery_pct").toDouble(-1);
+            QString sup = QStringLiteral("—");
+            if (online) {
+                if (ac) {
+                    QString st;
+                    QFile bf(QStringLiteral("/sys/class/power_supply/BAT0/status"));
+                    if (bf.open(QIODevice::ReadOnly)) st = QString::fromUtf8(bf.readAll()).trimmed();
+                    sup = QStringLiteral("外接电源");
+                    if (st == QLatin1String("Charging")) sup += QStringLiteral(" · 充电中");
+                    else if (st == QLatin1String("Full")) sup += QStringLiteral(" · 已充满");
+                } else sup = QStringLiteral("电池供电");
+                if (pct >= 0) sup += QStringLiteral(" · 电池 %1%").arg(qRound(pct));
+            }
+            homeSupply->setText(sup);
+            homeConn->setText(online ? QStringLiteral("服务已连接") : QStringLiteral("服务离线"));
+        }
+        if (!online) return;
+
+        QJsonObject hr = callDaemon("hotspot.get");
+        const bool hActive = hr.value("result").toObject().value("active").toBool();
+        wifiCurrent->setText(hr.value("ok").toBool()
+            ? (hActive ? QStringLiteral("当前状态：热点已开启") : QStringLiteral("当前状态：热点未开启"))
+            : QStringLiteral("当前状态：读取失败"));
+        if (!wifiDirty && hr.value("ok").toBool()) {
+            QSignalBlocker blk(wifiOn);
+            wifiOn->setChecked(hActive);
+        }
+        QJsonObject vr = callDaemon("vdisplay.get");
+        if (vr.value("ok").toBool()) {
+            QSignalBlocker blk(vkmsOn);
+            vkmsOn->setChecked(vr.value("result").toObject().value("active").toBool());
+        }
+        QJsonObject sr = callDaemon("sunshine.get");
+        if (sr.value("ok").toBool()) {
+            const QJsonObject srr = sr.value("result").toObject();
+            const bool sInst = srr.value("installed").toBool();
+            const bool sRun = srr.value("running").toBool();
+            if (!sInst) {
+                sunshineStatus->setText(QStringLiteral("Sunshine：未安装（虚拟投屏需要 Sunshine 服务端）"));
+                sunshineStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+                sunshinePath->setVisible(false);
+            } else if (sRun) {
+                sunshineStatus->setText(QStringLiteral("Sunshine：已安装 · 运行中"));
+                sunshineStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+                sunshinePath->setText(QStringLiteral("路径：") + srr.value("path").toString());
+                sunshinePath->setVisible(true);
+            } else {
+                sunshineStatus->setText(QStringLiteral("Sunshine：已安装 · 未运行"));
+                sunshineStatus->setStyleSheet(QString());
+                sunshinePath->setText(QStringLiteral("路径：") + srr.value("path").toString());
+                sunshinePath->setVisible(true);
+            }
+        } else {
+            sunshineStatus->setText(QStringLiteral("Sunshine：检测失败（") + sr.value("error").toString() + QStringLiteral("）"));
+            sunshinePath->setVisible(false);
+        }
+
+        // Fn 键状态（守护 / 最近按下 / 每个功能的当前状态）
+        const QJsonObject hotkeys = res.value("hotkeys").toObject();
+        const bool hkEnabled = hotkeys.value("enabled").toBool();
+        const bool hkAvail = hotkeys.value("available").toBool();
+        hotkeyGuardLabel->setText(QString("Fn 键守护：%1%2").arg(hkEnabled ? "已启用" : "已关闭")
+            .arg(hkAvail ? "" : "（evdev 不可用）"));
+        const QJsonObject hkLast = hotkeys.value("last").toObject();
+        if (hkLast.value("key").toString().isEmpty())
+            lastHotkey->setText("最近按下：—");
+        else
+            lastHotkey->setText(QString("最近按下：Fn+%1 → %2（%3）").arg(hkLast.value("key").toString())
+                .arg(hkLast.value("msg").toString()).arg(hkLast.value("ok").toBool() ? "成功" : "失败"));
+        fnState[0]->setText(hkLast.value("action").toString() == "window_toggle" ? "已触发" : "—");
+        fnState[1]->setText(hr.value("ok").toBool() ? (hr.value("result").toObject().value("active").toBool() ? "已开启" : "关闭") : "—");
+        QJsonObject br = callDaemon("btkeyboard.get");
+        QString btState = "—";
+        if (br.value("ok").toBool()) {
+            const QString st = br.value("result").toObject().value("state").toString();
+            btState = st == "connected" ? "已连接" : (st == "listening" ? "监听中" : "关闭");
+            btModeStatus->setText("蓝牙键盘：" + btState);
+btModeStatus->setVisible(true);
+            QSignalBlocker blk(btModeCb);
+            btModeCb->setChecked(st == "listening" || st == "connected");
+        } else {
+            btModeStatus->setText("蓝牙键盘服务未运行");
+btModeStatus->setVisible(true);
+            QSignalBlocker blk(btModeCb);
+            btModeCb->setChecked(false);
+        }
+        fnState[2]->setText(btState);
+        fnState[3]->setText(vr.value("ok").toBool() ? (vr.value("result").toObject().value("active").toBool() ? "已开启" : "关闭") : "—");
+        fnState[4]->setText(mode == "smart" && style == "quiet" ? "当前" : "—");
+        fnState[5]->setText(mode == "smart" && style == "performance" ? "当前" : "—");
+        fnState[6]->setText(mode == "manual" ? "当前" : "—");
+        QJsonObject tpr = callDaemon("touchpad.get");
+        if (tpr.value("ok").toBool()) {
+            const bool en = tpr.value("result").toObject().value("enabled").toBool();
+            fnState[7]->setText(en ? "已启用" : "已禁用");
+            QSignalBlocker blk(touchpadCb);
+            touchpadCb->setChecked(en);
+        } else fnState[7]->setText("—");
+    };
+
+    auto switchMode = [&](const QString &mode) {
+        auto r = callDaemon("mode.set", {{"mode", mode}});
+        modeStatus->setText(r.value("ok").toBool() ? QString() : "切换失败：" + r.value("error").toString());
+        refresh();
+    };
+    auto switchStyle = [&](const QString &style) {
+        auto r = callDaemon("style.set", {{"style", style}});
+        modeStatus->setText(r.value("ok").toBool() ? QString() : "切换失败：" + r.value("error").toString());
+        refresh();
+    };
+    QObject::connect(bSmart, &QPushButton::clicked, [&] { switchMode("smart"); });
+    QObject::connect(bExpert, &QPushButton::clicked, [&] { switchMode("manual"); });
+    QObject::connect(bSystem, &QPushButton::clicked, [&] { switchMode("system"); });
+    QObject::connect(sPerf, &QPushButton::clicked, [&] { switchStyle("performance"); });
+    QObject::connect(sBatt, &QPushButton::clicked, [&] { switchStyle("battery"); });
+    QObject::connect(sQuiet, &QPushButton::clicked, [&] { switchStyle("quiet"); });
+    QObject::connect(gpuProf, QOverload<int>::of(&QComboBox::currentIndexChanged), [&](int) { gpuDirty = false; refresh(); });
+    QObject::connect(gpuAuto, &QRadioButton::toggled, [&] { gpuDirty = true; });
+    QObject::connect(gpuHigh, &QRadioButton::toggled, [&] { gpuDirty = true; });
+    QObject::connect(gpuLow, &QRadioButton::toggled, [&] { gpuDirty = true; });
+    QObject::connect(gpuGtt, QOverload<int>::of(&QSpinBox::valueChanged), [&](int) { gpuDirty = true; });
+    auto gpuSaveCfg = [&]() -> bool {
+        const QString id = gpuIds.value(gpuProf->currentIndex());
+        const int pl = gpuHigh->isChecked() ? 1 : (gpuLow->isChecked() ? 2 : 0);
+        QJsonObject p;
+        p["profile"] = id;
+        p["pl"] = pl;
+        p["gtt_pages"] = qRound(gpuGtt->value() * 262144.0);
+        QJsonObject r = callDaemon("gpu.set", p);
+        if (!r.value("ok").toBool()) {
+            gpuVerifyLabel->setText(QStringLiteral("保存失败：") + r.value("error").toString());
+            return false;
+        }
+        gpuDirty = false;
+        return true;
+    };
+    QObject::connect(gpuSave, &QPushButton::clicked, [&] {
+        if (gpuSaveCfg()) gpuVerifyLabel->setText(QStringLiteral("已保存到配置档"));
+    });
+    QObject::connect(gpuApplyBtn, &QPushButton::clicked, [&] {
+        if (!gpuSaveCfg()) return;
+        QJsonObject p;
+        p["profile"] = gpuIds.value(gpuProf->currentIndex());
+        QJsonObject r = callDaemon("gpu.verify", p);
+        if (r.value("ok").toBool()) gpuVerifyLabel->setText(QStringLiteral("已开始 GPU 负载验证（约 5 秒）…"));
+        else gpuVerifyLabel->setText(QStringLiteral("验证启动失败：") + r.value("error").toString());
+    });
+    QObject::connect(gpuClear, &QPushButton::clicked, [&] {
+        const QString id = gpuIds.value(gpuProf->currentIndex());
+        const auto ans = QMessageBox::question(&win, QStringLiteral("清除自定义配置"),
+            QStringLiteral("清除「%1」的自定义 GPU 配置？").arg(gpuProf->currentText()),
+            QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel);
+        if (ans != QMessageBox::Yes) return;
+        QJsonObject p;
+        p["profile"] = id;
+        p["pl"] = 0;
+        p["gtt_pages"] = 0;
+        p["auto_apply"] = false;
+        QJsonObject r = callDaemon("gpu.set", p);
+        if (r.value("ok").toBool()) {
+            QJsonObject a;
+            a["profile"] = id;
+            const QJsonObject ar = callDaemon("gpu.apply", a);
+            gpuDirty = false;
+            if (ar.value("ok").toBool())
+                gpuVerifyLabel->setText(QStringLiteral("已清除该配置档的自定义 GPU 配置"));
+            else
+                gpuVerifyLabel->setText(QStringLiteral("已清除配置；应用失败：") + ar.value("error").toString());
+        } else {
+            gpuVerifyLabel->setText(QStringLiteral("清除失败：") + r.value("error").toString());
+        }
+    });
+    QObject::connect(gpuAutoApply, &QCheckBox::toggled, [&](bool on) {
+        QJsonObject p;
+        p["profile"] = gpuIds.value(gpuProf->currentIndex());
+        p["auto_apply"] = on;
+        QJsonObject r = callDaemon("gpu.set", p);
+        if (!r.value("ok").toBool()) {
+            QSignalBlocker b(gpuAutoApply);
+            gpuAutoApply->setChecked(!on);
+            gpuVerifyLabel->setText(QStringLiteral("开机自动应用：") + r.value("error").toString());
+        }
+    });
+
+    if (probeMin) {
+        QTimer::singleShot(1500, &win, [&] {
+            QString out = QStringLiteral("win width=%1 minHint=%2\n").arg(win.width()).arg(win.minimumSizeHint().width());
+            for (int i = 0; i < stack->count(); ++i)
+                out += QStringLiteral("stack page %1 minW=%2 hintW=%3\n").arg(i).arg(stack->widget(i)->minimumSizeHint().width()).arg(stack->widget(i)->sizeHint().width());
+            out += QStringLiteral("contentStack minW=%1 assistPage minW=%2 home minW=%3 pageShell minW=%4\n")
+                .arg(contentStack->minimumSizeHint().width()).arg(assistPage->minimumSizeHint().width())
+                .arg(homePage->minimumSizeHint().width()).arg(pageShell->minimumSizeHint().width());
+            for (QScrollBar *sb : win.findChildren<QScrollBar *>()) {
+                if (sb->orientation() == Qt::Horizontal && sb->isVisible()) {
+                    QObject *o = sb; QString chain;
+                    while (o) {
+                        chain += QString::fromLatin1(o->metaObject()->className());
+                        if (!o->objectName().isEmpty()) chain += QStringLiteral("#") + o->objectName();
+                        chain += QStringLiteral(" <- ");
+                        o = o->parent();
+                    }
+                    out += QStringLiteral("HSCROLLBAR range %1..%2 page %3 chain: %4\n").arg(sb->minimum()).arg(sb->maximum()).arg(sb->pageStep()).arg(chain);
+                }
+            }
+            out += QStringLiteral("p1 dashboard %1x%2 minH=%3 maxH=%4 | cpuRing %5x%6 minW=%7 minH=%8\n")
+                .arg(dashboard->width()).arg(dashboard->height()).arg(dashboard->minimumHeight()).arg(dashboard->maximumHeight())
+                .arg(cpuVal->width()).arg(cpuVal->height()).arg(cpuVal->minimumWidth()).arg(cpuVal->minimumHeight());
+            out += QStringLiteral("vscroll max=%1 pageStep=%2 stackHint=%3x%4 minHint=%5x%6 viewport=%7x%8 page=%9\n")
+                .arg(scroll->verticalScrollBar()->maximum()).arg(scroll->verticalScrollBar()->pageStep())
+                .arg(stack->sizeHint().width()).arg(stack->sizeHint().height())
+                .arg(stack->minimumSizeHint().width()).arg(stack->minimumSizeHint().height())
+                .arg(scroll->viewport()->width()).arg(scroll->viewport()->height())
+                .arg(stack->currentIndex());
+            if (stack->currentWidget()) {
+                out += QStringLiteral("stackActual=%1x%2 curPage=%3x%4 curHint=%5x%6\n")
+                    .arg(stack->width()).arg(stack->height())
+                    .arg(stack->currentWidget()->width()).arg(stack->currentWidget()->height())
+                    .arg(stack->currentWidget()->sizeHint().width()).arg(stack->currentWidget()->sizeHint().height());
+            }
+            QFile df(QStringLiteral("/tmp/linghu-min.log"));
+            if (df.open(QIODevice::WriteOnly | QIODevice::Truncate)) df.write(out.toUtf8());
+        });
+    }
+    if (probeFocus) {
+        QTimer::singleShot(1500, &win, [&] {
+            QString out;
+            auto accName = [](QWidget *w) -> QString {
+                if (!w) return QString();
+                if (QAccessibleInterface *f = QAccessible::queryAccessibleInterface(w)) {
+                    const QString n = f->text(QAccessible::Name);
+                    if (!n.isEmpty()) return n;
+                }
+                return w->accessibleName();
+            };
+            QWidget *start = QApplication::focusWidget();
+            out += QStringLiteral("start: %1 %2\n").arg(start ? QString::fromLatin1(start->metaObject()->className()) : QStringLiteral("null"),
+                                                         start ? accName(start) : QString());
+            QWidget *cur = start;
+            for (int i = 0; i < 80 && cur; ++i) {
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+                QCoreApplication::sendEvent(cur, &press);
+                QKeyEvent rel(QEvent::KeyRelease, Qt::Key_Tab, Qt::NoModifier);
+                QCoreApplication::sendEvent(cur, &rel);
+                QWidget *next = QApplication::focusWidget();
+                if (!next || next == start) { out += QStringLiteral("loop back after %1\n").arg(i + 1); break; }
+                out += QStringLiteral("%1. %2 %3\n").arg(i + 1)
+                    .arg(QString::fromLatin1(next->metaObject()->className()))
+                    .arg(accName(next));
+                cur = next;
+            }
+            QFile df(QStringLiteral("/tmp/linghu-focus.log"));
+            if (df.open(QIODevice::WriteOnly | QIODevice::Truncate)) df.write(out.toUtf8());
+        });
+    }
+    refreshDeps();
+    refresh();
+    // 页面都建好之后再跳转（太早 setCurrentRow 时 stack 还是空的）
+    if (startPage > 0 && startPage < nav->count()) navigateToRow(startPage);
+    auto *timer = new QTimer(&win);
+    QObject::connect(timer, &QTimer::timeout, refresh);
+    timer->start(2000);
+    auto *depTimer = new QTimer(&win);
+    QObject::connect(depTimer, &QTimer::timeout, refreshDeps);
+    depTimer->start(10000);
+
+    // ================= Fn 键 OSD =================
+    FnOsd osd;
+    if (osdDemo == QStringLiteral("preview")) {
+        QTimer::singleShot(2200, &win, [&] {
+            osd.showKey(QStringLiteral("Fn+F6 · 智能档预览"), QStringLiteral("智能 · 长续航"), QStringLiteral("示例：仅用于界面预览"));
+        });
+    }
+    auto fnPreview = [](const QString &key) -> QPair<QString, QString> {
+        if (key == "F1") return {QStringLiteral("显隐玲狐窗口"), QStringLiteral("显示或隐藏玲狐主窗口")};
+        if (key == "F2") return {QStringLiteral("Wi-Fi 热点"), QStringLiteral("开启或关闭 Wi-Fi 热点")};
+        if (key == "F3") return {QStringLiteral("蓝牙键盘模式"), QStringLiteral("切换蓝牙键盘监听 / 停止")};
+        if (key == "F4") return {QStringLiteral("虚拟显示器"), QStringLiteral("开启或关闭 vkms 虚拟显示器")};
+        if (key == "F5") return {QStringLiteral("低噪音档"), QStringLiteral("切换为智能模式 · 低噪音档")};
+        if (key == "F6") return {QStringLiteral("智能档"), QStringLiteral("切换为智能模式 · 性能档")};
+        if (key == "F7") return {QStringLiteral("专家档"), QStringLiteral("切换为专家模式（自定义参数）")};
+        if (key == "F8") return {QStringLiteral("触控板开关"), QStringLiteral("启用或禁用触摸板")};
+        return {QStringLiteral("Fn+") + key, QString()};
+    };
+    auto fnDetail = [&](const QString &key, const QJsonObject &last) -> QString {
+        const QString msg = last.value("msg").toString();
+        const bool ok = last.value("ok").toBool();
+        if (key == "F1") return win.isVisible() ? QStringLiteral("玲狐窗口：已显示") : QStringLiteral("玲狐窗口：已隐藏");
+        if (key == "F2") {
+            const QJsonObject hs = callDaemon("state.get").value("result").toObject().value("hotspot").toObject();
+            const QString ssid = hs.value("ssid").toString();
+            const QString psk = hs.value("psk").toString();
+            QString s = QStringLiteral("Wi-Fi 热点：") + (hs.value("active").toBool() ? QStringLiteral("已开启") : QStringLiteral("已关闭"));
+            if (!ssid.isEmpty())
+                s += QStringLiteral("\nSSID：") + ssid + QStringLiteral("    密码：") + (psk.isEmpty() ? QStringLiteral("（无）") : psk);
+            else
+                s += QStringLiteral("\n") + (msg.isEmpty() ? QStringLiteral("未配置热点") : msg);
+            return s;
+        }
+        if (key == "F3") {
+            const QJsonObject br = callDaemon("btkeyboard.get").value("result").toObject();
+            if (br.isEmpty()) return QStringLiteral("蓝牙键盘服务未运行");
+            const QString st = br.value("state").toString();
+            QString s = QStringLiteral("蓝牙键盘：") + (st == QStringLiteral("connected") ? QStringLiteral("已连接")
+                : st == QStringLiteral("listening") ? QStringLiteral("监听中") : QStringLiteral("关闭"));
+            if (br.value("allow_through").toBool()) s += QStringLiteral("（已放行本机键盘）");
+            else if (st == QStringLiteral("connected")) s += QStringLiteral("（转发本机键盘）");
+            return s;
+        }
+        if (key == "F4") {
+            const QJsonObject vr = callDaemon("vdisplay.get").value("result").toObject();
+            return QStringLiteral("虚拟显示器：") + (vr.value("active").toBool() ? QStringLiteral("已开启") : QStringLiteral("已关闭"));
+        }
+        if (key == "F5" || key == "F6" || key == "F7") {
+            const QJsonObject r = callDaemon("state.get").value("result").toObject();
+            const QString mode = r.value("mode").toString();
+            const QString style = r.value("style").toString();
+            const QString modeName = mode == "smart" ? QStringLiteral("智能模式") : mode == "manual" ? QStringLiteral("专家模式") : QStringLiteral("系统模式");
+            const QString styleName = style == "performance" ? QStringLiteral("性能档") : style == "quiet" ? QStringLiteral("低噪音档")
+                : style == "battery" ? QStringLiteral("长续航档") : style;
+            QString s;
+            if (mode == "manual") {
+                const QJsonObject tdp = r.value("tdp").toObject();
+                const QJsonObject fan = r.value("fan").toObject();
+                s = QStringLiteral("专家模式：已应用\nSTAPM %1 W · Fast %2 W · Slow %3 W · 风扇 %4")
+                    .arg(tdp.value("stapm_mw").toInt() / 1000).arg(tdp.value("fast_mw").toInt() / 1000)
+                    .arg(tdp.value("slow_mw").toInt() / 1000)
+                    .arg(fan.value("manual").toBool() ? QString::number(fan.value("percent").toInt()) + QStringLiteral("%") : QStringLiteral("自动"));
+            } else {
+                s = QStringLiteral("%1 · %2").arg(modeName, styleName);
+            }
+            if (!ok && !msg.isEmpty()) s += QStringLiteral("\n") + msg;
+            return s;
+        }
+        if (key == "F8") {
+            const QJsonObject tr = callDaemon("touchpad.get").value("result").toObject();
+            return QStringLiteral("触控板：") + (tr.value("enabled").toBool() ? QStringLiteral("已启用") : QStringLiteral("已禁用"));
+        }
+        return msg;
+    };
+    GridOsd bigOsd, customOsd;
+    const QList<QPair<QString, QString>> bigItems{
+        {"F1", "显隐玲狐窗口"}, {"F2", "Wi-Fi 热点"}, {"F3", "蓝牙键盘模式"}, {"F4", "虚拟显示器"},
+        {"F5", "低噪音档"}, {"F6", "智能档"}, {"F7", "专家档"}, {"F8", "触控板开关"},
+        {"F9", "静音"}, {"F10", "音量−"}, {"F11", "音量+"}, {"F12", "自定义键 L1~L4"}};
+    const QList<QPair<QString, QString>> customItems{
+        {"L1", "自定义按键 1"}, {"L2", "自定义按键 2"}, {"L3", "自定义按键 3"}, {"L4", "自定义按键 4"}};
+    qint64 lastEvSeq = -1;
+    auto *hkTimer = new QTimer(&win);
+    QObject::connect(hkTimer, &QTimer::timeout, [&] {
+        QJsonObject r = callDaemon("events.get");
+        if (!r.value("ok").toBool()) return;
+        const QJsonObject res = r.value("result").toObject();
+        const qint64 topSeq = res.value("seq").toVariant().toLongLong();
+        if (lastEvSeq < 0) { lastEvSeq = topSeq; return; }
+        const QJsonArray events = res.value("events").toArray();
+        for (const QJsonValue &v : events) {
+            const QJsonObject e = v.toObject();
+            const qint64 seq = e.value("seq").toVariant().toLongLong();
+            if (seq <= lastEvSeq) continue;
+            lastEvSeq = seq;
+            const QString kind = e.value("kind").toString();
+            const QString key = e.value("key").toString();
+            const QString action = e.value("action").toString();
+            if (kind == "osd_big_open") {
+                bigOsd.open(QStringLiteral("Fn 快捷键总览"), bigItems, 4, QStringLiteral("按住 Meta：按 Fn 键（松开触发）；松开 Meta 取消"));
+            } else if (kind == "osd_big_close") {
+                bigOsd.closeOsd();
+            } else if (kind == "osd_custom_open") {
+                customOsd.open(QStringLiteral("自定义按键 L1~L4"), customItems, 2, QStringLiteral("按住 F12：按 L1~L4（松开触发）；松开 F12 取消"));
+            } else if (kind == "osd_custom_close") {
+                customOsd.closeOsd();
+            } else if (kind == "highlight") {
+                if (bigOsd.active()) bigOsd.highlight(key);
+                if (customOsd.active()) customOsd.highlight(key);
+            } else if (kind == "cancel") {
+                if (bigOsd.active()) bigOsd.clearHighlight();
+                if (customOsd.active()) customOsd.clearHighlight();
+            } else if (kind == "result") {
+                if (action == "window_toggle") {
+                    if (win.isVisible()) win.hide(); else { win.show(); win.raise(); win.activateWindow(); }
+                }
+                if (action == "custom") {
+                    if (customOsd.active()) customOsd.result(key + QStringLiteral(" 已触发"));
+                    continue;
+                }
+                const auto pv = fnPreview(key);
+                const QString detail = fnDetail(key, e);
+                if (bigOsd.active()) {
+                    bigOsd.result(QStringLiteral("Fn+") + key + QStringLiteral(" · ") + pv.first + QStringLiteral(" — ") + detail);
+                } else {
+                    osd.showKey(QStringLiteral("Fn+") + key + QStringLiteral(" · ") + pv.first, pv.second, detail);
+                }
+            }
+        }
+    });
+    hkTimer->start(80);
+
+    win.show();
+    // ================= 启动闸门：服务检测 / 启动 / 失败处理 =================
+    auto runCmd = [](const QString &prog, const QStringList &args, int ms, bool *ok = nullptr) {
+        QProcess p;
+        p.start(prog, args);
+        if (!p.waitForStarted(500)) {
+            if (ok) *ok = false;
+            return QStringLiteral("无法启动 %1").arg(prog);
+        }
+        if (!p.waitForFinished(ms)) {
+            p.kill(); p.waitForFinished(200);
+            if (ok) *ok = false;
+            return QStringLiteral("超时");
+        }
+        if (p.exitStatus() != QProcess::NormalExit) {
+            if (ok) *ok = false;
+            return QStringLiteral("异常退出");
+        }
+        if (ok) *ok = (p.exitCode() == 0);
+        return QString::fromUtf8(p.readAllStandardOutput());
+    };
+    const QString systemctlBin = QFileInfo::exists(QStringLiteral("/run/current-system/sw/bin/systemctl"))
+        ? QStringLiteral("/run/current-system/sw/bin/systemctl") : QStringLiteral("systemctl");
+    const QString journalctlBin = QFileInfo::exists(QStringLiteral("/run/current-system/sw/bin/journalctl"))
+        ? QStringLiteral("/run/current-system/sw/bin/journalctl") : QStringLiteral("journalctl");
+    std::function<void()> StartupRetry;
+    auto showInstallDialog = [&] {
+        QDialog dlg(&win);
+        dlg.setWindowTitle(QStringLiteral("安装玲狐服务"));
+        dlg.resize(520, 260);
+        auto *v = new QVBoxLayout(&dlg);
+        auto *t = new QPlainTextEdit;
+        t->setReadOnly(true);
+        t->setPlainText(QStringLiteral("玲狐需要 linghud 服务才能正常使用。\n\nNixOS（声明式）：\n  services.linghu.enable = true;\n  sudo nixos-rebuild switch --flake <flake路径>#linglong\n\n其他 Linux：\n  请按项目安装文档安装并启动 linghud 服务（需要 /run/linghud.sock）。\n\n安装完成后点击「重新检测」。"));
+        v->addWidget(t, 1);
+        auto *row = new QHBoxLayout;
+        auto *copy = new QPushButton(QStringLiteral("复制命令"));
+        auto *recheck = new QPushButton(QStringLiteral("重新检测"));
+        auto *close = new QPushButton(QStringLiteral("关闭"));
+        row->addWidget(copy); row->addStretch(1); row->addWidget(recheck); row->addWidget(close);
+        v->addLayout(row);
+        QObject::connect(copy, &QPushButton::clicked, [&] {
+            QGuiApplication::clipboard()->setText(QStringLiteral("sudo nixos-rebuild switch --flake <配置目录>#<主机名>"));
+            copy->setText(QStringLiteral("已复制"));
+            QTimer::singleShot(1500, copy, [copy] { copy->setText(QStringLiteral("复制命令")); });
+        });
+        QObject::connect(recheck, &QPushButton::clicked, &dlg, &QDialog::accept);
+        QObject::connect(close, &QPushButton::clicked, &dlg, &QDialog::reject);
+        if (dlg.exec() == QDialog::Accepted && StartupRetry) StartupRetry();
+    };
+    auto showLogDialog = [&] {
+        bool logOk = false;
+        const QString logOut = runCmd(journalctlBin, {QStringLiteral("-u"), QStringLiteral("linghud.service"), QStringLiteral("-b"), QStringLiteral("-n"), QStringLiteral("100"), QStringLiteral("--no-pager")}, 1500, &logOk);
+        const QString text = logOk ? logOut
+            : QStringLiteral("当前用户无法读取系统服务日志，以下仅显示客户端诊断：\n") + logOut;
+        QDialog dlg(&win);
+        dlg.setWindowTitle(QStringLiteral("服务日志"));
+        dlg.resize(640, 420);
+        auto *v = new QVBoxLayout(&dlg);
+        auto *te = new QPlainTextEdit;
+        te->setReadOnly(true);
+        te->setPlainText(text);
+        te->setStyleSheet(QStringLiteral("QPlainTextEdit{background:%1;color:%2;border:1px solid %3;font-family:monospace;font-size:13px;}")
+            .arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::TextPrimary), Tok::qs(Tok::BorderSubtle)));
+        v->addWidget(te, 1);
+        auto *row = new QHBoxLayout;
+        auto *copy = new QPushButton(QStringLiteral("复制诊断信息"));
+        auto *close = new QPushButton(QStringLiteral("关闭"));
+        row->addWidget(copy); row->addStretch(1); row->addWidget(close);
+        v->addLayout(row);
+        QObject::connect(copy, &QPushButton::clicked, [&] { QGuiApplication::clipboard()->setText(text); });
+        QObject::connect(close, &QPushButton::clicked, &dlg, &QDialog::reject);
+        dlg.exec();
+    };
+    auto *pollTimer = new QTimer(&win);
+    auto *slowTimer = new QTimer(&win);
+    auto *timeoutTimer = new QTimer(&win);
+    slowTimer->setSingleShot(true); slowTimer->setInterval(3000);
+    timeoutTimer->setSingleShot(true); timeoutTimer->setInterval(10000);
+    quint64 attemptId = 0;
+    auto connectOk = [&] { return callDaemon("state.get").value("ok").toBool(); };
+    auto finishReady = [&] {
+        ++attemptId;
+        pollTimer->stop(); slowTimer->stop(); timeoutTimer->stop();
+        gate->installCb = nullptr; gate->helpCb = nullptr; gate->retryCb = nullptr; gate->logCb = nullptr;
+        rootStack->setCurrentWidget(shell);
+    };
+    auto beginPoll = [&] {
+        const quint64 my = ++attemptId;
+        pollTimer->stop(); slowTimer->stop(); timeoutTimer->stop();
+        slowTimer->disconnect(); timeoutTimer->disconnect(); pollTimer->disconnect();
+        gate->showStarting(false);
+        if (connectOk()) { finishReady(); return; }
+        QObject::connect(slowTimer, &QTimer::timeout, &win, [&, my] { if (attemptId == my) gate->showStarting(true); });
+        QObject::connect(timeoutTimer, &QTimer::timeout, &win, [&, my] {
+            if (attemptId != my) return;
+            pollTimer->stop();
+            gate->showFailed(QStringLiteral("玲狐服务启动超时"), QStringLiteral("等待 10 秒后仍未连接到服务。"));
+        });
+        QObject::connect(pollTimer, &QTimer::timeout, &win, [&, my] {
+            if (attemptId != my) return;
+            if (connectOk()) finishReady();
+        });
+        slowTimer->start(); timeoutTimer->start(); pollTimer->start(300);
+    };
+    StartupRetry = [&] {
+        ++attemptId;
+        pollTimer->stop(); slowTimer->stop(); timeoutTimer->stop();
+        gate->showChecking();
+        if (connectOk()) { finishReady(); return; }
+        bool unitOk = false;
+        const QString unitOut = runCmd(systemctlBin, {QStringLiteral("show"), QStringLiteral("linghud.service"), QStringLiteral("--property=LoadState"), QStringLiteral("--property=ActiveState"), QStringLiteral("--property=SubState"), QStringLiteral("--property=Result")}, 1200, &unitOk);
+        if (!unitOk || unitOut.trimmed().isEmpty()) {
+            gate->showFailed(QStringLiteral("无法检测玲狐服务"), QStringLiteral("无法读取系统服务状态，请检查系统服务管理器。"));
+            return;
+        }
+        QMap<QString, QString> props;
+        for (const QString &line : unitOut.split('\n', Qt::SkipEmptyParts)) {
+            const int i = line.indexOf('=');
+            if (i > 0) props.insert(line.left(i).trimmed(), line.mid(i + 1).trimmed());
+        }
+        const QString load = props.value(QStringLiteral("LoadState"));
+        const QString active = props.value(QStringLiteral("ActiveState"));
+        if (load == QStringLiteral("masked")) { gate->showFailed(QStringLiteral("玲狐服务已被屏蔽"), QStringLiteral("请解除服务屏蔽后重试。")); return; }
+        if (load == QStringLiteral("not-found")) { gate->showMissing(); return; }
+        if (load.isEmpty()) { gate->showFailed(QStringLiteral("无法检测玲狐服务"), QStringLiteral("无法读取系统服务状态，请检查系统服务管理器。")); return; }
+        if (active == QStringLiteral("active") || active == QStringLiteral("activating")) { beginPoll(); return; }
+        const quint64 my = ++attemptId;
+        gate->showStarting(false);
+        auto *sp = new QProcess(&win);
+        QObject::connect(sp, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [&, sp, my](int code, QProcess::ExitStatus st) {
+            const QString err = QString::fromUtf8(sp->readAllStandardError()).trimmed();
+            sp->deleteLater();
+            if (attemptId != my) return;
+            if ((st != QProcess::NormalExit || code != 0) &&
+                (err.contains(QStringLiteral("Access denied")) || err.contains(QStringLiteral("Interactive authentication required")))) {
+                gate->showFailed(QStringLiteral("无法访问玲狐服务"), QStringLiteral("当前用户没有权限启动服务，请在系统授权窗口确认或检查权限设置。"));
+                return;
+            }
+            beginPoll();
+        });
+        QObject::connect(sp, &QProcess::errorOccurred, [&, sp, my](QProcess::ProcessError) {
+            sp->deleteLater();
+            if (attemptId == my) beginPoll();
+        });
+        sp->start(systemctlBin, {QStringLiteral("start"), QStringLiteral("linghud.service")});
+    };
+    gate->installCb = showInstallDialog;
+    gate->helpCb = showInstallDialog;
+    gate->retryCb = [&] { StartupRetry(); };
+    gate->logCb = showLogDialog;
+    QTimer::singleShot(0, &win, [&] { StartupRetry(); });
+    if (scrollBottom)
+        QTimer::singleShot(400, &win, [&] { scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum()); });
+
+    QSystemTrayIcon tray;
+    tray.setIcon(QIcon(shareFile(QStringLiteral("linghu-mark-app.svg"))));
+    tray.setToolTip("玲狐");
+    QMenu trayMenu;
+    trayMenu.addAction("显示窗口", &win, &QWidget::show);
+    trayMenu.addAction("退出", &app, &QApplication::quit);
+    tray.setContextMenu(&trayMenu);
+    tray.show();
+
+    return app.exec();
+}

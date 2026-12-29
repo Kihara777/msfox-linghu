@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: LicenseRef-MITNC-1.1 */
+#ifndef LINGHU_INTERNAL_H
+#define LINGHU_INTERNAL_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+int ll__read_text(const char *path, char *buf, size_t buflen);
+bool ll__read_double(const char *path, double *out);
+bool ll__read_long(const char *path, long *out);
+int ll__write_text(const char *path, const char *s);
+int ll__exec_capture(const char *const argv[], char *out, size_t outlen, int *exit_code);
+/* 按 hwmon 的 name 找 /sys/class/hwmon/hwmonN；0 = 找到 */
+int ll__hwmon_dir(const char *name, char *dir, size_t dirlen);
+
+#endif

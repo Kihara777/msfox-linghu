@@ -1,0 +1,54 @@
+# 安装指南
+
+## NixOS（声明式）
+
+1. 把本仓库加为 flake input（或 `path:/path/to/msfox-linghu`）
+2. 在系统配置里引入模块并打开可选组件：
+
+```nix
+{ inputs, ... }: {
+  imports = [ inputs.linglong.nixosModules.linghu ];
+  services.linghu = {
+    enable = true;     # linghud 服务 + linglong 组 + <user> 入组
+    plasmoid = true;   # Plasma 6 小组件 + plasma5support
+    qtApp = true;      # linghu-qt 控制面板（带托盘图标 + .desktop）
+    autostart = false; # 登录后自启动 linghu-qt 到托盘
+    btKeyboard = false; # 蓝牙键盘（BLE HOGP 外设）服务 linghu-btkbd（Fn+F3 控制；需 bluetoothd）
+  };
+  # 玲狐小姐（本地助手）默认包含 DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M（构建时下载模型 + modelPresets）；
+  # 要加更多模型：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }，详见 docs/linghu-assistant.md。
+  # 设备依赖：ryzen_smu 模块 + ryzenadj（玲珑的 hosts/linglong.nix 已含）
+  boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
+  boot.kernelModules = [ "ryzen_smu" ];
+}
+```
+
+3. `nixos-rebuild switch`，然后 `systemctl status linghud`；`llctl state.get` 验证。
+
+组件源码路径：`liblinghu/`（C 库）、`linghud/`（服务）、`plasma-plugin/`、`qt-app/`、`dsh-plugin/`；
+都可通过根 flake 的 `packages.x86_64-linux.*` 单独构建：`liblinghu`, `linghud`, `linghu-qt`,
+`linghu-plasmoid`, `linghu-suite`, `linghu-tarball`。
+
+## 其它系统（非 NixOS，暂为「可搬运目录」）
+
+`nix build <项目根>#linghu-suite` 得到一个目录（`bin/llctl`, `bin/linghu-qt`, `libexec/linghud`,
+`lib/liblinghu.so`, `include/linghu.h`, `share/linglong/docs…`）。**它仍依赖 /nix/store**（Qt、glibc 等），
+只能在 NixOS 或装了 Nix store 的环境跑；真正的通用包（AppImage 捆绑依赖）尚未实现。
+
+systemd 单元示例：
+
+```ini
+[Unit]
+Description=Linglong Host shared daemon
+After=systemd-udevd.service
+
+[Service]
+ExecStart=/opt/linglong/libexec/linghud
+Environment=LINGHUD_GROUP=linglong
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+依赖清单见 `llctl deps.get` / `liblinghu` 的 `ll_dependencies()`（缺依赖会明确报错，不静默通过）。

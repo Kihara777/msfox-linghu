@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <!-- 深空黑紫底：贴合壁纸宇宙基调 -->
+    <linearGradient id="msfox-mark-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d0420"/>
+      <stop offset="0.52" stop-color="#09071a"/>
+      <stop offset="1" stop-color="#040d24"/>
+    </linearGradient>
+    <!-- 左品红 / 右青蓝微弱氛围光晕 -->
+    <radialGradient id="msfox-mark-glow-l" cx="0.14" cy="0.28" r="0.64">
+      <stop offset="0" stop-color="#c610f8" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#c610f8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="msfox-mark-glow-r" cx="0.88" cy="0.72" r="0.60">
+      <stop offset="0" stop-color="#36bafb" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#36bafb" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 极细光环内描边：呼应壁纸双色圆环，让深底图标在暗色桌面清晰浮现 -->
+    <linearGradient id="msfox-mark-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff55f4" stop-opacity="0.48"/>
+      <stop offset="0.5" stop-color="#8a4dff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#28ccff" stop-opacity="0.48"/>
+    </linearGradient>
+    <!-- 主体电光霓虹渐变（userSpaceOnUse 跨全字统一过渡） -->
+    <linearGradient id="msfox-mark-main" x1="96" y1="0" x2="416" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff55f4"/>
+      <stop offset="0.48" stop-color="#8a4dff"/>
+      <stop offset="1" stop-color="#28ccff"/>
+    </linearGradient>
+    <!-- 唯一强调方块：致敬首界 ARFirst 徽标橙红单块 (#ff5135) -->
+    <linearGradient id="msfox-mark-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff4338"/>
+      <stop offset="1" stop-color="#ff5c35"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#msfox-mark-bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#msfox-mark-glow-l)"/>
+  <rect width="512" height="512" rx="112" fill="url(#msfox-mark-glow-r)"/>
+  <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="url(#msfox-mark-rim)" stroke-width="4"/>
+  <!-- 5×4 网格（cell=64, x:96..416, y:160..416）+ 顶部 64×64 狐耳（y:96..160），整体 320×320 绝对居中，32px 下全边对齐整像素 -->
+  <g fill="url(#msfox-mark-main)">
+    <!-- 左侧连通体：左狐耳 + 左竖列0（m/M 左柱）+ (1,1) 斜肩凸起 -->
+    <path d="M96,96 L160,160 V224 H224 V288 H160 V416 H96 Z"/>
+    <!-- 顶行中格 (0,2)：F 顶横左端，与 (1,1) 对角顶点相接 -->
+    <rect x="224" y="160" width="64" height="64"/>
+    <!-- 右侧顶块：右狐耳 + (0,4) F 顶横右端 / M 右肩 -->
+    <path d="M352,160 L416,96 V224 H352 Z"/>
+    <!-- 中下倒 L 连通体：(2,2)-(2,3) F 中横 + (3,2) 共用竖脚，与 (1,1) 对角顶点相接 -->
+    <path d="M224,288 H352 V352 H288 V416 H224 Z"/>
+    <!-- 右下孤块 (3,4)：与 (2,3) 对角顶点相接，呼应首界右下结构与狐尾/X 下脚 -->
+    <rect x="352" y="352" width="64" height="64"/>
+  </g>
+  <!-- 唯一橙红强调方块：(0,3) F 顶横内格，避免压断右耳并形成冷暖对撞 -->
+  <rect x="288" y="160" width="64" height="64" fill="url(#msfox-mark-accent)"/>
+</svg>

@@ -1,0 +1,68 @@
+=== page 0 ===
+start: QScrollArea 首页内容
+1. QAbstractButton 性能管理
+2. QAbstractButton 核显调校
+3. QAbstractButton 无线热点
+4. QAbstractButton 键盘模式
+5. QAbstractButton 虚拟屏幕
+6. QAbstractButton 玲狐小姐
+7. QAbstractButton 关于设备
+loop back after 8
+=== page 1 ===
+start: QToolButton 折叠导航栏
+1. QListWidget 页面导航
+2. QScrollArea 页面内容
+3. QPushButton 系统
+loop back after 4
+=== page 2 ===
+start: QToolButton 折叠导航栏
+1. QListWidget 页面导航
+2. QScrollArea 页面内容
+3. QComboBox 高性能 · 带电
+4. QRadioButton 自动（驱动按负载调频）
+5. QSpinBox GTT 共享显存（0=不改）
+6. QPushButton 保存到配置档
+7. QPushButton 应用并验证
+8. QPushButton 清除 GPU 配置
+loop back after 9
+=== page 3 ===
+start: QToolButton 折叠导航栏
+1. QListWidget 页面导航
+2. QScrollArea 页面内容
+3. QLineEdit 热点名称
+4. QLineEdit 热点密码（至少 8 位）
+5. QCheckBox 开启 Wi-Fi 热点（应用后生效）
+6. QPushButton 应用热点设置
+loop back after 7
+=== page 4 ===
+start: QToolButton 折叠导航栏
+1. QListWidget 页面导航
+2. QScrollArea 页面内容
+3. QCheckBox 启用触摸板
+4. QCheckBox 蓝牙键盘模式（Fn+F3）
+loop back after 5
+=== page 5 ===
+start: QToolButton 折叠导航栏
+1. QListWidget 页面导航
+2. QScrollArea 页面内容
+3. QCheckBox 开启虚拟显示器（立即生效）
+4. QCheckBox 指示灯 1（虚拟显示器指示）
+5. QCheckBox 指示灯 2（蓝牙键盘 / Wi-Fi Direct 指示）
+loop back after 6
+=== page 6 ===
+start: QToolButton 折叠导航栏
+1. QListWidget 页面导航
+2. QComboBox 请用 get_current_time 工具获取当前时间，然后一句话告诉我。
+3. QPushButton 开始新对话
+4. QComboBox qwen3.5-9b-q4_k_m
+5. QComboBox 自由对话
+6. QScrollArea 对话记录
+7. QPushButton 复制最近一条完整回复
+8. QPlainTextEdit 消息输入
+loop back after 9
+=== page 7 ===
+start: QToolButton 折叠导航栏
+1. QListWidget 页面导航
+2. QScrollArea 页面内容
+3. QListWidget 依赖列表
+loop back after 4

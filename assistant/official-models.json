@@ -1,0 +1,178 @@
+[
+ {
+  "name": "Meta-Llama-3.1-8B-Instruct",
+  "id": "bartowski_Meta-Llama-3.1-8B-Instruct-GGUF",
+  "quant": "Q4_K_M",
+  "tier": "expected",
+  "size": 4920739232,
+  "multi": false,
+  "files": [
+   {
+    "name": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+    "size": 4920739232,
+    "url": "https://www.modelscope.cn/models/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/master/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+    "sha256": "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c"
+   }
+  ]
+ },
+ {
+  "name": "CoPaw-Flash-9B-GGUF",
+  "id": "marksverdhei_CoPaw-Flash-9B-GGUF",
+  "quant": "Q4_K_M",
+  "tier": "expected",
+  "size": 5629109088,
+  "multi": false,
+  "files": [
+   {
+    "name": "CoPaw-Flash-9B-Q4_K_M.gguf",
+    "size": 5629109088,
+    "url": "https://www.modelscope.cn/models/marksverdhei/CoPaw-Flash-9B-GGUF/resolve/master/CoPaw-Flash-9B-Q4_K_M.gguf",
+    "sha256": "155b71614fb4cd115074f02747bc008f3b2852c3b896f89ddb98e7c6f5f32d13"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3.5-9B",
+  "id": "unsloth_Qwen3.5-9B-GGUF",
+  "quant": "Q4_K_M",
+  "tier": "tested",
+  "size": 5680522464,
+  "multi": false,
+  "files": [
+   {
+    "name": "Qwen3.5-9B-Q4_K_M.gguf",
+    "size": 5680522464,
+    "url": "https://www.modelscope.cn/models/unsloth/Qwen3.5-9B-GGUF/resolve/master/Qwen3.5-9B-Q4_K_M.gguf",
+    "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+   }
+  ]
+ },
+ {
+  "name": "gemma-2-9b-it",
+  "id": "LLM-Research_gemma-2-9b-it-GGUF",
+  "quant": "Q4_K_M",
+  "tier": "expected",
+  "size": 5761057728,
+  "multi": false,
+  "files": [
+   {
+    "name": "gemma-2-9b-it-Q4_K_M.gguf",
+    "size": 5761057728,
+    "url": "https://www.modelscope.cn/models/LLM-Research/gemma-2-9b-it-GGUF/resolve/master/gemma-2-9b-it-Q4_K_M.gguf",
+    "sha256": "13b2a7b4115bbd0900162edcebe476da1ba1fc24e718e8b40d32f6e300f56dfe"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3.5-27B",
+  "id": "unsloth_Qwen3.5-27B-GGUF",
+  "quant": "IQ2_XXS",
+  "tier": "low-quant",
+  "size": 8573593504,
+  "multi": false,
+  "files": [
+   {
+    "name": "Qwen3.5-27B-UD-IQ2_XXS.gguf",
+    "size": 8573593504,
+    "url": "https://www.modelscope.cn/models/unsloth/Qwen3.5-27B-GGUF/resolve/master/Qwen3.5-27B-UD-IQ2_XXS.gguf",
+    "sha256": "097435ea0befcd2edca4934b5ff387388d0396dea6b5c4c17a02ed8c696ae958"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3.6-27B-MTP-GGUF",
+  "id": "unsloth_Qwen3.6-27B-MTP-GGUF",
+  "quant": "IQ2_XXS",
+  "tier": "low-quant",
+  "size": 9567265920,
+  "multi": false,
+  "files": [
+   {
+    "name": "Qwen3.6-27B-UD-IQ2_XXS.gguf",
+    "size": 9567265920,
+    "url": "https://www.modelscope.cn/models/unsloth/Qwen3.6-27B-MTP-GGUF/resolve/master/Qwen3.6-27B-UD-IQ2_XXS.gguf",
+    "sha256": "844907b21d12669ce23de622e13d923581112b465f245bee1d0d84d519327b6f"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3.6-35B-A3B-GGUF",
+  "id": "unsloth_Qwen3.6-35B-A3B-GGUF",
+  "quant": "6-35B-A3B-UD-IQ1_M",
+  "tier": "low-quant",
+  "size": 10047748800,
+  "multi": false,
+  "files": [
+   {
+    "name": "Qwen3.6-35B-A3B-UD-IQ1_M.gguf",
+    "size": 10047748800,
+    "url": "https://www.modelscope.cn/models/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/master/Qwen3.6-35B-A3B-UD-IQ1_M.gguf",
+    "sha256": "c583508895428481dcd27a13ca14285476366eb2360aaea02beefc1e026aa4b1"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3-30B-Instruct-2507",
+  "id": "unsloth_Qwen3-30B-A3B-Instruct-2507-GGUF",
+  "quant": "IQ2_XXS",
+  "tier": "low-quant",
+  "size": 10341814688,
+  "multi": false,
+  "files": [
+   {
+    "name": "Qwen3-30B-A3B-Instruct-2507-UD-IQ2_XXS.gguf",
+    "size": 10341814688,
+    "url": "https://www.modelscope.cn/models/unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF/resolve/master/Qwen3-30B-A3B-Instruct-2507-UD-IQ2_XXS.gguf",
+    "sha256": "aa0b04ac05f71aa94b542b074500b3de956608365e74f0e1d97ae0d6a6380269"
+   }
+  ]
+ },
+ {
+  "name": "GLM-4.7-Flash",
+  "id": "unsloth_GLM-4.7-Flash-GGUF",
+  "quant": "IQ2_XXS",
+  "tier": "low-quant",
+  "size": 10513625440,
+  "multi": false,
+  "files": [
+   {
+    "name": "GLM-4.7-Flash-UD-IQ2_XXS.gguf",
+    "size": 10513625440,
+    "url": "https://www.modelscope.cn/models/unsloth/GLM-4.7-Flash-GGUF/resolve/master/GLM-4.7-Flash-UD-IQ2_XXS.gguf",
+    "sha256": "d927162886f337ef4e1ddbeb6de1aac2872981629291d3b2444da9e6a1205166"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3.5-35B",
+  "id": "unsloth_Qwen3.5-35B-A3B-GGUF",
+  "quant": "IQ2_XXS",
+  "tier": "low-quant",
+  "size": 10656955008,
+  "multi": false,
+  "files": [
+   {
+    "name": "Qwen3.5-35B-A3B-UD-IQ2_XXS.gguf",
+    "size": 10656955008,
+    "url": "https://www.modelscope.cn/models/unsloth/Qwen3.5-35B-A3B-GGUF/resolve/master/Qwen3.5-35B-A3B-UD-IQ2_XXS.gguf",
+    "sha256": "2a809de317cfd49ac9130b95619ee6ac039a855e467015b3e996eb61af84718b"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3.6-35B-A3B-MTP-GGUF",
+  "id": "unsloth_Qwen3.6-35B-A3B-MTP-GGUF",
+  "quant": "6-35B-A3B-UD-IQ1_M",
+  "tier": "low-quant",
+  "size": 11366414624,
+  "multi": false,
+  "files": [
+   {
+    "name": "Qwen3.6-35B-A3B-UD-IQ1_M.gguf",
+    "size": 11366414624,
+    "url": "https://www.modelscope.cn/models/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/master/Qwen3.6-35B-A3B-UD-IQ1_M.gguf",
+    "sha256": "223db8b347ebe3d75f43a0fd998eb86148c9744635066c6782662208ddc14867"
+   }
+  ]
+ }
+]
