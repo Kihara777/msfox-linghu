@@ -595,5 +595,20 @@
   "请选择一项，或手动输入回答": "Choose an option, or type an answer",
   "当前回答方式": "Current answer source",
   "将发送手动回答": "Will send the typed answer",
-  "已选第 %1 项": "Option %1 selected"
+  "已选第 %1 项": "Option %1 selected",
+  "共用 %1": "Total %1",
+  "已用 %1": "Elapsed %1",
+  "查看目标 ›": "View goal ›",
+  "目标详情": "Goal details",
+  "目标：%1，%2，子任务已完成 %3 项，共 %4 项，查看详情": "Goal: %1, %2, %3 of %4 subtasks done, view details",
+  "子任务 %1/%2 ›": "Subtasks %1/%2 ›",
+  "本地运行 ⓘ": "Local runtime ⓘ",
+  "本地助手详情": "Local assistant details",
+  "联网搜索已启用（本地 SearXNG）": "Web search is enabled (local SearXNG)",
+  "系统配置已禁用联网搜索与网页读取。若要启用，请检查 NixOS 的 services.linghu.webSearch。": "The system configuration disabled web search and page fetching. To enable them, check services.linghu.webSearch in NixOS.",
+  "未配置联网工具": "Web tools are not configured",
+  "确认跳过": "Confirm skip",
+  "确认跳过，舍弃回答": "Confirm skip and discard the answer",
+  "将舍弃当前回答": "The current answer will be discarded",
+  "跳过这个问题，不发送回答": "Skip this question without sending an answer"
 }

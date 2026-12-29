@@ -28,6 +28,8 @@
 #include <QPair>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QMouseEvent>
+#include <QCloseEvent>
 #include <QUrl>
 #include <QUrlQuery>
 #include <vector>
@@ -1517,7 +1519,7 @@ public:
     }
 };
 
-// 目标卡片：目标文字 + 进度条 + 子任务列表（可折叠）+ 已用时。
+// 目标条（v4）：一行紧凑条（标题 + 状态/用时/子任务 + 4px 进度），整条可点/可聚焦，详情在弹层。
 class GoalCard : public QFrame
 {
 public:
@@ -1525,9 +1527,10 @@ public:
     {
         setObjectName("toolCard");
         setStyleSheet(QStringLiteral("QFrame#toolCard { background-color: %1; border: 1px solid %2; border-radius: 12px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
+        setFocusPolicy(Qt::StrongFocus);
         auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(12, 10, 12, 10);
-        v->setSpacing(6);
+        v->setContentsMargins(12, 8, 12, 8);
+        v->setSpacing(4);
         auto *h = new QHBoxLayout;
         h->setSpacing(8);
         auto *tag = new QLabel(T("目标"));
@@ -1537,39 +1540,19 @@ public:
         QFont tf = m_title->font();
         tf.setBold(true);
         m_title->setFont(tf);
-        m_title->setWordWrap(true);
         m_title->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextPrimary)));
+        m_title->setMinimumWidth(0);
+        m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         h->addWidget(m_title, 1);
-        m_state = new QLabel;
-        m_state->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
-        h->addWidget(m_state);
+        m_right = new QLabel;
+        m_right->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
+        h->addWidget(m_right);
         v->addLayout(h);
-        auto *ph = new QHBoxLayout;
-        ph->setSpacing(8);
         m_bar = new QProgressBar;
         m_bar->setTextVisible(false);
-        m_bar->setFixedHeight(6);
-        m_bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 3px; } QProgressBar::chunk { background: %2; border-radius: 3px; }").arg(Tok::qs(Tok::Bg2), Tok::qs(Tok::Cyan)));
-        ph->addWidget(m_bar, 1);
-        m_elapsed = new QLabel;
-        m_elapsed->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextMuted)));
-        ph->addWidget(m_elapsed);
-        v->addLayout(ph);
-        m_taskToggle = new QPushButton;
-        m_taskToggle->setFlat(true);
-        m_taskToggle->setStyleSheet(QStringLiteral("text-align: left; border: none; background: transparent; color: %1;").arg(Tok::qs(Tok::TextMuted)));
-        v->addWidget(m_taskToggle);
-        m_tasksBody = new QWidget;
-        m_tasksLay = new QVBoxLayout(m_tasksBody);
-        m_tasksLay->setContentsMargins(0, 0, 0, 0);
-        m_tasksLay->setSpacing(2);
-        m_tasksBody->setVisible(false);
-        v->addWidget(m_tasksBody);
-        QObject::connect(m_taskToggle, &QPushButton::clicked, [this]() {
-            const bool show = !m_tasksBody->isVisible();
-            m_tasksBody->setVisible(show);
-            m_taskToggle->setText(taskToggleText(show));
-        });
+        m_bar->setFixedHeight(4);
+        m_bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 2px; } QProgressBar::chunk { background: %2; border-radius: 2px; }").arg(Tok::qs(Tok::Bg2), Tok::qs(Tok::Cyan)));
+        v->addWidget(m_bar);
         m_timer = new QTimer(this);
         m_timer->setInterval(1000);
         QObject::connect(m_timer, &QTimer::timeout, this, [this]() { updateElapsed(); });
@@ -1579,69 +1562,121 @@ public:
     void setGoal(const QJsonObject &g)
     {
         m_goal = g;
-        const QString title = g.value(QStringLiteral("title")).toString();
-        m_title->setText(title.isEmpty() ? T("（未命名）") : title);
+        m_titleFull = g.value(QStringLiteral("title")).toString();
+        if (m_titleFull.isEmpty()) m_titleFull = T("（未命名）");
         const QJsonArray tasks = g.value(QStringLiteral("tasks")).toArray();
-        while (m_tasksLay->count() > 0) {
-            QLayoutItem *it = m_tasksLay->takeAt(0);
-            if (QWidget *w = it->widget()) w->deleteLater();
-            delete it;
-        }
         int done = 0;
-        for (const QJsonValue &tv : tasks) {
-            const QJsonObject t = tv.toObject();
-            const bool d = t.value(QStringLiteral("done")).toBool();
-            if (d) ++done;
-            auto *row = new QLabel(QStringLiteral("%1 %2").arg(d ? QStringLiteral("✓") : QStringLiteral("○"), t.value(QStringLiteral("title")).toString()));
-            row->setWordWrap(true);
-            row->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(d ? Tok::TextMuted : Tok::TextSecondary)));
-            m_tasksLay->addWidget(row);
-        }
-        const int total = tasks.size();
-        const bool finished = g.value(QStringLiteral("done")).toBool();
-        m_bar->setRange(0, qMax(1, total));
-        m_bar->setValue(finished ? qMax(1, total) : done);
-        m_state->setText(finished ? T("已完成") : T("进行中"));
-        m_state->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(finished ? Tok::Success : Tok::Cyan)));
-        m_taskToggle->setVisible(total > 0);
-        m_taskToggle->setText(taskToggleText(m_tasksBody->isVisible(), done, total));
-        m_taskToggle->setAccessibleName(m_taskToggle->text());
-        m_taskToggle->setVisible(total > 0);
+        for (const QJsonValue &tv : tasks) if (tv.toObject().value(QStringLiteral("done")).toBool()) ++done;
+        m_total = tasks.size();
+        m_done = done;
+        m_finished = g.value(QStringLiteral("done")).toBool();
+        m_bar->setRange(0, qMax(1, m_total));
+        m_bar->setValue(m_finished ? m_total : done);
+        m_bar->setVisible(m_total > 0);
+        m_title->setText(m_titleFull);
         updateElapsed();
-        setVisible(!title.isEmpty() || total > 0 || !g.isEmpty());
+        setAccessibleName(T("目标：%1，%2，子任务已完成 %3 项，共 %4 项，查看详情")
+                              .arg(m_titleFull, m_right->text()).arg(done).arg(m_total));
+        setVisible(!m_titleFull.isEmpty());
     }
-    QString elapsedText() const
+    void updateTitleText()
     {
-        if (m_goal.isEmpty()) return QString();
+        const QString el = m_title->fontMetrics().elidedText(m_titleFull, Qt::ElideRight, qMax(40, m_title->width()));
+        if (el != m_title->text()) m_title->setText(el);
+    }
+    void updateElapsed()
+    {
+        if (m_goal.isEmpty()) return;
         const qint64 start = qint64(m_goal.value(QStringLiteral("createdAt")).toDouble());
         qint64 end = qint64(m_goal.value(QStringLiteral("doneAt")).toDouble());
         if (end <= 0) end = QDateTime::currentMSecsSinceEpoch();
-        const qint64 ms = qMax<qint64>(0, end - start);
-        const qint64 sec = ms / 1000;
-        if (sec < 60) return T("已用 %1s").arg(sec);
-        return T("已用 %1m%2s").arg(sec / 60).arg(sec % 60);
+        const qint64 sec = qMax<qint64>(0, end - start) / 1000;
+        const QString dur = sec < 60 ? QStringLiteral("%1s").arg(sec) : QStringLiteral("%1m%2s").arg(sec / 60).arg(sec % 60);
+        QString right = (m_finished ? T("已完成") : T("进行中")) + QStringLiteral(" · ") + (m_finished ? T("共用 %1").arg(dur) : T("已用 %1").arg(dur));
+        if (m_total > 0) right += QStringLiteral(" · ") + T("子任务 %1/%2 ›").arg(m_done).arg(m_total);
+        else right += QStringLiteral(" · ") + T("查看目标 ›");
+        m_right->setText(right);
+        setAccessibleName(T("目标：%1，%2，子任务已完成 %3 项，共 %4 项，查看详情")
+                              .arg(m_titleFull, m_right->text()).arg(m_done).arg(m_total));
     }
-    QString taskToggleText(bool expanded, int done = -1, int total = -1) const
+    void openDetails()
     {
-        if (done < 0) {
-            const QJsonArray tasks = m_goal.value(QStringLiteral("tasks")).toArray();
-            done = 0;
-            for (const QJsonValue &tv : tasks) if (tv.toObject().value(QStringLiteral("done")).toBool()) ++done;
-            total = tasks.size();
+        if (m_goal.isEmpty()) return;
+        QDialog dlg(this);
+        dlg.setWindowTitle(T("目标详情"));
+        dlg.setMinimumWidth(420);
+        auto *dv = new QVBoxLayout(&dlg);
+        dv->setContentsMargins(16, 14, 16, 14);
+        dv->setSpacing(8);
+        auto *ttl = new QLabel(m_titleFull);
+        QFont f = ttl->font();
+        f.setBold(true);
+        ttl->setFont(f);
+        ttl->setWordWrap(true);
+        ttl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        dv->addWidget(ttl);
+        auto *meta = new QLabel(m_right->text());
+        meta->setWordWrap(true);
+        dv->addWidget(meta);
+        const QJsonArray tasks = m_goal.value(QStringLiteral("tasks")).toArray();
+        if (!tasks.isEmpty()) {
+            auto *sa = new QScrollArea;
+            sa->setWidgetResizable(true);
+            sa->setFrameShape(QFrame::NoFrame);
+            sa->setMaximumHeight(240);
+            auto *inner = new QWidget;
+            auto *il = new QVBoxLayout(inner);
+            il->setContentsMargins(0, 0, 0, 0);
+            il->setSpacing(4);
+            for (const QJsonValue &tv : tasks) {
+                const QJsonObject t = tv.toObject();
+                const bool d = t.value(QStringLiteral("done")).toBool();
+                auto *row = new QLabel(QStringLiteral("%1 %2").arg(d ? QStringLiteral("✓") : QStringLiteral("○"), t.value(QStringLiteral("title")).toString()));
+                row->setWordWrap(true);
+                row->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(d ? Tok::TextMuted : Tok::TextSecondary)));
+                il->addWidget(row);
+            }
+            il->addStretch(1);
+            sa->setWidget(inner);
+            dv->addWidget(sa);
         }
-        return expanded ? T("子任务 %1/%2 ▾").arg(done).arg(total) : T("子任务 %1/%2 ▸").arg(done).arg(total);
+        auto *row = new QHBoxLayout;
+        row->addStretch(1);
+        auto *close = new QPushButton(T("关闭"));
+        close->setAutoDefault(false);
+        row->addWidget(close);
+        dv->addLayout(row);
+        QObject::connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+        dlg.exec();
     }
-    void updateElapsed() { m_elapsed->setText(elapsedText()); }
+    void mouseReleaseEvent(QMouseEvent *e) override
+    {
+        if (e->button() == Qt::LeftButton) openDetails();
+        QFrame::mouseReleaseEvent(e);
+    }
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Space) {
+            openDetails();
+            e->accept();
+            return;
+        }
+        QFrame::keyPressEvent(e);
+    }
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QFrame::resizeEvent(e);
+        updateTitleText();
+    }
     QLabel *m_title = nullptr;
-    QLabel *m_state = nullptr;
-    QLabel *m_elapsed = nullptr;
-    QLabel *m_taskToggle_dummy = nullptr;
-    QPushButton *m_taskToggle = nullptr;
-    QWidget *m_tasksBody = nullptr;
-    QVBoxLayout *m_tasksLay = nullptr;
+    QLabel *m_right = nullptr;
     QProgressBar *m_bar = nullptr;
     QTimer *m_timer = nullptr;
     QJsonObject m_goal;
+    QString m_titleFull;
+    int m_total = 0;
+    int m_done = 0;
+    bool m_finished = false;
 };
 
 // 页面栈：高度按当前页的 sizeHint 计算（QStackedWidget 默认取所有页的最大值，
@@ -1697,6 +1732,28 @@ public:
     }
 private:
     bool m_composing = false;
+};
+
+// 提问弹层（v4）：Esc / 关窗统一走 onSkip 入口（由调用方决定直接跳过或进入确认态）。
+class AskDialog : public QDialog
+{
+public:
+    std::function<void()> onSkip;
+    explicit AskDialog(QWidget *parent = nullptr) : QDialog(parent) {}
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        if (e->key() == Qt::Key_Escape) {
+            if (onSkip) onSkip();
+            e->accept();
+            return;
+        }
+        QDialog::keyPressEvent(e);
+    }
+    void closeEvent(QCloseEvent *e) override
+    {
+        if (onSkip) { onSkip(); e->ignore(); return; }
+        QDialog::closeEvent(e);
+    }
 };
 
 static QHash<QString, QString> g_i18n;
@@ -2789,16 +2846,41 @@ vStatus->setVisible(true);
     assistMode->addItems({T("自由对话"), T("翻译助手"), T("文本续写"), T("文件解读"), T("会议纪要"), T("周报助手"), T("PC 助手")});
     assistToolRow->addWidget(assistMode);
     asl->addLayout(assistToolRow);
-    auto *assistDesc = mkLabel(T("本地运行（llama.cpp · 127.0.0.1:8080）· 社区项目 Linghu 的 AI 助手，非玲珑官方助手"), "dim");
-    assistDesc->setWordWrap(true);
-    assistDesc->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    asl->addWidget(assistDesc);
-    auto *assistWebNotice = new QLabel(T("联网搜索未启用（需要本机 SearXNG，或由 NixOS 配置禁用）"));
-    assistWebNotice->setWordWrap(true);
-    assistWebNotice->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
-    assistWebNotice->setAccessibleName(T("联网搜索状态"));
-    assistWebNotice->setVisible(!webToolsEnabled());
-    asl->addWidget(assistWebNotice);
+    auto *assistDesc = new QPushButton(T("本地运行 ⓘ"));
+    assistDesc->setFlat(true);
+    assistDesc->setAutoDefault(false);
+    assistDesc->setStyleSheet(QStringLiteral("text-align: left; border: none; background: transparent; color: %1;").arg(Tok::qs(Tok::TextMuted)));
+    assistDesc->setAccessibleName(T("本地助手详情"));
+    asl->addWidget(assistDesc, 0, Qt::AlignLeft);
+    QObject::connect(assistDesc, &QPushButton::clicked, [&]() {
+        QDialog dlg(&win);
+        dlg.setWindowTitle(T("本地助手详情"));
+        dlg.setMinimumWidth(420);
+        auto *dv = new QVBoxLayout(&dlg);
+        dv->setContentsMargins(16, 14, 16, 14);
+        dv->setSpacing(8);
+        auto *d1 = new QLabel(T("本地运行（llama.cpp · 127.0.0.1:8080）· 社区项目 Linghu 的 AI 助手，非玲珑官方助手"));
+        d1->setWordWrap(true);
+        d1->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        dv->addWidget(d1);
+        QString webText;
+        const QJsonValue wv = readDeclaredComponents().value(QStringLiteral("webSearch"));
+        if (webToolsEnabled()) webText = T("联网搜索已启用（本地 SearXNG）");
+        else if (wv.isBool() && !wv.toBool()) webText = T("系统配置已禁用联网搜索与网页读取。若要启用，请检查 NixOS 的 services.linghu.webSearch。");
+        else webText = T("未配置联网工具");
+        auto *d2 = new QLabel(webText);
+        d2->setWordWrap(true);
+        d2->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        dv->addWidget(d2);
+        auto *dr = new QHBoxLayout;
+        dr->addStretch(1);
+        auto *dclose = new QPushButton(T("关闭"));
+        dclose->setAutoDefault(false);
+        dr->addWidget(dclose);
+        dv->addLayout(dr);
+        QObject::connect(dclose, &QPushButton::clicked, &dlg, &QDialog::accept);
+        dlg.exec();
+    });
     auto *assistGoalCard = new GoalCard;
     asl->addWidget(assistGoalCard);
 
@@ -3951,7 +4033,7 @@ vStatus->setVisible(true);
                 if (!s.isEmpty()) opts << s;
             }
             if (opts.size() > 6) opts = opts.mid(0, 6);
-            QDialog dlg(&win);
+            AskDialog dlg(&win);
             dlg.setWindowTitle(T("玲狐小姐的提问"));
             dlg.setModal(true);
             dlg.setMinimumWidth(420);
@@ -3969,6 +4051,8 @@ vStatus->setVisible(true);
             QString selected;
             int selectedIdx = -1;
             bool manualSource = false;
+            bool confirmSkip = false;
+            QPushButton *skipBtn = nullptr;
             auto *sourceHint = new QLabel(T("请选择一项，或手动输入回答"));
             sourceHint->setWordWrap(true);
             sourceHint->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
@@ -3984,6 +4068,14 @@ vStatus->setVisible(true);
                 else if (!selected.isEmpty()) sourceHint->setText(T("已选第 %1 项").arg(selectedIdx + 1));
                 else sourceHint->setText(T("请选择一项，或手动输入回答"));
             };
+            auto resetSkipConfirm = [&]() {
+                if (!confirmSkip) return;
+                confirmSkip = false;
+                if (skipBtn) {
+                    skipBtn->setText(T("跳过"));
+                    skipBtn->setAccessibleName(T("跳过这个问题，不发送回答"));
+                }
+            };
             for (int i = 0; i < opts.size(); ++i) {
                 auto *b = new QPushButton(opts.at(i));
                 b->setAccessibleName(opts.at(i));
@@ -3992,11 +4084,12 @@ vStatus->setVisible(true);
                 lv->addWidget(b);
                 optBtns.append(b);
                 QObject::connect(b, &QPushButton::clicked, [&, b, i]() {
-                    if (!b->isChecked()) { selected.clear(); selectedIdx = -1; updateSend(); return; }
+                    if (!b->isChecked()) { selected.clear(); selectedIdx = -1; resetSkipConfirm(); updateSend(); return; }
                     selected = b->text();
                     selectedIdx = i;
                     manualSource = false;
                     for (QPushButton *o : optBtns) if (o != b && o->isChecked()) o->setChecked(false);
+                    resetSkipConfirm();
                     updateSend();
                 });
             }
@@ -4008,14 +4101,15 @@ vStatus->setVisible(true);
             lv->addWidget(edit);
             QObject::connect(edit, &QLineEdit::textEdited, [&](const QString &t) {
                 manualSource = !t.trimmed().isEmpty();
+                resetSkipConfirm();
                 updateSend();
             });
             auto *bh = new QHBoxLayout;
             bh->addStretch(1);
-            auto *skip = new QPushButton(T("跳过"));
-            skip->setAccessibleName(T("跳过这个问题"));
-            skip->setAutoDefault(false);
-            bh->addWidget(skip);
+            skipBtn = new QPushButton(T("跳过"));
+            skipBtn->setAccessibleName(T("跳过这个问题，不发送回答"));
+            skipBtn->setAutoDefault(false);
+            bh->addWidget(skipBtn);
             ok = new QPushButton(T("发送回答"));
             ok->setAutoDefault(false);
             ok->setAccessibleName(T("发送回答"));
@@ -4037,7 +4131,23 @@ vStatus->setVisible(true);
                 }
             });
             updateSend();
-            QObject::connect(skip, &QPushButton::clicked, &dlg, &QDialog::reject);
+            const auto skipAction = [&]() {
+                const bool hasContent = !selected.isEmpty() || (edit && !edit->text().trimmed().isEmpty());
+                if (!hasContent) { dlg.reject(); return; }
+                if (confirmSkip) return;   // 再次 Esc / 关窗不舍弃，必须激活确认按钮
+                confirmSkip = true;
+                if (skipBtn) {
+                    skipBtn->setText(T("确认跳过"));
+                    skipBtn->setAccessibleName(T("确认跳过，舍弃回答"));
+                }
+                sourceHint->setText(T("将舍弃当前回答"));
+            };
+            dlg.onSkip = skipAction;
+            QObject::connect(skipBtn, &QPushButton::clicked, [&]() {
+                const bool hasContent = !selected.isEmpty() || (edit && !edit->text().trimmed().isEmpty());
+                if (!hasContent || confirmSkip) { dlg.reject(); return; }
+                skipAction();
+            });
             if (qEnvironmentVariableIsSet("LINGHU_ASK_AUTOTEST")) {
                 QTimer::singleShot(1200, &dlg, [&]() {
                     if (!optBtns.isEmpty()) {
