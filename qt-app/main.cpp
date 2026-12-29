@@ -889,6 +889,9 @@ static QJsonObject webSearchConfig()
 
 static bool webToolsEnabled()
 {
+    // 统一判定：NixOS 声明式 components.json 的 webSearch=false 直接否决（工具注册/调用/提示同源）
+    const QJsonValue wv = readDeclaredComponents().value(QStringLiteral("webSearch"));
+    if (wv.isBool() && !wv.toBool()) return false;
     return webSearchConfig().value(QStringLiteral("enabled")).toBool(false);
 }
 
@@ -2790,14 +2793,11 @@ vStatus->setVisible(true);
     assistDesc->setWordWrap(true);
     assistDesc->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     asl->addWidget(assistDesc);
-    auto *assistWebNotice = new QLabel(T("联网搜索已由 NixOS 配置禁用（services.linghu.webSearch = false）"));
+    auto *assistWebNotice = new QLabel(T("联网搜索未启用（需要本机 SearXNG，或由 NixOS 配置禁用）"));
     assistWebNotice->setWordWrap(true);
     assistWebNotice->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
     assistWebNotice->setAccessibleName(T("联网搜索状态"));
-    {
-      const QJsonValue wv = readDeclaredComponents().value(QStringLiteral("webSearch"));
-      assistWebNotice->setVisible(wv.isBool() && !wv.toBool());
-    }
+    assistWebNotice->setVisible(!webToolsEnabled());
     asl->addWidget(assistWebNotice);
     auto *assistGoalCard = new GoalCard;
     asl->addWidget(assistGoalCard);
@@ -3966,11 +3966,20 @@ vStatus->setVisible(true);
             lv->addWidget(ql);
             QString answer;
             bool answered = false;
+            QString selected;
+            QVector<QPushButton *> optBtns;
             for (int i = 0; i < opts.size(); ++i) {
                 auto *b = new QPushButton(opts.at(i));
                 b->setAccessibleName(opts.at(i));
+                b->setCheckable(true);
+                b->setAutoDefault(false);
                 lv->addWidget(b);
-                QObject::connect(b, &QPushButton::clicked, [&, i]() { answer = opts.at(i); answered = true; dlg.accept(); });
+                optBtns.append(b);
+                QObject::connect(b, &QPushButton::clicked, [&, b]() {
+                    if (!b->isChecked()) { selected.clear(); return; }
+                    selected = b->text();
+                    for (QPushButton *o : optBtns) if (o != b && o->isChecked()) o->setChecked(false);
+                });
             }
             auto *hint = new QLabel(T("或者手动输入回答："));
             lv->addWidget(hint);
@@ -3982,19 +3991,18 @@ vStatus->setVisible(true);
             bh->addStretch(1);
             auto *skip = new QPushButton(T("跳过"));
             skip->setAccessibleName(T("跳过这个问题"));
+            skip->setAutoDefault(false);
             bh->addWidget(skip);
             auto *ok = new QPushButton(T("发送回答"));
-            ok->setDefault(true);
+            ok->setAutoDefault(false);
             ok->setAccessibleName(T("发送回答"));
             bh->addWidget(ok);
             lv->addLayout(bh);
             QObject::connect(ok, &QPushButton::clicked, [&]() {
+                // 仅「发送回答」提交：手动输入优先，其次已选选项；都没有则不提交
                 const QString t = edit->text().trimmed();
-                if (!t.isEmpty()) { answer = t; answered = true; dlg.accept(); }
-            });
-            QObject::connect(edit, &QLineEdit::returnPressed, [&]() {
-                const QString t = edit->text().trimmed();
-                if (!t.isEmpty()) { answer = t; answered = true; dlg.accept(); }
+                if (!t.isEmpty()) { answer = t; answered = true; dlg.accept(); return; }
+                if (!selected.isEmpty()) { answer = selected; answered = true; dlg.accept(); }
             });
             QObject::connect(skip, &QPushButton::clicked, &dlg, &QDialog::reject);
             if (qEnvironmentVariableIsSet("LINGHU_ASK_AUTOTEST")) {
