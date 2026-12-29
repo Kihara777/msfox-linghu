@@ -3967,7 +3967,23 @@ vStatus->setVisible(true);
             QString answer;
             bool answered = false;
             QString selected;
+            int selectedIdx = -1;
+            bool manualSource = false;
+            auto *sourceHint = new QLabel(T("请选择一项，或手动输入回答"));
+            sourceHint->setWordWrap(true);
+            sourceHint->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
+            sourceHint->setAccessibleName(T("当前回答方式"));
+            lv->addWidget(sourceHint);
             QVector<QPushButton *> optBtns;
+            QPushButton *ok = nullptr;
+            QLineEdit *edit = nullptr;
+            auto updateSend = [&]() {
+                const bool has = manualSource ? (edit && !edit->text().trimmed().isEmpty()) : !selected.isEmpty();
+                if (ok) ok->setEnabled(has);
+                if (manualSource) sourceHint->setText(T("将发送手动回答"));
+                else if (!selected.isEmpty()) sourceHint->setText(T("已选第 %1 项").arg(selectedIdx + 1));
+                else sourceHint->setText(T("请选择一项，或手动输入回答"));
+            };
             for (int i = 0; i < opts.size(); ++i) {
                 auto *b = new QPushButton(opts.at(i));
                 b->setAccessibleName(opts.at(i));
@@ -3975,41 +3991,63 @@ vStatus->setVisible(true);
                 b->setAutoDefault(false);
                 lv->addWidget(b);
                 optBtns.append(b);
-                QObject::connect(b, &QPushButton::clicked, [&, b]() {
-                    if (!b->isChecked()) { selected.clear(); return; }
+                QObject::connect(b, &QPushButton::clicked, [&, b, i]() {
+                    if (!b->isChecked()) { selected.clear(); selectedIdx = -1; updateSend(); return; }
                     selected = b->text();
+                    selectedIdx = i;
+                    manualSource = false;
                     for (QPushButton *o : optBtns) if (o != b && o->isChecked()) o->setChecked(false);
+                    updateSend();
                 });
             }
             auto *hint = new QLabel(T("或者手动输入回答："));
             lv->addWidget(hint);
-            auto *edit = new QLineEdit;
+            edit = new QLineEdit;
             edit->setAccessibleName(T("手动回答"));
             edit->setPlaceholderText(T("输入回答…"));
             lv->addWidget(edit);
+            QObject::connect(edit, &QLineEdit::textEdited, [&](const QString &t) {
+                manualSource = !t.trimmed().isEmpty();
+                updateSend();
+            });
             auto *bh = new QHBoxLayout;
             bh->addStretch(1);
             auto *skip = new QPushButton(T("跳过"));
             skip->setAccessibleName(T("跳过这个问题"));
             skip->setAutoDefault(false);
             bh->addWidget(skip);
-            auto *ok = new QPushButton(T("发送回答"));
+            ok = new QPushButton(T("发送回答"));
             ok->setAutoDefault(false);
             ok->setAccessibleName(T("发送回答"));
+            ok->setEnabled(false);
             bh->addWidget(ok);
             lv->addLayout(bh);
             QObject::connect(ok, &QPushButton::clicked, [&]() {
-                // 仅「发送回答」提交：手动输入优先，其次已选选项；都没有则不提交
-                const QString t = edit->text().trimmed();
-                if (!t.isEmpty()) { answer = t; answered = true; dlg.accept(); return; }
-                if (!selected.isEmpty()) { answer = selected; answered = true; dlg.accept(); }
+                // 仅「发送回答」提交；按当前来源发送（选项或手动回答），不猜
+                if (manualSource && !edit->text().trimmed().isEmpty()) {
+                    answer = edit->text().trimmed();
+                    answered = true;
+                    dlg.accept();
+                    return;
+                }
+                if (!selected.isEmpty()) {
+                    answer = selected;
+                    answered = true;
+                    dlg.accept();
+                }
             });
+            updateSend();
             QObject::connect(skip, &QPushButton::clicked, &dlg, &QDialog::reject);
             if (qEnvironmentVariableIsSet("LINGHU_ASK_AUTOTEST")) {
                 QTimer::singleShot(1200, &dlg, [&]() {
-                    answer = opts.isEmpty() ? QStringLiteral("test") : opts.first();
-                    answered = true;
-                    dlg.accept();
+                    if (!optBtns.isEmpty()) {
+                        optBtns.first()->click();
+                    } else if (edit) {
+                        edit->setText(QStringLiteral("test"));
+                        manualSource = true;
+                        updateSend();
+                    }
+                    if (ok) ok->click();
                 });
             }
             setAssistState(3, T("等待你的回答…"));

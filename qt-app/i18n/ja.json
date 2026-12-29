@@ -591,5 +591,9 @@
   "联网搜索已由 NixOS 配置禁用（services.linghu.webSearch = false）": "Web 検索は NixOS 設定で無効化されています（services.linghu.webSearch = false）",
   "联网搜索状态": "Web 検索の状態",
   "NixOS 声明式参数（services.linghu.assistantArgs）已生效：运行时的模型应用不会生效，请改系统配置后 nixos-rebuild。": "NixOS の宣言的パラメーター（services.linghu.assistantArgs）が有効です：実行時のモデル適用は反映されません。システム設定を変更して nixos-rebuild してください。",
-  "联网搜索未启用（需要本机 SearXNG，或由 NixOS 配置禁用）": "ウェブ検索は有効になっていません（ローカル SearXNG が必要、または NixOS 設定で無効）"
+  "联网搜索未启用（需要本机 SearXNG，或由 NixOS 配置禁用）": "ウェブ検索は有効になっていません（ローカル SearXNG が必要、または NixOS 設定で無効）",
+  "请选择一项，或手动输入回答": "選択肢を選ぶか、回答を入力してください",
+  "当前回答方式": "現在の回答方法",
+  "将发送手动回答": "入力した回答を送信します",
+  "已选第 %1 项": "選択肢 %1 を選択中"
 }
