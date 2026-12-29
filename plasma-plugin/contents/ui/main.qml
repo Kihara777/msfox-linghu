@@ -31,6 +31,9 @@ PlasmoidItem {
     readonly property string query: "llctl state.get"
 
     function valid(v) { return typeof v === "number" && isFinite(v) && v >= 0; }
+    function gb(v) { return valid(v) ? (v / 1073741824).toFixed(1) : "—"; }
+    function pairText(u, t) { return valid(u) && valid(t) && t > 0 ? gb(u) + " / " + gb(t) + " GiB" : "—"; }
+    function ratio(u, t) { return valid(u) && valid(t) && t > 0 ? Math.max(0, Math.min(1, u / t)) : 0; }
     function friendlyError(e) {
         if (!e) return "";
         if (/connect|Connection refused|No such file|timed out|not running/i.test(e)) return "服务离线：未连上 linghud";
@@ -203,6 +206,24 @@ PlasmoidItem {
         RowLayout {
             PC.Label { text: "功耗  " + root.reading(root.sensors.cpu_power_w, " W"); Layout.fillWidth: true }
             PC.Label { text: "风扇  " + root.reading(root.sensors.fan_rpm, " RPM", 0) }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            PC.Label { Layout.fillWidth: true; text: "内存  " + root.pairText(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
+            Rectangle {
+                Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
+                Rectangle { height: parent.height; radius: 4; color: "#65DFFF"; width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            PC.Label { Layout.fillWidth: true; text: "共享显存 GTT  " + root.pairText(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
+            Rectangle {
+                Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
+                Rectangle { height: parent.height; radius: 4; color: "#B998FF"; width: parent.width * root.ratio(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
+            }
         }
         Kirigami.Heading { level: 3; text: "性能模式" }
         Choices {

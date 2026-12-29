@@ -652,5 +652,8 @@
   "模型详情": "Model details",
   "模型：%1": "Model: %1",
   "量化：%1": "Quantization: %1",
-  "上下文：%1": "Context: %1"
+  "上下文：%1": "Context: %1",
+  "共享显存 GTT": "GTT shared VRAM",
+  "暂无读数": "No reading",
+  "%1 / %2 GiB": "%1 / %2 GiB"
 }

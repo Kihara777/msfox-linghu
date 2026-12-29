@@ -1140,6 +1140,46 @@ static long long now_ms(void)
   return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static long long read_ll_file(const char *path)
+{
+  FILE *f = fopen(path, "r");
+  if (!f) return -1;
+  long long v = -1;
+  if (fscanf(f, "%lld", &v) != 1) v = -1;
+  fclose(f);
+  return v;
+}
+
+static long long meminfo_kb(const char *key)
+{
+  FILE *f = fopen("/proc/meminfo", "r");
+  if (!f) return -1;
+  char line[256];
+  long long v = -1;
+  const size_t kl = strlen(key);
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, key, kl) == 0 && line[kl] == ':') { v = strtoll(line + kl + 1, NULL, 10); break; }
+  }
+  fclose(f);
+  return v;
+}
+
+static void gtt_usage_bytes(long long *used, long long *total)
+{
+  *used = -1; *total = -1;
+  for (int i = 0; i < 8; i++) {
+    char p[160];
+    snprintf(p, sizeof p, "/sys/class/drm/card%d/device/mem_info_gtt_used", i);
+    const long long u = read_ll_file(p);
+    if (u >= 0) {
+      *used = u;
+      snprintf(p, sizeof p, "/sys/class/drm/card%d/device/mem_info_gtt_total", i);
+      *total = read_ll_file(p);
+      break;
+    }
+  }
+}
+
 /* 传感器快照 → JSON（NaN → null） */
 static void sensors_json(char *buf, size_t buflen)
 {
@@ -1147,15 +1187,23 @@ static void sensors_json(char *buf, size_t buflen)
   memset(&s, 0, sizeof s);
   ll_sensors_read(&s);
   char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], b7[32], b8[32];
+  const long long mt = meminfo_kb("MemTotal");
+  const long long ma = meminfo_kb("MemAvailable");
+  const long long mem_total = mt >= 0 ? mt * 1024 : -1;
+  const long long mem_used = (mt >= 0 && ma >= 0) ? (mt - ma) * 1024 : -1;
+  long long gtt_used = -1, gtt_total = -1;
+  gtt_usage_bytes(&gtt_used, &gtt_total);
   snprintf(buf, buflen,
     "{\"cpu_temp_c\":%s,\"gpu_temp_c\":%s,\"cpu_power_w\":%s,\"gpu_power_w\":%s,"
     "\"cpu_usage_pct\":%s,\"gpu_usage_pct\":%s,\"fan_rpm\":%d,\"ac_online\":%s,"
-    "\"battery_current_a\":%s,\"battery_pct\":%s}",
+    "\"battery_current_a\":%s,\"battery_pct\":%s,"
+    "\"mem_total_bytes\":%lld,\"mem_used_bytes\":%lld,\"gtt_total_bytes\":%lld,\"gtt_used_bytes\":%lld}",
     num_or_null(s.cpu_temp_c, b1, sizeof b1, 1), num_or_null(s.gpu_temp_c, b2, sizeof b2, 1),
     num_or_null(s.cpu_power_w, b3, sizeof b3, 2), num_or_null(s.gpu_power_w, b4, sizeof b4, 2),
     num_or_null(s.cpu_usage_pct, b5, sizeof b5, 1), num_or_null(s.gpu_usage_pct, b6, sizeof b6, 1),
     s.fan_rpm, s.ac_online ? "true" : "false",
-    num_or_null(s.battery_current_a, b7, sizeof b7, 2), num_or_null(s.battery_pct, b8, sizeof b8, 0));
+    num_or_null(s.battery_current_a, b7, sizeof b7, 2), num_or_null(s.battery_pct, b8, sizeof b8, 0),
+    mem_total, mem_used, gtt_total, gtt_used);
 }
 
 /* 每个客户端的订阅状态 */
@@ -1655,10 +1703,17 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     bool hs_active = false;
     ll_hotspot_get_state(&hs_active);
     char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], b7[32], b8[32], buf[3584], hk[320];
+    const long long mt = meminfo_kb("MemTotal");
+    const long long ma = meminfo_kb("MemAvailable");
+    const long long mem_total = mt >= 0 ? mt * 1024 : -1;
+    const long long mem_used = (mt >= 0 && ma >= 0) ? (mt - ma) * 1024 : -1;
+    long long gtt_used = -1, gtt_total = -1;
+    gtt_usage_bytes(&gtt_used, &gtt_total);
     snprintf(buf, sizeof buf,
       "{\"mode\":\"%s\",\"style\":\"%s\",\"sensors\":{\"cpu_temp_c\":%s,\"gpu_temp_c\":%s,"
       "\"cpu_power_w\":%s,\"gpu_power_w\":%s,\"cpu_usage_pct\":%s,\"gpu_usage_pct\":%s,"
-      "\"fan_rpm\":%d,\"ac_online\":%s,\"battery_current_a\":%s,\"battery_pct\":%s},"
+      "\"fan_rpm\":%d,\"ac_online\":%s,\"battery_current_a\":%s,\"battery_pct\":%s,"
+      "\"mem_total_bytes\":%lld,\"mem_used_bytes\":%lld,\"gtt_total_bytes\":%lld,\"gtt_used_bytes\":%lld},"
       "\"fan\":{\"manual\":%s,\"percent\":%u,\"rpm\":%d},"
       "\"tdp\":{\"available\":%s,\"stapm_mw\":%u,\"fast_mw\":%u,\"slow_mw\":%u},"
       "\"policy\":{\"last_apply_rc\":%d,\"last_apply_age_ms\":%lld},"
@@ -1670,6 +1725,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       num_or_null(s.cpu_usage_pct, b5, sizeof b5, 1), num_or_null(s.gpu_usage_pct, b6, sizeof b6, 1),
       s.fan_rpm, s.ac_online ? "true" : "false",
       num_or_null(s.battery_current_a, b7, sizeof b7, 2), num_or_null(s.battery_pct, b8, sizeof b8, 0),
+      mem_total, mem_used, gtt_total, gtt_used,
       manual ? "true" : "false", pct, rpm,
       have_tdp ? "true" : "false", t.stapm_mw, t.fast_mw, t.slow_mw,
       g_last_apply_rc, g_last_apply_ms ? now_ms() - g_last_apply_ms : -1LL,

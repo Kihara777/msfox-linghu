@@ -3322,6 +3322,33 @@ vStatus->setVisible(true);
     auto *homePwr = metric(T("功耗"));
     auto *homeFan = metric(T("风扇"));
     hCardL->addLayout(hMetrics);
+    QProgressBar *homeMemBar = nullptr, *homeGttBar = nullptr;
+    QLabel *homeMemText = nullptr, *homeGttText = nullptr;
+    auto mkBarRow = [&](const QString &name, const QString &color, QProgressBar **barOut, QLabel **textOut) -> QWidget * {
+        auto *w = new QWidget;
+        auto *bl = new QHBoxLayout(w);
+        bl->setContentsMargins(0, 0, 0, 0);
+        bl->setSpacing(8);
+        auto *nl = new QLabel(name);
+        nl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
+        nl->setMinimumWidth(96);
+        bl->addWidget(nl);
+        auto *bar = new QProgressBar;
+        bar->setTextVisible(false);
+        bar->setFixedHeight(8);
+        bar->setRange(0, 1000);
+        bar->setValue(0);
+        bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 4px; } QProgressBar::chunk { background: %2; border-radius: 4px; }").arg(Tok::qs(Tok::Bg2), color));
+        bl->addWidget(bar, 1);
+        auto *tl = new QLabel(T("暂无读数"));
+        tl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
+        bl->addWidget(tl);
+        *barOut = bar;
+        *textOut = tl;
+        return w;
+    };
+    hCardL->addWidget(mkBarRow(T("内存"), Tok::qs(Tok::Cyan), &homeMemBar, &homeMemText));
+    hCardL->addWidget(mkBarRow(T("共享显存 GTT"), Tok::qs(Tok::Violet), &homeGttBar, &homeGttText));
     auto *hSep = new QFrame;
     hSep->setFrameShape(QFrame::HLine);
     hSep->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::BorderSubtle)));
@@ -5536,6 +5563,14 @@ vStatus->setVisible(true);
             homePwr->setText(online ? fmt(s.value("cpu_power_w"), "W", 1) : QStringLiteral("—"));
             const QJsonValue fanV = s.value("fan_rpm");
             homeFan->setText(fanV.isDouble() && fanV.toInt() >= 0 ? QString::number(fanV.toInt()) + " RPM" : QStringLiteral("—"));
+            auto setHomeBar = [&](QProgressBar *bar, QLabel *txt, const QJsonValue &uv, const QJsonValue &tv) {
+                const double used = uv.toDouble(-1), total = tv.toDouble(-1);
+                if (used < 0 || total <= 0) { bar->setValue(0); txt->setText(T("暂无读数")); return; }
+                bar->setValue(qBound(0, int(1000.0 * used / total), 1000));
+                txt->setText(T("%1 / %2 GiB").arg(used / 1073741824.0, 0, 'f', 1).arg(total / 1073741824.0, 0, 'f', 1));
+            };
+            setHomeBar(homeMemBar, homeMemText, s.value("mem_used_bytes"), s.value("mem_total_bytes"));
+            setHomeBar(homeGttBar, homeGttText, s.value("gtt_used_bytes"), s.value("gtt_total_bytes"));
             const QString m = res.value("mode").toString();
             QString modeText;
             if (m == "smart") {
