@@ -15,6 +15,7 @@ stdenv.mkDerivation {
     mkdir -p $out/share/linghu/icons
     cp ${../assets/icons}/*.svg $out/share/linghu/icons/
     install -Dm644 ${../assistant/official-models.json} $out/share/linghu/official-models.json
+    install -Dm644 ${../assistant/models-catalog.json} $out/share/linghu/models-catalog.json
     mkdir -p $out/share/linghu/i18n
     cp -r ${./i18n}/*.json $out/share/linghu/i18n/
     mkdir -p $out/share/applications

@@ -99,7 +99,7 @@ RYZ
     chmod 755 "$APPDIR/bin/ryzenadj"
     cp ${../../LICENSE} "$APPDIR/usr/share/linglong/LICENSE"
     mkdir -p "$APPDIR/usr/share/linghu"
-    for f in linghu-mark-app.svg linghu-mark.svg linglong-outline.svg official-models.json; do
+    for f in linghu-mark-app.svg linghu-mark.svg linglong-outline.svg official-models.json models-catalog.json; do
       cp ${qtApp}/share/linghu/$f "$APPDIR/usr/share/linghu/$f"
     done
     cp -r ${qtApp}/share/linghu/icons "$APPDIR/usr/share/linghu/icons"

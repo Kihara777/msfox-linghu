@@ -61,6 +61,7 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QSystemTrayIcon>
+#include "models-catalog.h"
 #include <QTextBrowser>
 #include <cmath>
 #include <functional>
@@ -1286,6 +1287,7 @@ int main(int argc, char **argv)
     int toolApprovalMode = 0;
     int assistContextBudget = 8192;
     QString langArg;
+    QString catalogDump;
     for (int i = 1; i < argc; ++i) {
         const QString a = QString::fromLocal8Bit(argv[i]);
         if (a == "--page" && i + 1 < argc) startPage = QString::fromLocal8Bit(argv[++i]).toInt();
@@ -1308,6 +1310,7 @@ int main(int argc, char **argv)
         else if (a == "--tool-deny") toolApprovalMode = 2;
         else if (a == "--context-budget-tokens" && i + 1 < argc) assistContextBudget = qMax(64, QString::fromLocal8Bit(argv[++i]).toInt());
         else if (a == "--lang" && i + 1 < argc) langArg = QString::fromLocal8Bit(argv[++i]);
+        else if (a == "--catalog-dump" && i + 1 < argc) catalogDump = QString::fromLocal8Bit(argv[++i]);
     }
     QApplication app(argc, argv);
     {
@@ -1329,6 +1332,48 @@ int main(int argc, char **argv)
     }
     app.setStyle(QStringLiteral("Fusion"));
     app.setPalette(Tok::palette());
+
+    // --catalog-dump '{"model":"qwen4-35b-a3b","state":{...}}'：模型适配清单的组合求值自测（不进 UI）。
+    if (!catalogDump.isEmpty()) {
+        const QString catPath = shareFile(QStringLiteral("models-catalog.json"));
+        const McCatalog cat = mcLoad(catPath);
+        if (!cat.ok()) { fprintf(stderr, "catalog error: %s\n", qPrintable(cat.error)); return 2; }
+        const QJsonObject q = QJsonDocument::fromJson(catalogDump.toUtf8()).object();
+        const McModel *m = cat.model(q.value(QStringLiteral("model")).toString());
+        if (!m) { fprintf(stderr, "model not found\n"); return 2; }
+        QJsonObject state = mcDefaultState(*m);
+        const QJsonObject over = q.value(QStringLiteral("state")).toObject();
+        for (auto it = over.begin(); it != over.end(); ++it) state.insert(it.key(), it.value());
+        QJsonObject out;
+        out.insert(QStringLiteral("model"), m->id);
+        out.insert(QStringLiteral("state"), state);
+        const McDeny *d = mcDenyFor(*m, state);
+        out.insert(QStringLiteral("denied"), d != nullptr);
+        if (d) { out.insert(QStringLiteral("reason"), d->reason); out.insert(QStringLiteral("advice"), d->advice); }
+        const McRun *r = mcRunFor(*m, state);
+        out.insert(QStringLiteral("verified"), r != nullptr);
+        if (r) {
+            QJsonObject ro;
+            if (r->hasGpu) ro.insert(QStringLiteral("gpuGiB"), r->gpuGiB);
+            if (r->hasSpeed) { ro.insert(QStringLiteral("prompt"), r->prompt); ro.insert(QStringLiteral("gen"), r->gen); }
+            out.insert(QStringLiteral("run"), ro);
+        }
+        QJsonArray as;
+        for (const McAsset &a : mcActiveAssets(*m, state)) {
+            QJsonObject ao;
+            ao.insert(QStringLiteral("id"), a.id);
+            ao.insert(QStringLiteral("path"), mcAssetRelPath(*m, a, state));
+            ao.insert(QStringLiteral("bytes"), double(mcAssetBytes(*m, a, state)));
+            ao.insert(QStringLiteral("url"), mcSourceUrl(cat, *m, q.value(QStringLiteral("source")).toString(QStringLiteral("ms")),
+                                                        mcAssetRelPath(*m, a, state)));
+            as.append(ao);
+        }
+        out.insert(QStringLiteral("assets"), as);
+        out.insert(QStringLiteral("args"), QJsonArray::fromStringList(mcArgs(*m, state, linghuModelsDir())));
+        printf("%s\n", QJsonDocument(out).toJson(QJsonDocument::Compact).constData());
+        return 0;
+    }
+
     QWidget win;
     win.setWindowTitle(T("玲狐"));
     win.resize(winW, winH);
