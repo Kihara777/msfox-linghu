@@ -297,7 +297,6 @@
   "模型管理（官方模型下载）": "模型管理（公式模型 download）",
   "模型目录：%1\n非 NixOS：用 `llama-server --models-dir %1` 启动 router，模型下载完成后会出现在「模型」下拉里。": "模型目録：%1\n非 NixOS：`llama-server --models-dir %1` 以 router 起動、模型 download 完成後「模型」dropdown 内出現。",
   "找不到官方模型清单（official-models.json）——本机未安装 share/linghu 数据。": "公式模型一覧（official-models.json）見付不能——本機 share/linghu 資料未導入。",
-  "官方 NovaMax 模型清单（代表量化；共 %1 项）。「已下载」按文件存在且大小一致判断；下载支持断点续传（curl -C -）。": "公式 NovaMax 模型一覧（代表量子化；計 %1 項）。「download 済」書類存在且大小一致判断；download 断点再開対応（curl -C -）。",
   "关闭": "閉",
   "多文件（暂不支持）": "複数書類（暫時非対応）",
   "未下载": "未 download",
@@ -473,5 +472,7 @@
   "正在安装…": "安装中…",
   "无法启动 pkexec（未安装或没有图形授权）。": "无法启动 pkexec（未安装、或没有图形授权）。",
   "后台服务已安装并启动。\n\n重新登录后，linghu 组权限生效；随后点击「重新检测」。\n\n": "后台服務已安装并启动。\n\n再登录后，linghu 组权限有效；随后点击「再检测」。\n\n",
-  "安装失败（退出码 %1）：\n\n": "安装失败（退出码 %1）：\n\n"
+  "安装失败（退出码 %1）：\n\n": "安装失败（退出码 %1）：\n\n",
+  "官方 NovaMax 模型清单（代表量化；共 %1 项）。「已下载」按文件存在且大小一致判断；下载使用 aria2 多连接续传（无 aria2 时退回 curl -C -）。": "公式 NovaMax 模型一覧（代表量子化；計 %1 項）。「download 済」書類存在且大小一致判断；download は aria2 多接続断点再開使用（aria2 無時 curl -C - 退回）。",
+  "无法启动下载器": "downloader 起動不能"
 }

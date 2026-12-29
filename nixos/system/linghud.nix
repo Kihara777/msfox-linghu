@@ -103,7 +103,7 @@ in
       ++ lib.optional cfg.qtApp qtApp
       ++ lib.optional cfg.qtApp pkgs.kdePackages.plasma5support
       ++ lib.optional cfg.btKeyboard btKeyboard
-      ++ [ pkgs.ryzenadj pkgs.kmod ]
+      ++ [ pkgs.ryzenadj pkgs.kmod pkgs.aria2 ]
       ++ lib.optional cfg.sunshine pkgs.sunshine
       ++ lib.optional cfg.comfyui pkgs.nerdctl;
 
@@ -185,7 +185,7 @@ in
       description = "Linglong Host shared daemon";
       wantedBy = [ "multi-user.target" ];
       after = [ "systemd-udevd.service" ];
-      path = [ pkgs.ryzenadj pkgs.kmod pkgs.networkmanager ];
+      path = [ pkgs.ryzenadj pkgs.kmod pkgs.networkmanager pkgs.aria2 ];
       serviceConfig = {
         ExecStart = "${linghud}/libexec/linghud";
         # socket 属组用主组 users（kix 主 gid），避免改组成员后必须重新登录才可访问

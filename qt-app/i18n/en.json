@@ -297,7 +297,6 @@
   "模型管理（官方模型下载）": "Model Management (Official Model Downloads)",
   "模型目录：%1\n非 NixOS：用 `llama-server --models-dir %1` 启动 router，模型下载完成后会出现在「模型」下拉里。": "Model directory: %1\nNon-NixOS: start the router with `llama-server --models-dir %1`; downloaded models will appear in the \"Model\" dropdown.",
   "找不到官方模型清单（official-models.json）——本机未安装 share/linghu 数据。": "Official model list (official-models.json) not found — share/linghu data is not installed on this machine.",
-  "官方 NovaMax 模型清单（代表量化；共 %1 项）。「已下载」按文件存在且大小一致判断；下载支持断点续传（curl -C -）。": "Official NovaMax model list (representative quantizations; %1 items total). \"Downloaded\" is determined by file existence and matching size; downloads support resuming (curl -C -).",
   "关闭": "Close",
   "多文件（暂不支持）": "Multiple files (not supported yet)",
   "未下载": "Not downloaded",
@@ -473,5 +472,7 @@
   "正在安装…": "Installing…",
   "无法启动 pkexec（未安装或没有图形授权）。": "Could not start pkexec (not installed, or no graphical authorization).",
   "后台服务已安装并启动。\n\n重新登录后，linghu 组权限生效；随后点击「重新检测」。\n\n": "Background service installed and started.\n\nAfter you log in again, the linghu group permissions take effect; then click \"Recheck\".\n\n",
-  "安装失败（退出码 %1）：\n\n": "Installation failed (exit code %1):\n\n"
+  "安装失败（退出码 %1）：\n\n": "Installation failed (exit code %1):\n\n",
+  "官方 NovaMax 模型清单（代表量化；共 %1 项）。「已下载」按文件存在且大小一致判断；下载使用 aria2 多连接续传（无 aria2 时退回 curl -C -）。": "Official NovaMax model list (representative quantizations; %1 items total). \"Downloaded\" is determined by file existence and matching size; downloads use aria2 multi-connection resume (falls back to curl -C - without aria2).",
+  "无法启动下载器": "Unable to start downloader"
 }

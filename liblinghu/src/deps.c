@@ -81,6 +81,8 @@ static struct ll_dependency_info deps[] = {
     "ll_vdisplay_set 需要；modprobe 在 PATH 里", "vdisplay" },
   { "/dev/input", LL_DEP_PATH, false, false,
     "ll_events_* 需要（读 evdev；root 或 input 组）", "events" },
+  { "aria2c", LL_DEP_BINARY, false, false,
+    "模型下载（Qt 模型管理）的多连接续传需要；aria2c 在 PATH 里，缺了退回 curl", "models" },
 };
 
 static bool feature_in(const char *features, const char *want)

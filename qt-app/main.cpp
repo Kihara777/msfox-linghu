@@ -768,6 +768,19 @@ static QString curlBin()
     return QStringLiteral("curl");
 }
 
+// 模型下载优先用 aria2c（多连接）；找不到时返回空，调用方退回 curl
+static QString aria2Bin()
+{
+    const QStringList cands{
+        QStringLiteral("/run/current-system/sw/bin/aria2c"),
+        QDir::homePath() + QStringLiteral("/.nix-profile/bin/aria2c"),
+        QStandardPaths::findExecutable(QStringLiteral("aria2c")),
+    };
+    for (const QString &p : cands)
+        if (!p.isEmpty() && QFileInfo::exists(p)) return p;
+    return QString();
+}
+
 static QString linghuModelsDir()
 {
     return QDir::homePath() + QStringLiteral("/.local/share/linghu/models");
@@ -3336,7 +3349,7 @@ vStatus->setVisible(true);
         if (mf.open(QIODevice::ReadOnly)) arr = QJsonDocument::fromJson(mf.readAll()).array();
         auto *note = new QLabel(arr.isEmpty()
             ? T("找不到官方模型清单（official-models.json）——本机未安装 share/linghu 数据。")
-            : T("官方 NovaMax 模型清单（代表量化；共 %1 项）。「已下载」按文件存在且大小一致判断；下载支持断点续传（curl -C -）。").arg(arr.size()));
+            : T("官方 NovaMax 模型清单（代表量化；共 %1 项）。「已下载」按文件存在且大小一致判断；下载使用 aria2 多连接续传（无 aria2 时退回 curl -C -）。").arg(arr.size()));
         note->setWordWrap(true);
         dv->addWidget(note);
         auto *list = new QListWidget;
@@ -3418,10 +3431,12 @@ vStatus->setVisible(true);
                     bar->setVisible(true);
                     bar->setValue(0);
                     status->setText(T("下载中…"));
+                    const QString aria2 = aria2Bin();
                     auto *p = new QProcess(dlg);
                     auto *timer = new QTimer(dlg);
                     timer->setInterval(500);
                     QObject::connect(timer, &QTimer::timeout, [=]() {
+                        if (!aria2.isEmpty()) return; // aria2 预分配文件大小，进度改由 stdout 的百分比更新
                         const qint64 got = QFileInfo(partPath).size();
                         const int pct = fsize > 0 ? int(qMin<qint64>(100, 100 * got / fsize)) : 0;
                         bar->setValue(pct);
@@ -3429,10 +3444,20 @@ vStatus->setVisible(true);
                                                   : T("下载中 %1 MB").arg(double(got) / 1e6, 0, 'f', 1));
                     });
                     timer->start();
+                    if (!aria2.isEmpty()) {
+                        QObject::connect(p, &QProcess::readyReadStandardOutput, [=]() {
+                            static const QRegularExpression re(QStringLiteral("\\((\\d+)%\\)"));
+                            const QString out = QString::fromUtf8(p->readAllStandardOutput());
+                            auto it = re.globalMatch(out);
+                            int pct = -1;
+                            while (it.hasNext()) pct = it.next().captured(1).toInt();
+                            if (pct >= 0) { bar->setValue(pct); status->setText(T("下载中 %1%").arg(pct)); }
+                        });
+                    }
                     QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [=](int code, QProcess::ExitStatus st) {
                         timer->stop();
                         timer->deleteLater();
-                        if (code == 0 && st == QProcess::NormalExit) {
+                        if (code == 0 && st == QProcess::NormalExit && (fsize <= 0 || QFileInfo(partPath).size() == fsize)) {
                             QFile::remove(finalPath);
                             if (QFile::rename(partPath, finalPath)) {
                                 status->setText(T("已下载"));
@@ -3454,11 +3479,19 @@ vStatus->setVisible(true);
                     });
                     QObject::connect(p, &QProcess::errorOccurred, [=](QProcess::ProcessError) {
                         timer->stop();
-                        status->setText(T("无法启动 curl"));
+                        status->setText(T("无法启动下载器"));
                         btn->setEnabled(true);
                         p->deleteLater();
                     });
-                    p->start(curlBin(), QStringList{"-sS", "-L", "--fail", "-C", "-", "-o", partPath, url});
+                    if (!aria2.isEmpty()) {
+                        p->start(aria2, QStringList{"-x", "16", "-s", "16", "-k", "1M", "-c",
+                            "--auto-file-renaming=false", "--allow-overwrite=true",
+                            "--file-allocation=none", "--console-log-level=warn",
+                            "--summary-interval=1", "--dir", mdir,
+                            "--out", QFileInfo(partPath).fileName(), url});
+                    } else {
+                        p->start(curlBin(), QStringList{"-sS", "-L", "--fail", "-C", "-", "-o", partPath, url});
+                    }
                 });
             }
             list->setItemWidget(item, w);
