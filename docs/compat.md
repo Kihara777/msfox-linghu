@@ -1,5 +1,7 @@
 # 兼容性验证：Ubuntu / Fedora（containerd 容器）
 
+中文 | [English](compat.en.md) | [日本語](compat.ja.md) | [偽中国語](compat.pcn.md)
+
 在口袋玲珑（Linglong Host）设备上，用 containerd / nerdctl 起 **Ubuntu 24.04** 与 **Fedora 41** 容器，
 验证 AppImage（内置 linghud）能在非 NixOS 发行版中：解包运行 → 安装后台服务 → 通过 socket 读到设备状态。
 

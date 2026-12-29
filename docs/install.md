@@ -1,5 +1,7 @@
 # 安装指南
 
+中文 | [English](install.en.md) | [日本語](install.ja.md) | [偽中国語](install.pcn.md)
+
 ## NixOS（声明式）
 
 1. 把本仓库加为 flake input（或 `path:/path/to/msfox-linghu`）

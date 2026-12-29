@@ -1,5 +1,7 @@
 # linghud 协议规范（v0.1）
 
+中文 | [English](linghud-protocol.en.md) | [日本語](linghud-protocol.ja.md) | [偽中国語](linghud-protocol.pcn.md)
+
 传输：**AF_UNIX SOCK_STREAM**，socket 路径 `$LINGHUD_SOCKET` 或 `/run/linghud.sock`。
 权限：root:linglong，0660（`LINGHUD_GROUP` 指定组名）。
 编帧：**一行一个 JSON 对象**（`\n` 结尾），每个请求得到一个响应行。

@@ -1,5 +1,7 @@
 # liblinghu API（v0.1）
 
+中文 | [English](liblinghu-api.en.md) | [日本語](liblinghu-api.ja.md) | [偽中国語](liblinghu-api.pcn.md)
+
 头文件：`liblinghu/include/linghu.h`；链接 `-llinghu`。语言标准 gnu11；许可 MITNC-1.1。
 
 返回 `int`：`LL_OK(0)` 成功，负值 `enum ll_status`（`LL_ERR_INVAL/-1`、`PERM/-2`、`IO/-3`、

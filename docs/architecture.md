@@ -1,5 +1,7 @@
 # 架构（组件划分）
 
+中文 | [English](architecture.en.md) | [日本語](architecture.ja.md) | [偽中国語](architecture.pcn.md)
+
 2026-12-27 狐莉定：
 
 ```
