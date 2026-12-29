@@ -1079,6 +1079,7 @@ public:
             const bool show = !thinkLabel->isVisible();
             thinkLabel->setVisible(show);
             thinkToggle->setText(show ? T("思考过程 ▾") : T("思考过程 ▸"));
+            thinkToggle->setAccessibleName(show ? T("收起思考过程") : T("展开思考过程"));
         });
         bl->addWidget(thinkToggle, 0, Qt::AlignLeft);
         bl->addWidget(thinkLabel);
@@ -1130,7 +1131,16 @@ public:
             thinkToggle->setVisible(true);
             thinkLabel->setVisible(true);
             thinkToggle->setText(T("思考过程 ▾"));
+            thinkToggle->setAccessibleName(T("收起思考过程"));
         }
+    }
+    // 完成时自动收起思考过程为一行摘要（仍可点开）。
+    void finishThink() {
+        if (thinkLabel->text().trimmed().isEmpty()) return;
+        thinkLabel->setVisible(false);
+        thinkToggle->setVisible(true);
+        thinkToggle->setText(T("思考过程 ▸"));
+        thinkToggle->setAccessibleName(T("展开思考过程"));
     }
     void setMeta(const QString &t) { metaLabel->setText(t); metaLabel->setVisible(!t.isEmpty()); }
     void setMaxTextWidth(int w) { textLabel->setMaximumWidth(qMax(120, w)); }
@@ -1169,6 +1179,18 @@ public:
         m_status->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::Info)));
         h->addWidget(m_status);
         h->addStretch(1);
+        m_toggle = new QPushButton(T("收起 ▾"));
+        m_toggle->setFlat(true);
+        m_toggle->setStyleSheet(QStringLiteral("border: none; background: transparent; color: %1;").arg(Tok::qs(Tok::TextMuted)));
+        m_toggle->setVisible(false);
+        h->addWidget(m_toggle);
+        QObject::connect(m_toggle, &QPushButton::clicked, [this]() {
+            const bool show = !m_args->isVisible();
+            m_args->setVisible(show);
+            m_result->setVisible(show && !m_result->text().isEmpty());
+            m_toggle->setText(show ? T("收起 ▾") : T("展开 ▸"));
+            m_toggle->setAccessibleName(show ? T("收起工具详情") : T("展开工具详情"));
+        });
         v->addLayout(h);
         m_args = new QLabel(T("参数  ") + args);
         m_args->setWordWrap(true);
@@ -1188,12 +1210,18 @@ public:
         m_status->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(statusHex)));
         const QString shown = result.length() > 2000 ? result.left(2000) + T("\n…（仅显示前 2000 字符）") : result;
         m_result->setText(T("结果  ") + shown);
-        m_result->setVisible(!result.isEmpty());
+        m_result->setVisible(false);
+        // 完成后自动折叠为一行摘要（工具名 + 状态），仍可点开看参数/结果。
+        m_args->setVisible(false);
+        m_toggle->setVisible(true);
+        m_toggle->setText(T("展开 ▸"));
+        m_toggle->setAccessibleName(T("展开工具详情"));
     }
 private:
     QLabel *m_status = nullptr;
     QLabel *m_args = nullptr;
     QLabel *m_result = nullptr;
+    QPushButton *m_toggle = nullptr;
 };
 
 // 页面栈：高度按当前页的 sizeHint 计算（QStackedWidget 默认取所有页的最大值，
@@ -2841,12 +2869,41 @@ vStatus->setVisible(true);
         }
         assistHistory = h;
         lastAssistReply.clear();
+        QHash<QString, ToolCard *> toolCardsById;
         for (const QJsonValue &v : h) {
             const QJsonObject m = v.toObject();
             const QString r = m.value(QStringLiteral("role")).toString();
             const QString c = m.value(QStringLiteral("content")).toString();
-            if (r == QStringLiteral("user") && !c.isEmpty()) addChatRow(true, c);
-            else if (r == QStringLiteral("assistant") && !c.isEmpty() && !m.contains(QStringLiteral("tool_calls"))) addChatRow(false, c);
+            if (r == QStringLiteral("user") && !c.isEmpty()) {
+                addChatRow(true, c);
+            } else if (r == QStringLiteral("assistant")) {
+                if (m.contains(QStringLiteral("tool_calls"))) {
+                    for (const QJsonValue &cv : m.value(QStringLiteral("tool_calls")).toArray()) {
+                        const QJsonObject tc = cv.toObject();
+                        const QString fnName = tc.value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
+                        const QString argStr = tc.value(QStringLiteral("function")).toObject().value(QStringLiteral("arguments")).toString();
+                        QJsonObject targs = QJsonDocument::fromJson(argStr.toUtf8()).object();
+                        const QString compactArgs = QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact)).left(500);
+                        ToolCard *tcard = addToolCard(fnName, compactArgs);
+                        toolCardsById.insert(tc.value(QStringLiteral("id")).toString(), tcard);
+                    }
+                } else if (!c.isEmpty()) {
+                    ChatMessageRow *row = addChatRow(false, c);
+                    const QString th = m.value(QStringLiteral("reasoning")).toString().trimmed();
+                    if (!th.isEmpty()) { row->setThink(th); row->finishThink(); }
+                }
+            } else if (r == QStringLiteral("tool")) {
+                if (ToolCard *tcard = toolCardsById.value(m.value(QStringLiteral("tool_call_id")).toString(), nullptr)) {
+                    const QJsonObject rj = QJsonDocument::fromJson(c.toUtf8()).object();
+                    const QString errtxt = rj.value(QStringLiteral("error")).toString();
+                    if (rj.value(QStringLiteral("ok")).toBool())
+                        tcard->setResult(c, T("已完成"), Tok::Success);
+                    else if (errtxt.contains(T("拒绝")))
+                        tcard->setResult(c, T("已拒绝"), Tok::Error);
+                    else
+                        tcard->setResult(c, T("失败"), Tok::Error);
+                }
+            }
         }
         for (int i = h.size() - 1; i >= 0; --i) {
             const QJsonObject m = h.at(i).toObject();
@@ -3084,7 +3141,11 @@ vStatus->setVisible(true);
         const QJsonArray toolDefs = assistantToolsSchema();
         auto conversation = std::make_shared<QJsonArray>();
         conversation->append(QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), assistantSystemPrompt(mode)}});
-        for (const QJsonValue &v : assistHistory) conversation->append(v);
+        for (const QJsonValue &v : assistHistory) {
+            QJsonObject mo = v.toObject();
+            mo.remove(QStringLiteral("reasoning"));
+            conversation->append(mo);
+        }
         conversation->append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), text}});
 
         {
@@ -3226,6 +3287,7 @@ vStatus->setVisible(true);
                         else {
                             pendingRow->setText(got.isEmpty() ? T("（已停止，未生成正文）") : got);
                             pendingRow->setMeta(T("已停止 · 回复中断"));
+                            pendingRow->finishThink();
                         }
                         pendingRow = nullptr;
                     }
@@ -3330,12 +3392,15 @@ vStatus->setVisible(true);
                 assistBusy = false;
                 assistHistory = QJsonArray();
                 for (int i = 1; i < conversation->size(); ++i) assistHistory.append(conversation->at(i));
-                assistHistory.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), content}});
+                QJsonObject finalMsg{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), content}};
+                if (!think.isEmpty()) finalMsg.insert(QStringLiteral("reasoning"), think);
+                assistHistory.append(finalMsg);
                 lastAssistReply = content;
                 saveSession();
                 if (pendingRow) {
                     pendingRow->setText(content);
                     if (pendingRow->thinkLabel->text().isEmpty() && !think.isEmpty()) pendingRow->setThink(think);
+                    pendingRow->finishThink();
                     if (rs->promptTokens >= 0)
                         pendingRow->setMeta(QStringLiteral("tokens %1 → %2%3").arg(rs->promptTokens).arg(rs->completionTokens)
                                             .arg(rs->finish == QStringLiteral("length") ? T(" · 达到长度上限") : QString()));
