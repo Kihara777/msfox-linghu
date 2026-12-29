@@ -459,6 +459,84 @@ static QLabel *mkLabel(const QString &text, const char *cls = nullptr)
     return l;
 }
 
+// 实验特性页（v5）：主机互联（规划中，静态）与 UEFI 固件（开发中，整行禁用按钮）。
+class ExperimentalPage : public QWidget
+{
+public:
+    explicit ExperimentalPage(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(32, 24, 32, 24);
+        v->setSpacing(16);
+        v->addWidget(mkLabel(T("实验特性"), "title"));
+        m_groups = new QBoxLayout(QBoxLayout::LeftToRight);
+        m_groups->setSpacing(18);
+        const QString rowQss = QStringLiteral(
+            "QFrame#labRow, QPushButton#labRow { background: %1; border: 1px solid %2; border-radius: 10px; }")
+            .arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle));
+        auto mkRow = [&](const QString &name, const QString &state, bool disabled) -> QWidget * {
+            QWidget *row;
+            if (disabled) {
+                auto *b = new QPushButton;
+                b->setEnabled(false);
+                b->setAutoDefault(false);
+                b->setAccessibleName(T("%1，%2").arg(name, state));
+                row = b;
+            } else {
+                row = new QFrame;
+            }
+            row->setObjectName(QStringLiteral("labRow"));
+            row->setStyleSheet(rowQss);
+            row->setMinimumHeight(51);
+            auto *h = new QHBoxLayout(row);
+            h->setContentsMargins(20, 8, 20, 8);
+            auto *nl = new QLabel(name);
+            nl->setAttribute(Qt::WA_TransparentForMouseEvents);
+            nl->setStyleSheet(QStringLiteral("background: transparent; border: none; color: %1; font-weight: 600;").arg(Tok::qs(Tok::TextPrimary)));
+            auto *sl = new QLabel(state);
+            sl->setAttribute(Qt::WA_TransparentForMouseEvents);
+            sl->setStyleSheet(QStringLiteral("background: transparent; border: none; color: %1;").arg(Tok::qs(Tok::TextMuted)));
+            h->addWidget(nl);
+            h->addStretch(1);
+            h->addWidget(sl);
+            return row;
+        };
+        auto mkGroup = [&](const QString &title, const QList<QPair<QString, QString>> &items, bool disabled) -> QWidget * {
+            auto *g = new QWidget;
+            auto *gl = new QVBoxLayout(g);
+            gl->setContentsMargins(0, 0, 0, 0);
+            gl->setSpacing(14);
+            gl->addWidget(mkLabel(title, "sub"));
+            for (const auto &it : items) gl->addWidget(mkRow(it.first, it.second, disabled));
+            return g;
+        };
+        m_groups->addWidget(mkGroup(T("主机互联"), QList<QPair<QString, QString>>{
+                                         {T("NTP 服务"), T("规划中")},
+                                         {T("DP2UVC 采集盒"), T("规划中")},
+                                         {T("有线键盘"), T("规划中")}}, false));
+        m_groups->addWidget(mkGroup(T("UEFI 固件"), QList<QPair<QString, QString>>{
+                                         {T("暗色模式"), T("开发中")},
+                                         {T("自定义 LOGO"), T("开发中")},
+                                         {T("UMA 大小"), T("开发中")}}, true));
+        v->addLayout(m_groups);
+        v->addWidget(mkLabel(T("这些功能尚未开放，不会更改设备或固件设置。"), "dim"));
+        v->addStretch(1);
+    }
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QWidget::resizeEvent(e);
+        if (!m_groups) return;
+        const bool narrow = width() < 760;
+        const auto dir = narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        if (m_groups->direction() != dir) {
+            m_groups->setDirection(dir);
+            m_groups->setSpacing(narrow ? 14 : 18);
+        }
+    }
+private:
+    QBoxLayout *m_groups = nullptr;
+};
+
 // 即时控制开关：有位移的滑钮（与 p3 待应用草稿的方框区分形状）。
 // 继承 QCheckBox 以保持 toggled / setChecked / 无障碍接口不变；绘制自管。
 class ToggleSwitch : public QCheckBox
@@ -2167,8 +2245,8 @@ int main(int argc, char **argv)
     nav->setAccessibleName(T("页面导航"));
     nav->setIconSize(QSize(20, 20));
     nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    nav->addItems({T("回到首页"), T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("关于设备")});
-    const QStringList icons{"home", "perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "about"};
+    nav->addItems({T("回到首页"), T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("实验特性"), T("关于设备")});
+    const QStringList icons{"home", "perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "lab", "about"};
     for (int i = 0; i < nav->count(); ++i) {
         nav->item(i)->setIcon(appIcon(icons[i]));
         nav->item(i)->setToolTip(nav->item(i)->text());
@@ -3224,17 +3302,16 @@ vStatus->setVisible(true);
     homeLay->addWidget(mkLabel(T("功能入口"), "sub"));
     auto *hGrid = new QGridLayout;
     hGrid->setSpacing(12);
-    const QStringList hTitles{T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("关于设备")};
-    const QStringList hDescs{T("模式与功耗"), T("性能与显存"), T("网络共享"), T("工作模式"), T("虚拟显示"), T("本地对话与工具"), T("设备信息与玲狐版本")};
-    const QStringList hIcons{"perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "about"};
+    const QStringList hTitles{T("性能管理"), T("核显调校"), T("无线热点"), T("键盘模式"), T("虚拟屏幕"), T("玲狐小姐"), T("实验特性"), T("关于设备")};
+    const QStringList hDescs{T("模式与功耗"), T("性能与显存"), T("网络共享"), T("工作模式"), T("虚拟显示"), T("本地对话与工具"), T("主机互联 · 规划中"), T("设备信息与玲狐版本")};
+    const QStringList hIcons{"perf", "gpu", "wifi", "keyboard", "vdisplay", "assist", "lab", "about"};
     std::function<void(int)> navigateToRow;
     QVector<HomeEntryButton *> homeBtns;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         auto *b = new HomeEntryButton(appIcon(hIcons[i]), hTitles[i], hDescs[i], homePage);
         QObject::connect(b, &QAbstractButton::clicked, [&, i]() { if (navigateToRow) navigateToRow(i + 1); });
         homeBtns.append(b);
-        if (i < 6) hGrid->addWidget(b, i / 4, i % 4);
-        else hGrid->addWidget(b, 1, 2, 1, 2);
+        hGrid->addWidget(b, i / 4, i % 4);
     }
     for (int i = 0; i < 4; i++) hGrid->setColumnStretch(i, 1);
     auto applyHomeLayout = [&](bool narrow) {
@@ -3246,10 +3323,7 @@ vStatus->setVisible(true);
             hTop->addWidget(deviceArt, 1, 0);
             hTop->setColumnStretch(0, 1);
             hTop->setColumnStretch(1, 0);
-            for (int i = 0; i < homeBtns.size(); i++) {
-                if (i < 6) hGrid->addWidget(homeBtns[i], i / 2, i % 2);
-                else hGrid->addWidget(homeBtns[i], 3, 0, 1, 2);
-            }
+            for (int i = 0; i < homeBtns.size(); i++) hGrid->addWidget(homeBtns[i], i / 2, i % 2);
             hGrid->setColumnStretch(0, 1);
             hGrid->setColumnStretch(1, 1);
             hGrid->setColumnStretch(2, 0);
@@ -3259,21 +3333,20 @@ vStatus->setVisible(true);
             hTop->addWidget(deviceArt, 0, 1);
             hTop->setColumnStretch(0, 64);
             hTop->setColumnStretch(1, 36);
-            for (int i = 0; i < homeBtns.size(); i++) {
-                if (i < 6) hGrid->addWidget(homeBtns[i], i / 4, i % 4);
-                else hGrid->addWidget(homeBtns[i], 1, 2, 1, 2);
-            }
+            for (int i = 0; i < homeBtns.size(); i++) hGrid->addWidget(homeBtns[i], i / 4, i % 4);
             for (int i = 0; i < 4; i++) hGrid->setColumnStretch(i, 1);
         }
     };
     homeLay->addLayout(hGrid);
     homeLay->addStretch(1);
 
-    // 导航：0=回到首页，1..7=功能页（性能管理/核显调校/无线热点/键盘模式/虚拟屏幕/玲狐小姐/关于设备）
+    auto *labPage = new ExperimentalPage;
+    stack->addWidget(labPage);
+    // 导航：0=回到首页，1..8=功能页（性能管理/核显调校/无线热点/键盘模式/虚拟屏幕/玲狐小姐/实验特性/关于设备）
     std::function<void()> onAssistShow;
     std::function<void()> openLocalModels;
     LocalModelsPage *localModelsPage = nullptr;
-    QVector<QWidget *> pageByRow{nullptr, perf, gpuPage, wifi, kbd, vdisp, assistPage, settings};
+    QVector<QWidget *> pageByRow{nullptr, perf, gpuPage, wifi, kbd, vdisp, assistPage, labPage, settings};
     bool navCollapsed = false;
     // 声明式禁用通用页（2026-12-29）：contentStack 的第三个同级分支（可纵向滚动）。
     auto *disabledPage = new DeclarativelyDisabledPage;

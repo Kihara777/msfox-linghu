@@ -624,5 +624,19 @@
   "切回官方模型预设（router）": "Back to official model presets (router)",
   "应用官方模型预设": "Apply official model preset",
   "切到官方模型预设（router）并重启 llama-server；会中断当前会话。继续？": "Switch to official model presets (router) and restart llama-server; the current session will be interrupted. Continue?",
-  "已切到官方模型预设（router），当前模型：%1": "Switched to official model presets (router); current model: %1"
+  "已切到官方模型预设（router），当前模型：%1": "Switched to official model presets (router); current model: %1",
+  "实验特性": "Experimental",
+  "主机互联": "Host-to-host",
+  "规划中": "Planned",
+  "UEFI 固件": "UEFI firmware",
+  "暗色模式": "Dark mode",
+  "自定义 LOGO": "Custom logo",
+  "UMA 大小": "UMA size",
+  "开发中": "In development",
+  "NTP 服务": "NTP service",
+  "DP2UVC 采集盒": "DP2UVC capture box",
+  "有线键盘": "Wired keyboard",
+  "这些功能尚未开放，不会更改设备或固件设置。": "These features are not available yet and will not change device or firmware settings.",
+  "主机互联 · 规划中": "Host-to-host · Planned",
+  "%1，%2": "%1, %2"
 }
