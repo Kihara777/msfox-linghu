@@ -4292,22 +4292,32 @@ btModeStatus->setVisible(true);
             QObject::connect(install, &QPushButton::clicked, [&] {
                 install->setEnabled(false);
                 install->setText(T("正在安装…"));
-                QProcess p;
-                p.start(QStringLiteral("pkexec"), QStringList{appImage, QStringLiteral("--install-service")});
-                if (!p.waitForStarted(5000)) {
-                    t->setPlainText(T("无法启动 pkexec（未安装或没有图形授权）。"));
-                } else {
-                    p.waitForFinished(180000);
-                    const QString out = QString::fromUtf8(p.readAllStandardOutput()) + QString::fromUtf8(p.readAllStandardError());
-                    if (p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) {
+                // 异步 QProcess：pkexec 弹图形授权框期间 GUI 不能卡住（waitForFinished 会冻结界面）
+                auto *p = new QProcess(&dlg);
+                QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), [&, install, t, p](int code, QProcess::ExitStatus st) {
+                    const QString out = QString::fromUtf8(p->readAllStandardOutput()) + QString::fromUtf8(p->readAllStandardError());
+                    if (st == QProcess::NormalExit && code == 0) {
                         t->setPlainText(T("后台服务已安装并启动。\n\n重新登录后，linghu 组权限生效；随后点击「重新检测」。\n\n") + out);
                     } else {
-                        t->setPlainText(T("安装失败（退出码 %1）：\n\n").arg(p.exitCode()) + out);
+                        t->setPlainText(T("安装失败（退出码 %1）：\n\n").arg(code) + out);
                     }
-                }
-                install->setEnabled(true);
-                install->setText(T("安装后台服务"));
+                    install->setEnabled(true);
+                    install->setText(T("安装后台服务"));
+                    p->deleteLater();
+                });
+                QObject::connect(p, &QProcess::errorOccurred, [&, install, t, p](QProcess::ProcessError) {
+                    t->setPlainText(T("无法启动 pkexec（未安装或没有图形授权）。"));
+                    install->setEnabled(true);
+                    install->setText(T("安装后台服务"));
+                    p->deleteLater();
+                });
+                // --disable-internal-agent：GUI 进程没有 controlling tty；不带它 pkexec 会试图用文本
+                // 认证器并失败（实测 "Error opening current controlling terminal"），而不是走 polkit 图形代理。
+                p->start(QStringLiteral("pkexec"), QStringList{QStringLiteral("--disable-internal-agent"), appImage, QStringLiteral("--install-service")});
             });
+            // 调试 / 截图用：自动点一次「安装后台服务」（验证 pkexec 调用链）
+            if (qEnvironmentVariableIsSet("LINGHU_DEMO_INSTALL_CLICK"))
+                QTimer::singleShot(600, install, [install] { install->click(); });
             QObject::connect(recheck, &QPushButton::clicked, &dlg, &QDialog::accept);
             QObject::connect(close, &QPushButton::clicked, &dlg, &QDialog::reject);
             if (dlg.exec() == QDialog::Accepted && StartupRetry) StartupRetry();
@@ -4388,6 +4398,13 @@ btModeStatus->setVisible(true);
         ++attemptId;
         pollTimer->stop(); slowTimer->stop(); timeoutTimer->stop();
         gate->showChecking();
+        // 调试 / 截图用：强制显示「未检测到玲狐服务」的 Gate（验证安装引导与 AppImage 安装分支）
+        if (qEnvironmentVariableIsSet("LINGHU_DEMO_MISSING")) {
+            gate->showMissing();
+            if (qEnvironmentVariableIsSet("LINGHU_DEMO_INSTALL_DIALOG"))
+                QTimer::singleShot(1200, &win, [&] { showInstallDialog(); });
+            return;
+        }
         if (connectOk()) { finishReady(); return; }
         bool unitOk = false;
         const QString unitOut = runCmd(systemctlBin, {QStringLiteral("show"), QStringLiteral("linghud.service"), QStringLiteral("--property=LoadState"), QStringLiteral("--property=ActiveState"), QStringLiteral("--property=SubState"), QStringLiteral("--property=Result")}, 1200, &unitOk);

@@ -73,3 +73,20 @@
 - 真实 Ubuntu / Fedora **桌面**安装（容器里没有 Wayland 会话、没有 polkit 弹窗）。
 - 容器内 GPU 负载验证（没有 ffmpeg）、热点（没有 nmcli）、虚拟显示器（Ubuntu 无 modprobe）——这些只验证了「依赖缺失会被如实报告」。
 - `APPIMAGE` 环境变量在非 extract-and-run 模式下的行为（容器无 FUSE 未测）。
+
+## 安装按钮（AppImage → pkexec）在 NixOS 桌面上的验证
+
+2026-12-29，NixOS + KDE Wayland（图形会话；通过 KRunner 启动，使进程属于图形 session）：
+
+1. Gate「未检测到玲狐服务，请先安装。」—— `screenshots/install/gate-missing.png`
+2. 点「安装服务」→ AppImage 分支对话框（说明 pkexec、/opt/linghu、linghu 组、linghud.service）—— `screenshots/install/install-dialog.png`
+3. 点「安装后台服务」→ polkit 图形授权窗口「Authentication is needed to run `/tmp/linghu-gate.AppImage --install-service' as the super user」—— `screenshots/install/pkexec-auth.png`
+4. 取消 → 对话框显示「安装失败（退出码 …）」—— `screenshots/install/pkexec-cancelled.png`
+
+实现要点：
+- pkexec 必须带 `--disable-internal-agent`：GUI 进程没有 controlling tty，不带它时 pkexec 会试图建文本认证器并以
+  `Error opening current controlling terminal` 退出（实测退出码 127），而不是走 polkit 图形代理。
+- QProcess 改为异步（`finished` 信号）：没弹窗之前的同步 `waitForFinished` 会冻结界面。
+- 从 ssh 会话启动的进程不属于图形 session，polkit 会回 `No authentication agent found`——这是环境限制，不是按钮的错。
+
+**未验证**：在非 NixOS 桌面上输密码、真正完成安装的整条链路（NixOS 上 install-service.sh 会拒绝并提示用 NixOS 模块；脚本本身已在 Ubuntu/Fedora 容器里以 root 跑通，见上）。

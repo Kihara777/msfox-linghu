@@ -73,3 +73,21 @@ AppImage（linghud 組み込み）が NixOS 以外のディストリビューシ
 - 実際の Ubuntu / Fedora の**デスクトップ**インストール（コンテナには Wayland セッションも polkit ダイアログもない）。
 - コンテナ内での GPU 負荷検証（ffmpeg なし）、ホットスポット（nmcli なし）、仮想ディスプレイ（Ubuntu は modprobe なし）——これらは「依存の欠落が正直に報告される」ことだけを検証した。
 - extract-and-run 以外のモードでの `APPIMAGE` 環境変数の挙動（コンテナに FUSE が無く未測定）。
+
+## インストールボタン（AppImage → pkexec）の NixOS デスクトップ上での検証
+
+2026-12-29、NixOS + KDE Wayland（グラフィカルセッション。KRunner 経由で起動し、プロセスをグラフィカルセッションに属させた）：
+
+1. Gate「未検出玲狐服務、請先安裝。」—— `screenshots/install/gate-missing.png`
+2. 「安裝服務」を押す → AppImage 分岐のダイアログ（pkexec、/opt/linghu、linghu グループ、linghud.service の説明）—— `screenshots/install/install-dialog.png`
+3. 「安裝後臺服務」を押す → polkit のグラフィカル認証ウィンドウ「Authentication is needed to run `/tmp/linghu-gate.AppImage --install-service' as the super user」—— `screenshots/install/pkexec-auth.png`
+4. キャンセル → ダイアログに「安裝失敗（退出碼 …）」—— `screenshots/install/pkexec-cancelled.png`
+
+実装の要点：
+- pkexec には `--disable-internal-agent` が必要。GUI プロセスには controlling tty が無く、付けないと pkexec はテキスト認証エージェントを作ろうとして
+  `Error opening current controlling terminal` で終了する（実測終了コード 127）。polkit のグラフィカルエージェントへは進まない。
+- QProcess は非同期（`finished` シグナル）にした。以前の同期 `waitForFinished` は認証ウィンドウの間 UI を固まらせる。
+- ssh セッションから起動したプロセスはグラフィカルセッションに属さないため、polkit は `No authentication agent found` を返す（環境の制限で、ボタンの不具合ではない）。
+
+**未検証**：非 NixOS デスクトップでパスワードを入力しインストールを完了させる経路全体（NixOS では install-service.sh が NixOS モジュールを使うよう促して拒否する。
+スクリプト自体は Ubuntu/Fedora コンテナで root として成功済み、上記参照）。

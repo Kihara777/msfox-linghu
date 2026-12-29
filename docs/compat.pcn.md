@@ -73,3 +73,21 @@ AppImage（linghud 内蔵）非 NixOS 配布版 中 検証：展開 実行 → �
 - 真実 Ubuntu / Fedora **机上** 導入（container 内 Wayland 会期 無、polkit 弾窓 無）。
 - container 内 GPU 負荷検証（ffmpeg 無）、熱点（nmcli 無）、仮想屏幕（Ubuntu modprobe 無）——此等 只「依存 欠落 如実 報告」検証。
 - `APPIMAGE` 環境変数 非 extract-and-run 模式 下 之 挙動（container FUSE 無 未測試）。
+
+## 安裝 button（AppImage → pkexec）NixOS 桌面上 検証
+
+2026-12-29、NixOS + KDE Wayland（図形 session；KRunner 経由 起動、該 process 図形 session 所属）：
+
+1. Gate「未检测到玲狐服務，請先安裝。」—— `screenshots/install/gate-missing.png`
+2. 「安裝服務」押下 → AppImage 分岐 dialog（pkexec、/opt/linghu、linghu 組、linghud.service 説明）—— `screenshots/install/install-dialog.png`
+3. 「安裝後臺服務」押下 → polkit 図形 認証 window「Authentication is needed to run `/tmp/linghu-gate.AppImage --install-service' as the super user」—— `screenshots/install/pkexec-auth.png`
+4. 取消 → dialog 表示「安裝失敗（退出碼 …）」—— `screenshots/install/pkexec-cancelled.png`
+
+実装要点：
+- pkexec 必須 `--disable-internal-agent`：GUI process 無 controlling tty，無之 pkexec 試作 文本 認証器、以
+  `Error opening current controlling terminal` 終了（実測 退出碼 127），不走 polkit 図形 agent。
+- QProcess 改 非同期（`finished` signal）：旧 同期 `waitForFinished` 認証中 UI 凍結。
+- ssh session 起動 process 不属 図形 session、polkit 返 `No authentication agent found`——環境 制限、非 button 之 缺陷。
+
+**未検証**：非 NixOS 桌面上 入力 password 完成 安裝 全経路（NixOS 上 install-service.sh 拒否 並 促 用 NixOS module；
+script 自身 Ubuntu/Fedora container 内 root 実行 成功、見上）。

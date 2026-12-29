@@ -73,3 +73,22 @@ we verify that the AppImage (with linghud bundled) can, on non-NixOS distributio
 - Real Ubuntu / Fedora **desktop** installation (the container has no Wayland session and no polkit dialogs).
 - In-container GPU load verification (no ffmpeg), hotspot (no nmcli), virtual display (Ubuntu has no modprobe) — for these, only "missing dependencies are reported truthfully" was verified.
 - Behavior of the `APPIMAGE` environment variable in non-extract-and-run mode (not tested; the container has no FUSE).
+
+## Install button (AppImage → pkexec) on the NixOS desktop
+
+2026-12-29, NixOS + KDE Wayland (graphical session; launched via KRunner so the process belongs to the graphical session):
+
+1. Gate "未检测到玲狐服务，请先安装。" — `screenshots/install/gate-missing.png`
+2. Click "安装服务" → the AppImage branch dialog (explains pkexec, /opt/linghu, the linghu group, linghud.service) — `screenshots/install/install-dialog.png`
+3. Click "安装后台服务" → the polkit graphical prompt "Authentication is needed to run `/tmp/linghu-gate.AppImage --install-service' as the super user" — `screenshots/install/pkexec-auth.png`
+4. Cancel → the dialog shows "安装失败（退出码 …）" — `screenshots/install/pkexec-cancelled.png`
+
+Implementation notes:
+- pkexec must be called with `--disable-internal-agent`: a GUI process has no controlling tty; without it pkexec tries to create a textual
+  agent and exits with `Error opening current controlling terminal` (exit code 127 observed) instead of using the polkit graphical agent.
+- QProcess is asynchronous (`finished` signal): the previous synchronous `waitForFinished` froze the UI while the prompt was up.
+- A process started from an ssh session does not belong to the graphical session, so polkit answers `No authentication agent found` — an
+  environment limitation, not a button bug.
+
+**Not verified**: entering a password and completing the install on a non-NixOS desktop (install-service.sh refuses on NixOS and points to the
+NixOS module; the script itself ran successfully as root in the Ubuntu/Fedora containers, see above).
