@@ -28,6 +28,7 @@
 #include <QPair>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QInputMethodEvent>
 #include <QMessageBox>
 #include "i18n.h"
 #include <QHash>
@@ -1225,21 +1226,29 @@ protected:
     }
 };
 
-// 输入编辑器：Enter/小键盘 Enter 发送，Shift+Enter 换行（忽略自动重复）。
+// 输入编辑器：Shift+Enter（含小键盘）发送，Enter 换行（忽略自动重复）；输入法组字期间不触发发送。
 class ChatInput : public QPlainTextEdit
 {
 public:
     std::function<void()> onSubmit;
     explicit ChatInput(QWidget *parent = nullptr) : QPlainTextEdit(parent) {}
+    void inputMethodEvent(QInputMethodEvent *e) override
+    {
+        m_composing = !e->preeditString().isEmpty();
+        QPlainTextEdit::inputMethodEvent(e);
+    }
     void keyPressEvent(QKeyEvent *e) override
     {
-        if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) {
+        const bool enter = e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter;
+        if (enter && (e->modifiers() & Qt::ShiftModifier) && !m_composing) {
             if (!e->isAutoRepeat()) { if (onSubmit) onSubmit(); }
             e->accept();
             return;
         }
         QPlainTextEdit::keyPressEvent(e);
     }
+private:
+    bool m_composing = false;
 };
 
 static QHash<QString, QString> g_i18n;
@@ -2243,14 +2252,14 @@ vStatus->setVisible(true);
     auto *assistInputEdit = new ChatInput;
     assistInputEdit->setObjectName(QStringLiteral("assistInput"));
     assistInputEdit->setAccessibleName(T("消息输入"));
-    assistInputEdit->setAccessibleDescription(T("Enter 发送，Shift+Enter 换行"));
+    assistInputEdit->setAccessibleDescription(T("Shift+Enter 发送，Enter 换行"));
     assistInputEdit->setPlaceholderText(T("输入消息…"));
     assistInputEdit->setFrameShape(QFrame::NoFrame);
     assistInputEdit->setTabChangesFocus(true);
     inputCardLay->addWidget(assistInputEdit);
     auto *inputFoot = new QHBoxLayout;
     inputFoot->setSpacing(8);
-    auto *assistHint = new QLabel(T("Enter 发送 · Shift+Enter 换行"));
+    auto *assistHint = new QLabel(T("Shift+Enter 发送 · Enter 换行"));
     inputFoot->addWidget(assistHint);
     inputFoot->addStretch(1);
     auto *assistSend = new QPushButton(T("发送"));

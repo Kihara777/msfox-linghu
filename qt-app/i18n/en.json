@@ -528,5 +528,7 @@
   "尚未验证": "Not verified",
   "此量化的 1M 测试尚未完成。请选择已验证的量化。": "The 1M test for this quant is not finished. Choose a verified quant.",
   "没有该组合的 1M 加载记录。可试用「生成优先」预设。": "No 1M load record for this combination. Try the “Best generation” preset.",
-  "本地模型 ›": "Local models ›"
+  "本地模型 ›": "Local models ›",
+  "Shift+Enter 发送，Enter 换行": "Shift+Enter to send, Enter for a new line",
+  "Shift+Enter 发送 · Enter 换行": "Shift+Enter to send · Enter for a new line"
 }
