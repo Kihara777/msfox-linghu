@@ -3743,11 +3743,39 @@ vStatus->setVisible(true);
         refreshGoalCard();
         lastAssistReply.clear();
         QHash<QString, ToolCard *> toolCardsById;
+        QVector<ToolCard *> roundCards;
+        QVector<QWidget *> roundFiles;
+        auto arrangeRound = [&](ChatMessageRow *anchor) {
+            if (!anchor) return;
+            for (ToolCard *c : roundCards) assistChatLay->removeWidget(c);
+            for (QWidget *f : roundFiles) assistChatLay->removeWidget(f);
+            const int idx = assistChatLay->indexOf(anchor);
+            if (idx >= 0) {
+                int ins = idx + 1;
+                QVector<ToolCard *> failedCards, okCards;
+                for (ToolCard *c : roundCards) (c->failed() ? failedCards : okCards).append(c);
+                for (ToolCard *c : failedCards) assistChatLay->insertWidget(ins++, c);
+                for (QWidget *f : roundFiles) assistChatLay->insertWidget(ins++, f);
+                const bool withThink = !anchor->thinkLabel->text().trimmed().isEmpty();
+                if (okCards.size() >= 2) {
+                    auto *g = new ProcessGroupCard(okCards.size(), withThink);
+                    assistProcessCards.append(g);
+                    assistChatLay->insertWidget(ins++, g);
+                    for (ToolCard *c : okCards) g->addChild(c);
+                } else {
+                    for (ToolCard *c : okCards) assistChatLay->insertWidget(ins++, c);
+                }
+            }
+            roundCards.clear();
+            roundFiles.clear();
+        };
         for (const QJsonValue &v : h) {
             const QJsonObject m = v.toObject();
             const QString r = m.value(QStringLiteral("role")).toString();
             const QString c = m.value(QStringLiteral("content")).toString();
             if (r == QStringLiteral("user") && !c.isEmpty()) {
+                roundCards.clear();
+                roundFiles.clear();
                 addChatRow(true, c);
             } else if (r == QStringLiteral("assistant")) {
                 if (m.contains(QStringLiteral("tool_calls"))) {
@@ -3758,6 +3786,7 @@ vStatus->setVisible(true);
                         QJsonObject targs = QJsonDocument::fromJson(argStr.toUtf8()).object();
                         const QString compactArgs = QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact)).left(500);
                         ToolCard *tcard = addToolCard(fnName, compactArgs);
+                        roundCards.append(tcard);
                         toolCardsById.insert(tc.value(QStringLiteral("id")).toString(), tcard);
                     }
                 } else if (!c.isEmpty()) {
@@ -3776,7 +3805,8 @@ vStatus->setVisible(true);
                     if (!th.isEmpty()) { row->setThink(th); row->finishThink(); }
                     const QJsonArray fs = m.value(QStringLiteral("files")).toArray();
                     const bool su = m.value(QStringLiteral("shellUnknown")).toBool();
-                    if (!fs.isEmpty() || su) addFileChangeCard(fs, su);
+                    if (!fs.isEmpty() || su) roundFiles.append(addFileChangeCard(fs, su));
+                    arrangeRound(row);
                 }
             } else if (r == QStringLiteral("tool")) {
                 if (ToolCard *tcard = toolCardsById.value(m.value(QStringLiteral("tool_call_id")).toString(), nullptr)) {
