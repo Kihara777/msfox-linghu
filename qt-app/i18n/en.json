@@ -621,5 +621,8 @@
   "将清除运行时的模型参数并重启 llama-server（回到声明式默认或 model preset router 模式）。继续？": "Clear the runtime model args and restart llama-server (back to the declarative default or the model-preset router mode). Continue?",
   "切换失败：%1": "Switch failed: %1",
   "已切回默认（model preset router）。": "Switched back to default (model preset router).",
-  "切回官方模型预设（router）": "Back to official model presets (router)"
+  "切回官方模型预设（router）": "Back to official model presets (router)",
+  "应用官方模型预设": "Apply official model preset",
+  "切到官方模型预设（router）并重启 llama-server；会中断当前会话。继续？": "Switch to official model presets (router) and restart llama-server; the current session will be interrupted. Continue?",
+  "已切到官方模型预设（router），当前模型：%1": "Switched to official model presets (router); current model: %1"
 }
