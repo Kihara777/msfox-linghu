@@ -83,3 +83,5 @@
 - 提交：`67b8d98`（启动闸门）、`cd316a8` + `9713a80` + `746f114` 等（导航/首页/线稿）。
 - 会话页提交：`edff508`（会话页 UI/UX 与头像、规范归档、截图）；GPT 设计师会话页规范：[`docs/design-linghu-sister-chat.md`](docs/design-linghu-sister-chat.md)（由 `gpt_design_delegate` 子代理 `gpt-6.3-astra` 产出；`gpt_design` 三次 300 秒超时未返回）。
 - 设计规范原文：启动闸门与首页/侧栏保存在对应会话的 Kitsunome 日记中（未单独归档）；**会话页规范归档于 [`docs/design-linghu-sister-chat.md`](docs/design-linghu-sister-chat.md)**（GPT 设计师子代理 `gpt-6.3-astra` 产出，2026-12-28）。
+
+- v5.1 打磨（2026-12-30）：窄窗适配——窗口 ≤360 时隐藏页标题/本地运行/本地模型入口、模型卡两行（名称省略+量化·上下文）、会话按钮标题中间省略、角色下拉保留（最小宽 76）、发送按钮 64；聊天页包 QScrollArea 可纵向滚动（360×540 下 minW 281，原 415）；统计条按可用宽度动折组，>2 行切紧凑数（k/M）；会话管理 panelW<560 行内收成「管理」；--import-session/--stats-detail/--probe-min/--probe-focus 测试开关。无障碍：--probe-focus 实测焦点链（导航 → 页面滚动 → 会话 → 新对话 → 模型卡 → 角色 → 对话记录 → 复制 → 输入 → 统计；发送禁用时不在链）；按钮可访问名全数。四语：en/ja/pcn 键集 698 一致，pcn 无假名（修 4 条）。

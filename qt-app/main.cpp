@@ -17,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <algorithm>
 #include <QGridLayout>
 #include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
@@ -559,6 +560,8 @@ public:
         layoutChild();
     }
     int slide() const { return m_slide; }
+    QSize sizeHint() const override { return m_child ? m_child->sizeHint() : QWidget::sizeHint(); }
+    QSize minimumSizeHint() const override { return m_child ? m_child->minimumSizeHint() : QWidget::minimumSizeHint(); }
 protected:
     void resizeEvent(QResizeEvent *e) override
     {
@@ -2987,12 +2990,15 @@ vStatus->setVisible(true);
     // 页头：标题 + 角色 + 新对话
     auto *assistHead = new QHBoxLayout;
     assistHead->setSpacing(8);
-    assistHead->addWidget(mkLabel(T("玲狐小姐"), "title"));
+    auto *assistTitleLabel = mkLabel(T("玲狐小姐"), "title");
+    assistHead->addWidget(assistTitleLabel);
     auto *assistSessionBtn = new QPushButton(T("会话"));
     assistSessionBtn->setObjectName(QStringLiteral("sessionBtn"));
     assistSessionBtn->setAccessibleName(T("会话管理"));
     assistSessionBtn->setAutoDefault(false);
     assistSessionBtn->setFlat(true);
+    assistSessionBtn->setMinimumWidth(0);
+    assistSessionBtn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     assistSessionBtn->setStyleSheet(QStringLiteral("QPushButton#sessionBtn { text-align: left; border: 1px solid %1; border-radius: 8px; padding: 4px 10px; background: %2; color: %3; }").arg(Tok::qs(Tok::BorderSubtle), Tok::qs(Tok::Bg1), Tok::qs(Tok::TextPrimary)));
     assistHead->addWidget(assistSessionBtn, 1);
     auto *assistClear = new QPushButton(T("新对话"));
@@ -3017,6 +3023,8 @@ vStatus->setVisible(true);
     assistModelCard->setAutoDefault(false);
     assistModelCard->setMinimumHeight(44);
     assistModelCard->setAccessibleName(T("模型"));
+    assistModelCard->setMinimumWidth(0);
+    assistModelCard->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     assistModelCard->setStyleSheet(QStringLiteral("QPushButton#modelCard { text-align: left; background: %1; border: 1px solid %2; border-radius: 10px; padding: 0 12px; color: %3; }").arg(Tok::qs(Tok::Bg2), Tok::qs(Tok::BorderSubtle), Tok::qs(Tok::TextPrimary)));
     assistToolRow->addWidget(assistModelCard, 1);
     auto modelCardParts = [](const QString &id) -> QPair<QString, QString> {
@@ -3036,11 +3044,23 @@ vStatus->setVisible(true);
         const QString id = assistModelCombo->currentData().toString();
         if (id.isEmpty()) { assistModelCard->setText(T("模型")); return; }
         const auto parts = modelCardParts(id);
-        QString text = parts.second.isEmpty() ? parts.first : QStringLiteral("%1  %2").arg(parts.first, parts.second);
-        if (assistCtxLimit > 0) text += QStringLiteral(" · ") + (assistCtxLimit % 1048576 == 0 ? QStringLiteral("%1M").arg(assistCtxLimit / 1048576) : QLocale().toString(assistCtxLimit));
-        text += QStringLiteral(" ›");
+        const QString ctxTxt = assistCtxLimit > 0 ? (assistCtxLimit % 1048576 == 0 ? QStringLiteral("%1M").arg(assistCtxLimit / 1048576) : QLocale().toString(assistCtxLimit)) : QString();
+        const bool narrowCard = assistPage->width() > 0 && assistPage->width() < 440;
+        QString text;
+        if (narrowCard) {
+            const int avail = qMax(64, assistModelCard->width() - 24);
+            text = QFontMetrics(assistModelCard->font()).elidedText(parts.first, Qt::ElideRight, avail);
+            QString second = parts.second;
+            if (!ctxTxt.isEmpty()) second += (second.isEmpty() ? QString() : QStringLiteral(" · ")) + ctxTxt;
+            if (!second.isEmpty()) text += QStringLiteral("\n") + second;
+            text += QStringLiteral(" ›");
+        } else {
+            text = parts.second.isEmpty() ? parts.first : QStringLiteral("%1  %2").arg(parts.first, parts.second);
+            if (!ctxTxt.isEmpty()) text += QStringLiteral(" · ") + ctxTxt;
+            text += QStringLiteral(" ›");
+        }
         assistModelCard->setText(text);
-        assistModelCard->setAccessibleName(text);
+        assistModelCard->setAccessibleName(parts.first + (parts.second.isEmpty() ? QString() : QStringLiteral(" ") + parts.second) + (ctxTxt.isEmpty() ? QString() : QStringLiteral(" · ") + ctxTxt));
     };
     QObject::connect(assistModelCard, &QPushButton::clicked, [&]() {
         const QString id = assistModelCombo->currentData().toString();
@@ -3074,6 +3094,8 @@ vStatus->setVisible(true);
     assistMode->setAccessibleName(T("对话角色"));
     assistMode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     assistMode->setMinimumContentsLength(6);
+    assistMode->setMinimumWidth(0);
+    assistMode->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     assistMode->addItems({T("自由对话"), T("翻译助手"), T("文本续写"), T("文件解读"), T("会议纪要"), T("周报助手"), T("PC 助手")});
     assistToolRow->addWidget(assistMode);
     asl->addLayout(assistToolRow);
@@ -3225,8 +3247,9 @@ vStatus->setVisible(true);
         int windowUsed = 0;
     };
     auto statsData = std::make_shared<AssistStatsData>();
-    auto statsNarrow = std::make_shared<bool>(win.width() < 900);
+    auto statsNarrow = std::make_shared<bool>(false);
     std::function<void()> refreshSessionStatsLater;
+    std::function<void()> assistApplyNarrow;
     auto *assistStatsBtn = new QPushButton;
     assistStatsBtn->setObjectName(QStringLiteral("statsBtn"));
     assistStatsBtn->setFlat(true);
@@ -3246,7 +3269,13 @@ vStatus->setVisible(true);
     inputCardLay->addLayout(inputFoot);
     asl->addWidget(assistInputCard);
     auto *assistHost = new AssistHost(assistPage);
-    contentStack->addWidget(assistHost);
+    auto *assistScroll = new QScrollArea;
+    assistScroll->setAccessibleName(T("玲狐小姐页面"));
+    assistScroll->setFrameShape(QFrame::NoFrame);
+    assistScroll->setWidgetResizable(true);
+    assistScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    assistScroll->setWidget(assistHost);
+    contentStack->addWidget(assistScroll);
     // ================= GPU（配置隶属性能配置档，非全局） =================
     auto *gpuPage = new QWidget;
     auto *gpl = new QVBoxLayout(gpuPage);
@@ -3545,7 +3574,7 @@ vStatus->setVisible(true);
             return;
         }
         if (row == 6) {
-            contentStack->setCurrentWidget(assistHost);
+            contentStack->setCurrentWidget(assistScroll);
             if (onAssistShow) onAssistShow();
         } else {
             contentStack->setCurrentWidget(scroll);
@@ -3616,6 +3645,7 @@ vStatus->setVisible(true);
             if (sn != *statsNarrow) {
                 *statsNarrow = sn;
                 if (refreshSessionStatsLater) refreshSessionStatsLater();
+                if (assistApplyNarrow) assistApplyNarrow();
             }
         });
         autoNav->start(400);
@@ -3734,7 +3764,7 @@ vStatus->setVisible(true);
             return g;
         };
         const QFontMetrics fm(assistStatsBtn->font());
-        const int avail = qMax(100, assistPage->width() - 152);
+        const int avail = qMax(100, assistPage->width() - (assistPage->width() < 440 ? 128 : 152));
         auto pack = [&](const QStringList &groups) -> QStringList {
             QStringList lines;
             QString cur;
@@ -3756,7 +3786,13 @@ vStatus->setVisible(true);
         const QStringList full = makeGroups(false);
         bool tooWide = false;
         for (const QString &grp : full) if (fm.horizontalAdvance(grp) > avail) tooWide = true;
-        const QStringList lines = pack(tooWide ? makeGroups(true) : full);
+        QStringList lines = pack(tooWide ? makeGroups(true) : full);
+        if (lines.size() > 2 && !tooWide) {
+            const QStringList compactLines = pack(makeGroups(true));
+            if (compactLines.size() < lines.size()) lines = compactLines;
+        }
+        assistStatsBtn->setStyleSheet(QStringLiteral("QPushButton#statsBtn { text-align: left; border: none; background: transparent; padding: 0; color: %1; %2 } QPushButton#statsBtn:focus { border: 1px solid %3; border-radius: 6px; }")
+            .arg(Tok::qs(Tok::TextMuted), narrow ? QStringLiteral("font-size: 10pt;") : QString(), Tok::qs(Tok::FocusRing)));
         assistStatsBtn->setEnabled(true);
         assistStatsBtn->setText(lines.join(QStringLiteral("\n")) + QStringLiteral(" ›"));
         const QString winTxt = assistCtxLimit > 0 ? fmtCtxNum(assistCtxLimit) : dash;
@@ -4013,9 +4049,35 @@ vStatus->setVisible(true);
 
     auto refreshSessionCombo = [&] {
         const QString t = assistSessionTitleText.isEmpty() ? T("新对话") : assistSessionTitleText;
-        assistSessionBtn->setText(T("会话") + QStringLiteral("｜") + t + QStringLiteral(" ›"));
+        const QString prefix = T("会话") + QStringLiteral("｜");
+        const QString suffix = QStringLiteral(" ›");
+        QString label = prefix + t + suffix;
+        const int w = assistSessionBtn->width();
+        if (w > 60) {
+            const QFontMetrics fmBtn(assistSessionBtn->font());
+            const int avail = w - 24;
+            const int fixed = fmBtn.horizontalAdvance(prefix) + fmBtn.horizontalAdvance(suffix);
+            if (fmBtn.horizontalAdvance(t) > avail - fixed)
+                label = prefix + fmBtn.elidedText(t, Qt::ElideMiddle, qMax(24, avail - fixed)) + suffix;
+        }
+        assistSessionBtn->setText(label);
         assistSessionBtn->setToolTip(t);
+        assistSessionBtn->setAccessibleName(T("会话管理") + QStringLiteral("：") + t);
     };
+    auto applyAssistNarrow = [&]() {
+        const bool narrow = assistPage->width() > 0 && assistPage->width() < 440;
+        assistTitleLabel->setVisible(!narrow);
+        assistDesc->setVisible(!narrow);
+        assistModeLabel->setVisible(!narrow);
+        assistMode->setMinimumContentsLength(narrow ? 2 : 6);
+        assistMode->setMinimumWidth(narrow ? 76 : 0);
+        assistModelManage->setVisible(!narrow);
+        assistSend->setMinimumWidth(narrow ? 64 : 88);
+        refreshSessionCombo();
+        updateModelCard();
+        QTimer::singleShot(0, &win, [&]() { refreshSessionCombo(); updateModelCard(); });
+    };
+    assistApplyNarrow = applyAssistNarrow;
 
     auto saveSession = [&] {
         if (assistSessionId.isEmpty())
@@ -5379,10 +5441,10 @@ vStatus->setVisible(true);
         QWidget *dlg = new QWidget(&win);
         dlg->setObjectName(QStringLiteral("sessionPanel"));
         dlg->setStyleSheet(QStringLiteral("QWidget#sessionPanel { background: %1; border: 1px solid %2; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
-        const QPoint base = assistHost->mapTo(&win, QPoint(0, 0));
-        const int hostW = assistHost->width();
+        const QPoint base = assistScroll->viewport()->mapTo(&win, QPoint(0, 0));
+        const int hostW = assistScroll->viewport()->width();
         const int panelW = hostW <= 420 ? hostW : qMin(660, hostW - 48);
-        const QRect target(base.x(), base.y(), panelW, assistHost->height());
+        const QRect target(base.x(), base.y(), panelW, assistScroll->viewport()->height());
         dlg->setGeometry(target.translated(-panelW, 0));
         dlg->raise();
         dlg->show();
@@ -6251,6 +6313,19 @@ btModeStatus->setVisible(true);
                     .arg(stack->width()).arg(stack->height())
                     .arg(stack->currentWidget()->width()).arg(stack->currentWidget()->height())
                     .arg(stack->currentWidget()->sizeHint().width()).arg(stack->currentWidget()->sizeHint().height());
+            }
+            out += QStringLiteral("curStackPage=%1 assistVisible=%2 assistSize=%3x%4\n").arg(stack->currentIndex()).arg(assistPage->isVisible() ? 1 : 0).arg(assistPage->width()).arg(assistPage->height());
+            {
+                QVector<QPair<int, QString>> big;
+                for (QWidget *w : assistPage->findChildren<QWidget *>()) {
+                    if (w->isHidden()) continue;
+                    const int mw = w->minimumSizeHint().width();
+                    if (mw > 80)
+                        big.append({mw, QStringLiteral("%1#%2|%3|%4").arg(QString::fromLatin1(w->metaObject()->className()), w->objectName(), w->accessibleName(), w->property("text").toString().left(30))});
+                }
+                std::sort(big.begin(), big.end(), [](const QPair<int, QString> &a, const QPair<int, QString> &b) { return a.first > b.first; });
+                for (int i = 0; i < qMin<int>(20, big.size()); ++i)
+                    out += QStringLiteral("ASSISTBIG %1 %2\n").arg(big[i].first).arg(big[i].second);
             }
             QFile df(QStringLiteral("/tmp/linghu-min.log"));
             if (df.open(QIODevice::WriteOnly | QIODevice::Truncate)) df.write(out.toUtf8());

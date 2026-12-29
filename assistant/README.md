@@ -31,3 +31,10 @@ NixOS 模块同捆 SearXNG：`services.linghu.webSearch = true`（默认；`fals
 - 首页/Plasma：sensors 新增 `mem_total_bytes/mem_used_bytes/gtt_total_bytes/gtt_used_bytes`（/proc/meminfo 与 mem_info_gtt_used/total）；两条双色用量条。
 - 首页与侧栏新增「实验特性」页：主机互联（NTP 服务、DP2UVC 采集盒、有线键盘，规划中）与 UEFI 固件（暗色模式、自定义 LOGO、UMA 大小，禁用「开发中」）。
 - 测试：`--session-manager` 2.5s 后打开会话管理面板。
+
+## v5.1 打磨（2026-12-30）
+
+- 窄窗：<440 隐藏页标题/本地运行说明/本地模型入口；模型卡两行（名称省略 + 量化 · 上下文）；会话按钮标题中间省略；角色下拉保留；发送按钮 64；聊天页套 QScrollArea（可纵向滚动）；统计条按可用宽度折组，>2 行切紧凑数（k/M）。
+- 会话稳健性：自动标题按完成轮幂等（lastTitleTurn），手动锁；列表轮数按最终回答推算；导入预览确认 + QSaveFile 原子写；导出前告知范围/风险（含压缩提示）；窄窗行「管理」收纳。
+- 无障碍：按钮可访问名（统计/模型卡/会话/发送等），焦点链实测；四语 en/ja/pcn 键集 698 一致，pcn 零假名。
+- 测试开关：`--session-manager`、`--stats-detail`、`--import-session PATH`、`--probe-min`、`--probe-focus`。
