@@ -610,5 +610,9 @@
   "确认跳过": "Confirm skip",
   "确认跳过，舍弃回答": "Confirm skip and discard the answer",
   "将舍弃当前回答": "The current answer will be discarded",
-  "跳过这个问题，不发送回答": "Skip this question without sending an answer"
+  "跳过这个问题，不发送回答": "Skip this question without sending an answer",
+  "%1 次工具调用": "%1 tool calls",
+  "思考过程 · %1 次工具调用": "Thinking · %1 tool calls",
+  "展开工具过程": "Expand tool process",
+  "收起工具过程": "Collapse tool process"
 }

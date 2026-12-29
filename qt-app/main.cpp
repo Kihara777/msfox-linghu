@@ -1418,17 +1418,73 @@ public:
         m_status->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(statusHex)));
         const QString shown = result.length() > 2000 ? result.left(2000) + T("\n…（仅显示前 2000 字符）") : result;
         m_result->setText(T("结果  ") + shown);
-        m_result->setVisible(false);
-        // 完成后自动折叠为一行摘要（工具名 + 状态），仍可点开看参数/结果。
-        m_args->setVisible(false);
+        m_failed = (status == T("失败") || status == T("已拒绝"));
         m_toggle->setVisible(true);
-        m_toggle->setText(T("展开 ▸"));
-        m_toggle->setAccessibleName(T("展开工具详情"));
+        if (m_failed) {
+            // v4：失败/拒绝不折叠，要让人看得见
+            m_args->setVisible(true);
+            m_result->setVisible(true);
+            m_toggle->setText(T("收起 ▾"));
+            m_toggle->setAccessibleName(T("收起工具详情"));
+        } else {
+            // 完成后自动折叠为一行摘要（工具名 + 状态），仍可点开看参数/结果。
+            m_args->setVisible(false);
+            m_result->setVisible(false);
+            m_toggle->setText(T("展开 ▸"));
+            m_toggle->setAccessibleName(T("展开工具详情"));
+        }
     }
+    bool failed() const { return m_failed; }
 private:
     QLabel *m_status = nullptr;
     QLabel *m_args = nullptr;
     QLabel *m_result = nullptr;
+    QPushButton *m_toggle = nullptr;
+    bool m_failed = false;
+};
+
+// 过程分组（v4）：多次成功工具调用合并成一行，展开显示各自的工具卡。
+class ProcessGroupCard : public QFrame
+{
+public:
+    ProcessGroupCard(int count, bool withThink, QWidget *parent = nullptr) : QFrame(parent)
+    {
+        setObjectName("toolCard");
+        setStyleSheet(QStringLiteral("QFrame#toolCard { background-color: %1; border: 1px solid %2; border-radius: 12px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(12, 8, 12, 8);
+        v->setSpacing(6);
+        auto *h = new QHBoxLayout;
+        h->setSpacing(8);
+        auto *nm = new QLabel(withThink ? T("思考过程 · %1 次工具调用").arg(count) : T("%1 次工具调用").arg(count));
+        QFont nf = nm->font();
+        nf.setBold(true);
+        nm->setFont(nf);
+        nm->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextPrimary)));
+        h->addWidget(nm, 1);
+        m_toggle = new QPushButton(T("展开 ▸"));
+        m_toggle->setFlat(true);
+        m_toggle->setStyleSheet(QStringLiteral("border: none; background: transparent; color: %1;").arg(Tok::qs(Tok::TextMuted)));
+        m_toggle->setAccessibleName(T("展开工具过程"));
+        h->addWidget(m_toggle);
+        v->addLayout(h);
+        m_body = new QWidget;
+        m_bodyLay = new QVBoxLayout(m_body);
+        m_bodyLay->setContentsMargins(0, 0, 0, 0);
+        m_bodyLay->setSpacing(6);
+        m_body->setVisible(false);
+        v->addWidget(m_body);
+        QObject::connect(m_toggle, &QPushButton::clicked, [this]() {
+            const bool show = !m_body->isVisible();
+            m_body->setVisible(show);
+            m_toggle->setText(show ? T("收起 ▾") : T("展开 ▸"));
+            m_toggle->setAccessibleName(show ? T("收起工具过程") : T("展开工具过程"));
+        });
+    }
+    void addChild(QWidget *w) { m_bodyLay->addWidget(w); }
+private:
+    QWidget *m_body = nullptr;
+    QVBoxLayout *m_bodyLay = nullptr;
     QPushButton *m_toggle = nullptr;
 };
 
@@ -1562,9 +1618,13 @@ public:
     void setGoal(const QJsonObject &g)
     {
         m_goal = g;
-        m_titleFull = g.value(QStringLiteral("title")).toString();
-        if (m_titleFull.isEmpty()) m_titleFull = T("（未命名）");
+        const QString rawTitle = g.value(QStringLiteral("title")).toString();
         const QJsonArray tasks = g.value(QStringLiteral("tasks")).toArray();
+        if (g.isEmpty() || (rawTitle.isEmpty() && tasks.isEmpty())) {
+            setVisible(false);
+            return;
+        }
+        m_titleFull = rawTitle.isEmpty() ? T("（未命名）") : rawTitle;
         int done = 0;
         for (const QJsonValue &tv : tasks) if (tv.toObject().value(QStringLiteral("done")).toBool()) ++done;
         m_total = tasks.size();
@@ -3537,6 +3597,8 @@ vStatus->setVisible(true);
         return card;
     };
     QVector<QWidget *> assistFileCards;
+    QVector<ToolCard *> turnToolCards;
+    QVector<QWidget *> assistProcessCards;
     auto addFileChangeCard = [&](const QJsonArray &files, bool shellUnknown) -> QWidget * {
         auto *card = new FileChangeCard(files, shellUnknown, assistChatInner);
         assistChatLay->insertWidget(qMax(0, assistChatLay->count() - 1), card);
@@ -3601,6 +3663,11 @@ vStatus->setVisible(true);
             c->deleteLater();
         }
         assistFileCards.clear();
+        for (QWidget *c : assistProcessCards) {
+            assistChatLay->removeWidget(c);
+            c->deleteLater();
+        }
+        assistProcessCards.clear();
         userAvatarSlots.clear();
         pendingRow = nullptr;
     };
@@ -4186,6 +4253,7 @@ vStatus->setVisible(true);
         assistStopRequested = false;
         turnFileChanges = QJsonArray();
         turnHadShell = false;
+        turnToolCards.clear();
         turnStartMs = QDateTime::currentMSecsSinceEpoch();
         turnSteps = 0;
         turnPromptTokens = 0;
@@ -4423,6 +4491,7 @@ vStatus->setVisible(true);
                         QJsonObject targs = QJsonDocument::fromJson(argStr.toUtf8()).object();
                         const QString compactArgs = QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact)).left(500);
                         ToolCard *tcard = addToolCard(fnName, compactArgs);
+                        turnToolCards.append(tcard);
                         const QString res = performTool(fnName, targs);
                         {
                             const QJsonObject rj = QJsonDocument::fromJson(res.toUtf8()).object();
@@ -4471,7 +4540,32 @@ vStatus->setVisible(true);
                     pendingRow->setText(content);
                     if (pendingRow->thinkLabel->text().isEmpty() && !think.isEmpty()) pendingRow->setThink(think);
                     pendingRow->finishThink();
-                    if (!turnFileChanges.isEmpty() || turnHadShell) addFileChangeCard(turnFileChanges, turnHadShell);
+                    QVector<QWidget *> newFiles;
+                    if (!turnFileChanges.isEmpty() || turnHadShell)
+                        newFiles.append(addFileChangeCard(turnFileChanges, turnHadShell));
+                    {
+                        // v4 完成顺序：回答（含本轮统计）→ 失败 → 文件 → 成功过程（分组）
+                        for (ToolCard *c : turnToolCards) assistChatLay->removeWidget(c);
+                        for (QWidget *f : newFiles) assistChatLay->removeWidget(f);
+                        const int idx = assistChatLay->indexOf(pendingRow);
+                        if (idx >= 0) {
+                            int ins = idx + 1;
+                            QVector<ToolCard *> failedCards, okCards;
+                            for (ToolCard *c : turnToolCards) (c->failed() ? failedCards : okCards).append(c);
+                            for (ToolCard *c : failedCards) assistChatLay->insertWidget(ins++, c);
+                            for (QWidget *f : newFiles) assistChatLay->insertWidget(ins++, f);
+                            const bool withThink = !pendingRow->thinkLabel->text().trimmed().isEmpty();
+                            if (okCards.size() >= 2) {
+                                auto *g = new ProcessGroupCard(okCards.size(), withThink);
+                                assistProcessCards.append(g);
+                                assistChatLay->insertWidget(ins++, g);
+                                for (ToolCard *c : okCards) g->addChild(c);
+                            } else {
+                                for (ToolCard *c : okCards) assistChatLay->insertWidget(ins++, c);
+                            }
+                        }
+                        turnToolCards.clear();
+                    }
                     turnFileChanges = QJsonArray();
                     turnHadShell = false;
                     QString meta = T("%1 步 · %2s · tokens %3 → %4 · %5 tok/s")
