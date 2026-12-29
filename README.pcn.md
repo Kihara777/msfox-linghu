@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/linghu-mark-256.png" width="128" alt="玲狐 Linghu">
+  <img src="assets/logo/linghu-mark-app-256.png" width="128" alt="玲狐 Linghu">
 </p>
 
 <h1 align="center">玲狐 Linghu</h1>
