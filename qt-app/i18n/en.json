@@ -648,5 +648,9 @@
   "%1 tok/s": "%1 tok/s",
   "缓存命中率 %1": "Cache hit rate %1",
   "%1%": "%1%",
-  "—": "—"
+  "—": "—",
+  "模型详情": "Model details",
+  "模型：%1": "Model: %1",
+  "量化：%1": "Quantization: %1",
+  "上下文：%1": "Context: %1"
 }

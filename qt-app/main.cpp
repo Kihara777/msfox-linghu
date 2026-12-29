@@ -2960,8 +2960,6 @@ vStatus->setVisible(true);
     asl->addLayout(assistHead);
     auto *assistToolRow = new QHBoxLayout;
     assistToolRow->setSpacing(8);
-    auto *assistModelLabel = new QLabel(T("模型"));
-    assistToolRow->addWidget(assistModelLabel);
     auto *assistModelCombo = new WideCombo;
     assistModelCombo->setAccessibleName(T("模型"));
     assistModelCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -2971,6 +2969,60 @@ vStatus->setVisible(true);
     assistModelCombo->view()->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     QObject::connect(assistModelCombo, &QComboBox::currentTextChanged, [assistModelCombo](const QString &t) { assistModelCombo->setToolTip(t); });
     assistToolRow->addWidget(assistModelCombo, 1);
+    qint64 assistCtxLimit = 0;
+    auto *assistModelCard = new QPushButton(T("模型"));
+    assistModelCard->setObjectName(QStringLiteral("modelCard"));
+    assistModelCard->setFlat(true);
+    assistModelCard->setAutoDefault(false);
+    assistModelCard->setMinimumHeight(44);
+    assistModelCard->setAccessibleName(T("模型"));
+    assistModelCard->setStyleSheet(QStringLiteral("QPushButton#modelCard { text-align: left; background: %1; border: 1px solid %2; border-radius: 10px; padding: 0 12px; color: %3; }").arg(Tok::qs(Tok::Bg2), Tok::qs(Tok::BorderSubtle), Tok::qs(Tok::TextPrimary)));
+    assistToolRow->addWidget(assistModelCard, 1);
+    auto modelCardParts = [](const QString &id) -> QPair<QString, QString> {
+        QString s = QFileInfo(id).fileName();
+        if (s.endsWith(QStringLiteral(".gguf"))) s.chop(5);
+        static const QRegularExpression shard(QStringLiteral("-\\d{5}-of-\\d{5}$"));
+        s.remove(shard);
+        static const QRegularExpression ud(QStringLiteral("^(.*)-(UD-[A-Za-z0-9_]+)$"));
+        const auto mu = ud.match(s);
+        if (mu.hasMatch()) return {mu.captured(1), mu.captured(2)};
+        static const QRegularExpression q(QStringLiteral("^(.*)-(IQ\\d[_A-Z0-9]*|Q\\d[_A-Z0-9]*|F\\d[_A-Z0-9]*|BF\\d[_A-Z0-9]*)$"));
+        const auto mq = q.match(s);
+        if (mq.hasMatch()) return {mq.captured(1), mq.captured(2)};
+        return {s, QString()};
+    };
+    auto updateModelCard = [&]() {
+        const QString id = assistModelCombo->currentData().toString();
+        if (id.isEmpty()) { assistModelCard->setText(T("模型")); return; }
+        const auto parts = modelCardParts(id);
+        QString text = parts.second.isEmpty() ? parts.first : QStringLiteral("%1  %2").arg(parts.first, parts.second);
+        if (assistCtxLimit > 0) text += QStringLiteral(" · ") + (assistCtxLimit % 1048576 == 0 ? QStringLiteral("%1M").arg(assistCtxLimit / 1048576) : QLocale().toString(assistCtxLimit));
+        text += QStringLiteral(" ›");
+        assistModelCard->setText(text);
+        assistModelCard->setAccessibleName(text);
+    };
+    QObject::connect(assistModelCard, &QPushButton::clicked, [&]() {
+        const QString id = assistModelCombo->currentData().toString();
+        if (id.isEmpty()) return;
+        if (assistModelCombo->count() > 1) {
+            QMenu menu;
+            for (int i = 0; i < assistModelCombo->count(); ++i) {
+                const QString mid = assistModelCombo->itemData(i).toString();
+                const auto parts = modelCardParts(mid);
+                const QString label = parts.second.isEmpty() ? parts.first : QStringLiteral("%1  %2").arg(parts.first, parts.second);
+                QAction *act = menu.addAction(label);
+                QObject::connect(act, &QAction::triggered, [&, i]() { assistModelCombo->setCurrentIndex(i); updateModelCard(); });
+            }
+            menu.exec(assistModelCard->mapToGlobal(QPoint(0, assistModelCard->height())));
+            return;
+        }
+        const auto parts = modelCardParts(id);
+        QStringList lines;
+        lines << T("模型：%1").arg(parts.first);
+        if (!parts.second.isEmpty()) lines << T("量化：%1").arg(parts.second);
+        if (assistCtxLimit > 0) lines << T("上下文：%1").arg(QLocale().toString(assistCtxLimit));
+        QMessageBox::information(&win, T("模型详情"), lines.join(QLatin1Char('\n')));
+    });
     auto *assistModelManage = new QPushButton(T("本地模型 ›"));
     assistModelManage->setAccessibleName(T("本地模型"));
     assistModelManage->setVisible(false);
@@ -3540,7 +3592,6 @@ vStatus->setVisible(true);
     QJsonArray assistHistory;
     QJsonObject assistGoal;
     auto refreshGoalCard = [&]() { assistGoalCard->setGoal(assistGoal); };
-    qint64 assistCtxLimit = 0;
     auto fmtCtxNum = [](qint64 n) -> QString {
         if (n <= 0) return QStringLiteral("—");
         if (n % 1048576 == 0) return QStringLiteral("%1M").arg(n / 1048576);
@@ -3590,7 +3641,7 @@ vStatus->setVisible(true);
             if (code != 0 || st != QProcess::NormalExit) return;
             const QJsonObject r = QJsonDocument::fromJson(out).object();
             const qint64 nctx = qint64(r.value(QStringLiteral("default_generation_settings")).toObject().value(QStringLiteral("n_ctx")).toDouble());
-            if (nctx > 0) { assistCtxLimit = nctx; refreshSessionStats(); }
+            if (nctx > 0) { assistCtxLimit = nctx; refreshSessionStats(); updateModelCard(); }
         });
         QObject::connect(p, &QProcess::errorOccurred, [&, p](QProcess::ProcessError) { p->deleteLater(); });
         p->start(curlBin(), args);
@@ -4774,7 +4825,7 @@ vStatus->setVisible(true);
                 const QString id = v.toObject().value(QStringLiteral("id")).toString();
                 if (!id.isEmpty()) ids << id;
             }
-            if (ids.isEmpty()) { assistModelCombo->setVisible(false); return; }
+            if (ids.isEmpty()) { assistModelCombo->setVisible(false); assistModelCard->setVisible(false); return; }
             const QString current = assistModelCombo->currentData().toString();
             QSignalBlocker b(assistModelCombo);
             assistModelCombo->clear();
@@ -4789,7 +4840,9 @@ vStatus->setVisible(true);
             int idx = current.isEmpty() ? 0 : qMax(0, ids.indexOf(current));
             if (!assistModelArg.isEmpty()) { const int fi = ids.indexOf(assistModelArg); if (fi >= 0) idx = fi; }
             assistModelCombo->setCurrentIndex(idx);
-            assistModelCombo->setVisible(true);
+            assistModelCombo->setVisible(false);
+            assistModelCard->setVisible(true);
+            updateModelCard();
         });
         QObject::connect(p, &QProcess::errorOccurred, [&, p](QProcess::ProcessError) { p->deleteLater(); });
         p->start(assistantBase(), args);
