@@ -11,7 +11,7 @@ NixOS 模块把 `md_files/zh/*.md` 装到 `/etc/linghu/assistant/`；Qt 应用�
 Qt「玲狐小姐」页可调用工具：get_current_time、file_read、file_list、file_write（需确认）、shell_exec（需确认）、load_skill、device_state、memory_note、memory_search、goal_set、goal_update、ask_user_question、web_search、web_fetch（后两个仅在联网搜索启用时出现）。goal_set / goal_update 维护当前目标（标题、子任务、完成数、完成标记），显示为助手页顶部的目标卡并随会话保存；file_write 的成功写入累计为「已编辑 N 个文件 +x −y」卡片（shell_exec 的改动无法统计，如实注明）；每轮对话记录步数、耗时、tokens 与 tok/s，会话底行显示轮/步/tok/s 汇总。这些元数据（reasoning / files / shellUnknown / stats / goal）保存在会话 JSON 中，重开会话时一并回放。
 
 
-**狐萝卜**：玲狐小姐的会话展示系统（思考/工具折叠、文件改动卡、目标进度卡、轮步统计、交互式提问）统称「狐萝卜」（2026-12-30 定名）。
+**狐萝卜**：玲狐小姐的**目标系统**（执行请求 / 目标 / 子任务与进度 / 轮与步统计）的称谓（2026-12-30 定名）；只指这套目标系统。
 
 ## 联网搜索（web_search / web_fetch）
 

@@ -61,6 +61,9 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QBoxLayout>
+#include <QFontDatabase>
+#include <QTcpSocket>
 #include <QStyle>
 #include <QStandardPaths>
 #include <QStringList>
@@ -389,6 +392,61 @@ static QString depFixHint(const QString &id)
     if (id == "libc.so.6")
         return T("标准 glibc 即可（NixOS 默认提供）");
     return T("按「说明」字段处理（按 id 搜索对应包/模块）");
+}
+
+// ── 声明式组件状态与本地替代探测（2026-12-29） ─────────────────────────────
+// NixOS 的 services.linghu 模块生成 /etc/linghu/components.json（schema 1，
+// system = "nixos"，components.<id> = bool）。文件读不到（非 NixOS / 未启用
+// services.linghu）→ 空对象 → 不显示「声明式禁用」页。
+static QJsonObject readDeclaredComponents()
+{
+    QFile f(QStringLiteral("/etc/linghu/components.json"));
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) return {};
+    const QJsonObject o = doc.object();
+    if (o.value(QStringLiteral("system")).toString() != QStringLiteral("nixos")) return {};
+    return o.value(QStringLiteral("components")).toObject();
+}
+
+static bool loopbackPortOpen(quint16 port, int timeoutMs = 400)
+{
+    QTcpSocket sock;
+    sock.connectToHost(QStringLiteral("127.0.0.1"), port);
+    const bool ok = sock.waitForConnected(timeoutMs);
+    if (ok) sock.abort();
+    return ok;
+}
+
+// 本地是否有可用的替代运行实例：1 可用、0 不可用、-1 无法判断。
+static int localAlternativeState(const QString &component)
+{
+    if (component == QStringLiteral("assistant")) return loopbackPortOpen(8080) ? 1 : 0;
+    if (component == QStringLiteral("comfyui")) return loopbackPortOpen(8188) ? 1 : 0;
+    if (component == QStringLiteral("nixosSkills"))
+        return QFileInfo::exists(QStringLiteral("/etc/linghu/nixos-skills")) ? 1 : 0;
+    if (component == QStringLiteral("sunshine")) {
+        const QJsonObject r = callDaemon(QStringLiteral("sunshine.get"));
+        if (!r.value(QStringLiteral("ok")).toBool()) return -1;
+        return r.value(QStringLiteral("result")).toObject().value(QStringLiteral("running")).toBool() ? 1 : 0;
+    }
+    if (component == QStringLiteral("btKeyboard")) {
+        const QJsonObject r = callDaemon(QStringLiteral("btkeyboard.get"));
+        if (!r.value(QStringLiteral("ok")).toBool()) return -1;
+        const QString st = r.value(QStringLiteral("result")).toObject().value(QStringLiteral("state")).toString();
+        return (st == QStringLiteral("listening") || st == QStringLiteral("connected")) ? 1 : 0;
+    }
+    return -1;
+}
+
+// 声明式关闭（最终求值为 false）且本地无可用替代实例才显示禁用页；
+// 探测失败（-1）不算「没有」——保守不显示。
+static bool componentDeclarativelyDisabled(const QString &component)
+{
+    const QJsonObject comps = readDeclaredComponents();
+    const QJsonValue v = comps.value(component);
+    if (!v.isBool() || v.toBool()) return false;
+    return localAlternativeState(component) == 0;
 }
 
 static QLabel *mkLabel(const QString &text, const char *cls = nullptr)
@@ -1665,6 +1723,187 @@ static void loadI18n(const QString &lang)
         if (it.value().isString() && !it.value().toString().isEmpty()) g_i18n.insert(it.key(), it.value().toString());
 }
 
+// ── 声明式禁用通用页（2026-12-29，GPT 设计师方案）──────────────────────────
+// 一个实例服务所有组件：结构固定，内容通过 DeclaredDisabledSpec 替换。
+struct DeclaredDisabledSpec {
+    QString componentId;
+    QString pageTitle;
+    QString iconKey;
+    QString statusText;
+    QString summary;
+    QString optionPath;
+    QString applyHint;
+    QString note;
+    std::function<int()> recheck;   // 1 已恢复 / 0 仍禁用 / -1 无法判断
+};
+
+class DeclarativelyDisabledPage : public QWidget
+{
+public:
+    explicit DeclarativelyDisabledPage(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        auto *lay = new QVBoxLayout(this);
+        lay->setContentsMargins(24, 24, 24, 24);
+        lay->setSpacing(8);
+
+        auto *head = new QHBoxLayout;
+        head->setSpacing(8);
+        m_icon = new QLabel;
+        m_icon->setFixedSize(24, 24);
+        m_icon->setAlignment(Qt::AlignCenter);
+        head->addWidget(m_icon, 0, Qt::AlignVCenter);
+        m_title = mkLabel(QString(), "title");
+        head->addWidget(m_title, 0, Qt::AlignVCenter);
+        head->addStretch(1);
+        lay->addLayout(head);
+
+        m_status = mkLabel(QString());
+        m_status->setWordWrap(true);
+        m_status->setStyleSheet(QStringLiteral("font-size:13pt; font-weight:600; color:%1;").arg(Tok::qs(Tok::Info)));
+        lay->addWidget(m_status);
+
+        m_summary = mkLabel(QString(), "dim");
+        m_summary->setWordWrap(true);
+        m_summary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        lay->addWidget(m_summary);
+        lay->addSpacing(8);
+
+        auto *card = new QFrame;
+        card->setObjectName(QStringLiteral("disabledCard"));
+        card->setStyleSheet(QStringLiteral("QFrame#disabledCard { background:%1; border:1px solid %2; border-radius:12px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
+        auto *cl = new QVBoxLayout(card);
+        cl->setContentsMargins(16, 16, 16, 16);
+        cl->setSpacing(8);
+        cl->addWidget(mkLabel(QStringLiteral("如何重新启用"), "sub"));
+
+        auto *howto = mkLabel(QStringLiteral("在 NixOS 系统配置中，将原有选项改为以下值。如果已经有这项配置，请直接修改，不要重复添加。"), "dim");
+        howto->setWordWrap(true);
+        howto->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        cl->addWidget(howto);
+
+        m_code = new QPlainTextEdit;
+        m_code->setObjectName(QStringLiteral("disabledConfig"));
+        m_code->setReadOnly(true);
+        m_code->setTabChangesFocus(true);
+        m_code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_code->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+        m_code->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        m_code->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_code->setAccessibleName(QStringLiteral("NixOS 启用配置，只读"));
+        m_code->setFrameShape(QFrame::NoFrame);
+        m_code->setStyleSheet(QStringLiteral("QPlainTextEdit#disabledConfig { background:%1; color:%2; border:2px solid %3; border-radius:8px; padding:8px; }").arg(Tok::qs(Tok::Bg2), Tok::qs(Tok::TextPrimary), Tok::qs(Tok::BorderControl)));
+        cl->addWidget(m_code);
+
+        m_actions = new QBoxLayout(QBoxLayout::LeftToRight);
+        m_actions->setSpacing(8);
+        m_copy = new QPushButton(QStringLiteral("复制配置"));
+        m_copy->setObjectName(QStringLiteral("primary"));
+        m_recheck = new QPushButton(QStringLiteral("重新检测"));
+        m_actions->addWidget(m_copy);
+        m_actions->addWidget(m_recheck);
+        m_actions->addStretch(1);
+        cl->addLayout(m_actions);
+
+        m_feedback = mkLabel(QString());
+        m_feedback->setWordWrap(true);
+        m_feedback->setVisible(false);
+        cl->addWidget(m_feedback);
+
+        m_applyHint = mkLabel(QString(), "dim");
+        m_applyHint->setWordWrap(true);
+        m_applyHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        cl->addWidget(m_applyHint);
+
+        m_note = mkLabel(QString(), "dim");
+        m_note->setWordWrap(true);
+        m_note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        m_note->setVisible(false);
+        cl->addWidget(m_note);
+
+        lay->addWidget(card, 0, Qt::AlignTop);
+        lay->addStretch(1);
+
+        connect(m_copy, &QPushButton::clicked, this, [this] {
+            QGuiApplication::clipboard()->setText(m_codeText, QClipboard::Clipboard);
+            const bool ok = QGuiApplication::clipboard()->text(QClipboard::Clipboard) == m_codeText;
+            m_feedback->setVisible(true);
+            m_feedback->setStyleSheet(QStringLiteral("color:%1;").arg(Tok::qs(ok ? Tok::Success : Tok::Error)));
+            m_feedback->setText(ok ? QStringLiteral("已复制配置，系统设置未更改。") : QStringLiteral("未能复制，请选中上方配置手动复制。"));
+        });
+        connect(m_recheck, &QPushButton::clicked, this, [this] {
+            if (!m_spec.recheck) return;
+            m_recheck->setEnabled(false);
+            m_feedback->setVisible(true);
+            m_feedback->setStyleSheet(QStringLiteral("color:%1;").arg(Tok::qs(Tok::Info)));
+            m_feedback->setText(QStringLiteral("正在重新检测…"));
+            const int r = m_spec.recheck();
+            m_recheck->setEnabled(true);
+            if (r == 0) {
+                m_feedback->setStyleSheet(QStringLiteral("color:%1;").arg(Tok::qs(Tok::Warning)));
+                m_feedback->setText(QStringLiteral("配置仍为关闭，未检测到可用的替代实例。"));
+            } else if (r < 0) {
+                m_feedback->setStyleSheet(QStringLiteral("color:%1;").arg(Tok::qs(Tok::Warning)));
+                m_feedback->setText(QStringLiteral("未能完成检测，暂时无法确认组件状态。"));
+            }
+        });
+    }
+
+    void setSpec(const DeclaredDisabledSpec &spec)
+    {
+        m_spec = spec;
+        m_title->setText(spec.pageTitle);
+        const QIcon ic = appIcon(spec.iconKey);
+        m_icon->setVisible(!ic.isNull());
+        if (!ic.isNull()) m_icon->setPixmap(ic.pixmap(24, 24));
+        m_status->setText(spec.statusText);
+        m_summary->setText(spec.summary);
+        m_codeText = spec.optionPath + QStringLiteral(" = true;");
+        m_code->setPlainText(m_codeText);
+        m_applyHint->setText(spec.applyHint.isEmpty()
+            ? QStringLiteral("保存后，按平时的方式应用系统配置，例如运行 nixos-rebuild switch，再回到这里点「重新检测」。")
+            : spec.applyHint);
+        m_note->setText(spec.note);
+        m_note->setVisible(!spec.note.isEmpty());
+        m_recheck->setVisible(static_cast<bool>(spec.recheck));
+        m_feedback->setVisible(false);
+        m_feedback->clear();
+        QTimer::singleShot(0, this, [this] { updateCodeHeight(); });
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        const bool narrow = width() < 680;
+        m_actions->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        m_copy->setSizePolicy(narrow ? QSizePolicy::Expanding : QSizePolicy::Fixed, QSizePolicy::Fixed);
+        m_recheck->setSizePolicy(narrow ? QSizePolicy::Expanding : QSizePolicy::Fixed, QSizePolicy::Fixed);
+        updateCodeHeight();
+    }
+
+private:
+    void updateCodeHeight()
+    {
+        const int lineH = m_code->fontMetrics().lineSpacing();
+        const int lines = qMax(1, m_code->document()->blockCount());
+        m_code->setFixedHeight(qBound(2 * lineH + 16, lines * lineH + 24, 240));
+    }
+
+    DeclaredDisabledSpec m_spec;
+    QString m_codeText;
+    QLabel *m_icon = nullptr;
+    QLabel *m_title = nullptr;
+    QLabel *m_status = nullptr;
+    QLabel *m_summary = nullptr;
+    QLabel *m_feedback = nullptr;
+    QLabel *m_applyHint = nullptr;
+    QLabel *m_note = nullptr;
+    QPlainTextEdit *m_code = nullptr;
+    QPushButton *m_copy = nullptr;
+    QPushButton *m_recheck = nullptr;
+    QBoxLayout *m_actions = nullptr;
+};
+
 int main(int argc, char **argv)
 {
     // --page N：启动时直接打开第 N 个页面（0=性能管理 … 5=设置；便于截图/验证）
@@ -2885,17 +3124,70 @@ vStatus->setVisible(true);
     LocalModelsPage *localModelsPage = nullptr;
     QVector<QWidget *> pageByRow{nullptr, perf, gpuPage, wifi, kbd, vdisp, assistPage, settings};
     bool navCollapsed = false;
-    navigateToRow = [&](int row) {
-        if (row <= 0) {
-            shellStack->setCurrentWidget(homeScroll);
-            QSignalBlocker b(nav);
-            nav->setCurrentRow(-1);
+    // 声明式禁用通用页（2026-12-29）：contentStack 的第三个同级分支（可纵向滚动）。
+    auto *disabledPage = new DeclarativelyDisabledPage;
+    auto *disabledScroll = new QScrollArea;
+    disabledScroll->setAccessibleName(QStringLiteral("声明式禁用说明"));
+    disabledScroll->setFrameShape(QFrame::NoFrame);
+    disabledScroll->setWidgetResizable(true);
+    disabledScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    disabledScroll->setWidget(disabledPage);
+    contentStack->addWidget(disabledScroll);
+
+    // row → 组件 id：4 键盘模式 = btKeyboard，5 虚拟屏幕 = sunshine，6 玲狐小姐 = assistant
+    auto componentForRow = [](int row) -> QString {
+        if (row == 4) return QStringLiteral("btKeyboard");
+        if (row == 5) return QStringLiteral("sunshine");
+        if (row == 6) return QStringLiteral("assistant");
+        return QString();
+    };
+    std::function<void(int)> showFeatureRow;
+
+    auto showDeclarativelyDisabled = [&](int row, const QString &comp) {
+        DeclaredDisabledSpec spec;
+        spec.componentId = comp;
+        if (comp == QStringLiteral("btKeyboard")) {
+            spec.pageTitle = QStringLiteral("键盘模式");
+            spec.iconKey = QStringLiteral("keyboard");
+            spec.statusText = QStringLiteral("NixOS 配置已禁用蓝牙键盘服务");
+            spec.summary = QStringLiteral("本机未检测到可用的替代实例，因此暂不显示此页的控制项。");
+            spec.optionPath = QStringLiteral("services.linghu.btKeyboard");
+            spec.note = QStringLiteral("此选项控制蓝牙键盘服务，不代表触摸板或其他功能键已被禁用。");
+        } else if (comp == QStringLiteral("sunshine")) {
+            spec.pageTitle = QStringLiteral("虚拟屏幕");
+            spec.iconKey = QStringLiteral("vdisplay");
+            spec.statusText = QStringLiteral("NixOS 配置已禁用 Sunshine 串流组件");
+            spec.summary = QStringLiteral("本机未检测到可用的 Sunshine 实例，因此暂不显示此页的控制项。");
+            spec.optionPath = QStringLiteral("services.linghu.sunshine");
+            spec.note = QStringLiteral("此选项将 Sunshine 加入系统环境，不会自动启动串流，也不改变虚拟输出的状态。");
+        } else if (comp == QStringLiteral("assistant")) {
+            spec.pageTitle = QStringLiteral("玲狐小姐");
+            spec.iconKey = QStringLiteral("assist");
+            spec.statusText = QStringLiteral("NixOS 配置已禁用本地助手");
+            spec.summary = QStringLiteral("本机未检测到可用的替代实例，因此暂不显示对话界面。");
+            spec.optionPath = QStringLiteral("services.linghu.assistant");
+        }
+        spec.recheck = [&, row, comp]() -> int {
+            const QJsonObject comps = readDeclaredComponents();
+            if (!comps.contains(comp)) return -1;
+            if (comps.value(comp).toBool()) { showFeatureRow(row); return 1; }
+            const int alt = localAlternativeState(comp);
+            if (alt == 1) { showFeatureRow(row); return 1; }
+            return alt == -1 ? -1 : 0;
+        };
+        disabledPage->setSpec(spec);
+        contentStack->setCurrentWidget(disabledScroll);
+        disabledScroll->verticalScrollBar()->setValue(0);
+    };
+
+    showFeatureRow = [&](int row) {
+        if (row <= 0 || row >= pageByRow.size()) return;
+        shellStack->setCurrentWidget(pageShell);
+        const QString comp = componentForRow(row);
+        if (!comp.isEmpty() && componentDeclarativelyDisabled(comp)) {
+            showDeclarativelyDisabled(row, comp);
             return;
         }
-        if (row >= pageByRow.size()) return;
-        shellStack->setCurrentWidget(pageShell);
-        QSignalBlocker b(nav);
-        nav->setCurrentRow(row);
         if (row == 6) {
             contentStack->setCurrentWidget(assistPage);
             if (onAssistShow) onAssistShow();
@@ -2905,19 +3197,21 @@ vStatus->setVisible(true);
             syncStackSize();
         }
     };
+    navigateToRow = [&](int row) {
+        if (row <= 0) {
+            shellStack->setCurrentWidget(homeScroll);
+            QSignalBlocker b(nav);
+            nav->setCurrentRow(-1);
+            return;
+        }
+        if (row >= pageByRow.size()) return;
+        QSignalBlocker b(nav);
+        nav->setCurrentRow(row);
+        showFeatureRow(row);
+    };
     QObject::connect(nav, &QListWidget::currentRowChanged, [&](int row) {
         if (row == 0) { navigateToRow(0); return; }
-        if (row > 0 && row < pageByRow.size()) {
-            shellStack->setCurrentWidget(pageShell);
-            if (row == 6) {
-                contentStack->setCurrentWidget(assistPage);
-                if (onAssistShow) onAssistShow();
-            } else {
-                contentStack->setCurrentWidget(scroll);
-                stack->setCurrentWidget(pageByRow[row]);
-                syncStackSize();
-            }
-        }
+        if (row > 0 && row < pageByRow.size()) showFeatureRow(row);
     });
     std::function<void(bool)> setNavCollapsed = [&](bool collapsed) {
         navCollapsed = collapsed;

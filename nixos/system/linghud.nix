@@ -134,6 +134,22 @@ in
           url = "http://127.0.0.1:${toString cfg.webSearchPort}";
         };
       }
+      {
+        # 声明式组件状态（2026-12-29）：给 linghu-qt 的「声明式禁用」通用页用。
+        # 文件存在 = NixOS 声明式部署；组件值 = services.linghu.* 的求值结果。
+        "linghu/components.json".text = builtins.toJSON {
+          schema = 1;
+          system = "nixos";
+          components = {
+            assistant = cfg.assistant;
+            sunshine = cfg.sunshine;
+            comfyui = cfg.comfyui;
+            btKeyboard = cfg.btKeyboard;
+            nixosSkills = cfg.nixosSkills;
+            webSearch = cfg.webSearch;
+          };
+        };
+      }
       (lib.mkIf (cfg.qtApp && cfg.autostart) {
         # 登录自启动：--tray，最小化到托盘、不弹出主窗口
         "xdg/autostart/linglong-qt.desktop".text = ''
