@@ -85,6 +85,56 @@ static bool dry_run(void)
   return p && *p && strcmp(p, "0") != 0;
 }
 
+/* ── DRYRUN 模拟层：测试时所有硬件写都不落到真实后端 ──────────────────
+   读不拦（状态仍可观察）；events_open 也不打开真实输入设备。 */
+static int hw_tdp_set(const struct ll_tdp_limits *l)
+{ return dry_run() ? LL_OK : ll_tdp_set(l); }
+static int hw_fan_set_manual(bool en, unsigned pct)
+{ return dry_run() ? LL_OK : ll_fan_set_manual(en, pct); }
+static int hw_led_set(unsigned idx, bool on)
+{ return dry_run() ? LL_OK : ll_led_set(idx, on); }
+static int hw_touchpad_set_enabled(bool en)
+{ return dry_run() ? LL_OK : ll_touchpad_set_enabled(en); }
+static int hw_hotspot_start(const char *ifname, const char *ssid, const char *psk)
+{ return dry_run() ? LL_OK : ll_hotspot_start(ifname, ssid, psk); }
+static int hw_hotspot_stop(void)
+{ return dry_run() ? LL_OK : ll_hotspot_stop(); }
+static int hw_vdisplay_set(bool en)
+{ return dry_run() ? LL_OK : ll_vdisplay_set(en); }
+static int hw_events_open(void)
+{ return dry_run() ? -1 : ll_events_open(); }
+
+/* 接管前的原值：进入 smart/manual 或校准前记录；退出托管（system）、校准结束/取消/
+   丢弃与正常停服都走同一条恢复路径（手动风扇交还 + TDP 限值写回）。
+   恢复成功才清标记，失败时保留以便重试并返回可见错误。 */
+static int g_reclaim_have = 0;
+static int g_reclaim_tdp_ok = 0;
+static struct ll_tdp_limits g_reclaim_tdp;
+static bool g_reclaim_fan_manual = false;
+static unsigned g_reclaim_fan_pct = 0;
+
+static void reclaim_record(void)
+{
+  if (g_reclaim_have) return;
+  g_reclaim_tdp_ok = (ll_tdp_get(&g_reclaim_tdp) == LL_OK) ? 1 : 0;
+  if (ll_fan_get_manual(&g_reclaim_fan_manual, &g_reclaim_fan_pct) != LL_OK) {
+    g_reclaim_fan_manual = false;
+    g_reclaim_fan_pct = 0;
+  }
+  g_reclaim_have = 1;
+}
+
+static int reclaim_release(void)
+{
+  if (!g_reclaim_have) return LL_OK;
+  if (dry_run()) { g_reclaim_have = 0; return LL_OK; }
+  int rc = hw_fan_set_manual(g_reclaim_fan_manual, g_reclaim_fan_manual ? g_reclaim_fan_pct : 0);
+  int rc2 = g_reclaim_tdp_ok ? hw_tdp_set(&g_reclaim_tdp) : LL_OK;
+  int first = (rc != LL_OK) ? rc : rc2;
+  if (first == LL_OK) g_reclaim_have = 0;
+  return first;
+}
+
 /* ---------- Sunshine（虚拟投屏服务端）检测 ---------- */
 static bool file_executable(const char *p) { return p && access(p, X_OK) == 0; }
 
@@ -378,7 +428,11 @@ static int g_probe_running = 0;
 static int apply_policy(void)
 {
   if (g_calib_running || g_probe_running) { g_last_apply_rc = LL_OK; g_last_apply_ms = now_ms(); return LL_OK; }
-  if (strcmp(g_mode, "system") == 0) { g_last_apply_rc = LL_OK; g_last_apply_ms = now_ms(); return LL_OK; }
+  if (strcmp(g_mode, "system") == 0) {
+    int rc = reclaim_release();
+    g_last_apply_rc = rc; g_last_apply_ms = now_ms();
+    return rc;
+  }
   struct profile *p = NULL;
   if (strcmp(g_mode, "manual") == 0) p = &g_profile_manual;
   else {
@@ -391,9 +445,10 @@ static int apply_policy(void)
     else p = ac ? &g_profile_quiet : &g_profile_quiet_dc;
   }
   if (dry_run()) { g_last_apply_rc = LL_OK; g_last_apply_ms = now_ms(); return LL_OK; }
+  reclaim_record();
   struct ll_tdp_limits t = { p->stapm, p->fast, p->slow };
-  int rc = ll_tdp_set(&t);
-  int rc2 = (p->fan == 0) ? ll_fan_set_manual(false, 0) : ll_fan_set_manual(true, p->fan);
+  int rc = hw_tdp_set(&t);
+  int rc2 = (p->fan == 0) ? hw_fan_set_manual(false, 0) : hw_fan_set_manual(true, p->fan);
   g_last_apply_rc = (rc != LL_OK) ? rc : rc2;
   g_last_apply_ms = now_ms();
   return g_last_apply_rc;
@@ -456,7 +511,11 @@ static unsigned g_calib_steps[CALIB_MAX_STEPS];
 static long long g_calib_step_ms = 20000;
 static long long g_calib_step_start = 0, g_calib_next_sample = 0;
 static double g_calib_max_temp, g_calib_sum_temp, g_calib_sum_fan, g_calib_sum_pwr;
-static int g_calib_nsamp;
+static int g_calib_nsamp, g_calib_ntemp, g_calib_nfan, g_calib_npwr;
+/* 本档 TDP 有没有写成功：失败时该档无效，不参与选档 */
+static int g_calib_step_applied = 1;
+/* 校准结束时的提示（无合格候选、无有效温度等），通过 calibrate.status 的 error 返回 */
+static char g_calib_error[240];
 /* 每次测试前的降温阶段：最低功耗 + 最大风扇，降到目标温度或温度不再下降 */
 enum { CALIB_PHASE_NONE = 0, CALIB_PHASE_COOL = 1, CALIB_PHASE_RUN = 2 };
 #define CALIB_COOL_TDP_MW 6000u
@@ -472,11 +531,21 @@ static double g_calib_cool_temp = 0, g_calib_cool_prev_temp = 0, g_calib_cool_st
 static int g_calib_cool_have_temp = 0, g_calib_cool_ok = 0;
 static long long g_calib_cool_last_drop = 0;
 static int g_calib_cool_tdp_rc = 0, g_calib_cool_fan_rc = 0;
-struct calib_result { unsigned tdp; double max_temp, avg_temp, avg_fan, avg_pwr; double cool_start_c, cool_end_c; int cool_ok; };
+struct calib_result {
+  unsigned tdp;
+  double max_temp, avg_temp, avg_fan, avg_pwr;
+  double cool_start_c, cool_end_c;
+  int cool_ok;
+  int valid;   /* TDP 写入成功且有有效温度样本 */
+  int temp_ok; /* 有温度样本（缺测时为 0，协议输出 null） */
+  int fan_ok;
+  int pwr_ok;
+  unsigned nsamp;
+};
 static struct calib_result g_calib_res[CALIB_MAX_STEPS];
 
 static void calib_state_save(void);
-static void calib_apply_step(void);
+static int calib_apply_step(void);
 static void calib_finish(void);
 static int calib_power_ok(void)
 {
@@ -492,7 +561,7 @@ static void calib_set_pause(const char *reason)
   snprintf(g_calib_pause_reason, sizeof g_calib_pause_reason, "%s", reason);
   load_stop();
   g_calib_phase = CALIB_PHASE_NONE;
-  if (!dry_run()) ll_fan_set_manual(false, 0);
+  if (!dry_run()) hw_fan_set_manual(false, 0);
   calib_state_save();
 }
 static void calib_begin_cool(void)
@@ -512,8 +581,8 @@ static void calib_begin_cool(void)
   g_calib_cool_fan_rc = LL_OK;
   if (!dry_run()) {
     struct ll_tdp_limits lim = { CALIB_COOL_TDP_MW, CALIB_COOL_TDP_MW, CALIB_COOL_TDP_MW };
-    g_calib_cool_tdp_rc = ll_tdp_set(&lim);
-    g_calib_cool_fan_rc = ll_fan_set_manual(true, CALIB_COOL_FAN_PCT);
+    g_calib_cool_tdp_rc = hw_tdp_set(&lim);
+    g_calib_cool_fan_rc = hw_fan_set_manual(true, CALIB_COOL_FAN_PCT);
   } else {
     /* 测试模式不真正施加最低功耗/最大风扇，降温阶段立即结束 */
     g_calib_cool_start = now_ms() - CALIB_COOL_MAX_MS;
@@ -524,12 +593,15 @@ static void calib_begin_run(void)
 {
   g_calib_phase = CALIB_PHASE_RUN;
   g_calib_cool_end_temp = g_calib_cool_temp;
-  g_calib_max_temp = 0; g_calib_sum_temp = g_calib_sum_fan = g_calib_sum_pwr = 0; g_calib_nsamp = 0;
+  g_calib_max_temp = 0; g_calib_sum_temp = g_calib_sum_fan = g_calib_sum_pwr = 0;
+  g_calib_nsamp = g_calib_ntemp = g_calib_nfan = g_calib_npwr = 0;
   g_calib_step_start = now_ms();
   g_calib_next_sample = g_calib_step_start;
   load_start();
-  if (dry_run()) return;
-  if (g_calib_idx >= 0 && g_calib_idx < g_calib_n) calib_apply_step();
+  if (dry_run()) { g_calib_step_applied = 1; return; }
+  g_calib_step_applied = 1;
+  if (g_calib_idx >= 0 && g_calib_idx < g_calib_n && calib_apply_step() != LL_OK)
+    g_calib_step_applied = 0;
 }
 
 static void calib_state_path(char *out, size_t n)
@@ -550,9 +622,10 @@ static void calib_state_save(void)
   fprintf(f, "\n");
   const int done = g_calib_running ? g_calib_idx : (g_calib_pending ? g_calib_n : 0);
   for (int i = 0; i < done && i < CALIB_MAX_STEPS; i++)
-    fprintf(f, "r%d=%u,%.1f,%.1f,%.0f,%.2f,%.1f,%.1f,%d\n", i,
+    fprintf(f, "r%d=%u,%.1f,%.1f,%.0f,%.2f,%.1f,%.1f,%d,%d,%d,%d,%d,%u\n", i,
       g_calib_res[i].tdp, g_calib_res[i].max_temp, g_calib_res[i].avg_temp, g_calib_res[i].avg_fan,
-      g_calib_res[i].avg_pwr, g_calib_res[i].cool_start_c, g_calib_res[i].cool_end_c, g_calib_res[i].cool_ok);
+      g_calib_res[i].avg_pwr, g_calib_res[i].cool_start_c, g_calib_res[i].cool_end_c, g_calib_res[i].cool_ok,
+      g_calib_res[i].valid, g_calib_res[i].temp_ok, g_calib_res[i].fan_ok, g_calib_res[i].pwr_ok, g_calib_res[i].nsamp);
   fprintf(f, "pending=%d\npending_source=%s\npending_styles=%u\n",
     g_calib_pending ? 1 : 0, g_calib_pending_source, g_calib_pending_styles);
   fprintf(f, "pp=%u,%u,%u,%u,%d\npb=%u,%u,%u,%u,%d\npq=%u,%u,%u,%u,%d\n",
@@ -584,11 +657,22 @@ static void calib_state_load(void)
       const int i = atoi(key + 1);
       struct calib_result t;
       memset(&t, 0, sizeof t);
-      int ok = 0;
-      if (i >= 0 && i < CALIB_MAX_STEPS &&
-          sscanf(val, "%u,%lf,%lf,%lf,%lf,%lf,%lf,%d", &t.tdp, &t.max_temp, &t.avg_temp, &t.avg_fan,
-                 &t.avg_pwr, &t.cool_start_c, &t.cool_end_c, &ok) == 8) {
+      int ok = 0, valid = 0, tok = 0, fok = 0, pok = 0;
+      unsigned ns = 0;
+      int nf = sscanf(val, "%u,%lf,%lf,%lf,%lf,%lf,%lf,%d,%d,%d,%d,%d,%u",
+                      &t.tdp, &t.max_temp, &t.avg_temp, &t.avg_fan, &t.avg_pwr,
+                      &t.cool_start_c, &t.cool_end_c, &ok, &valid, &tok, &fok, &pok, &ns);
+      if (i >= 0 && i < CALIB_MAX_STEPS && nf >= 8) {
         t.cool_ok = ok;
+        if (nf >= 13) {
+          t.valid = valid; t.temp_ok = tok; t.fan_ok = fok; t.pwr_ok = pok; t.nsamp = ns;
+        } else {
+          /* 旧格式：没有有效性字段，按旧语义宽判 */
+          t.valid = 1;
+          t.temp_ok = (t.max_temp > 0 || t.avg_temp > 0);
+          t.fan_ok = t.avg_fan > 0;
+          t.pwr_ok = t.avg_pwr > 0;
+        }
         g_calib_res[i] = t;
         if (i + 1 > max_done) max_done = i + 1;
       }
@@ -686,17 +770,17 @@ static int probe_apply(unsigned mw)
 {
   if (dry_run()) return LL_OK;
   struct ll_tdp_limits lim = { mw, mw, mw };
-  int rc = ll_tdp_set(&lim);
-  if (rc == LL_OK) ll_fan_set_manual(false, 0);
+  int rc = hw_tdp_set(&lim);
+  if (rc == LL_OK) hw_fan_set_manual(false, 0);
   return rc;
 }
 
 static void probe_restore(void)
 {
   if (!dry_run()) {
-    if (g_probe_have_prev) ll_tdp_set(&g_probe_prev_tdp);
-    if (g_probe_prev_fan_manual) ll_fan_set_manual(true, g_probe_prev_fan_pct);
-    else ll_fan_set_manual(false, 0);
+    if (g_probe_have_prev) hw_tdp_set(&g_probe_prev_tdp);
+    if (g_probe_prev_fan_manual) hw_fan_set_manual(true, g_probe_prev_fan_pct);
+    else hw_fan_set_manual(false, 0);
   }
   g_probe_have_prev = false;
 }
@@ -936,26 +1020,40 @@ static void gpu_verify_tick(void)
   g_gpu_v_pid = -1;
 }
 
-static void calib_apply_step(void)
+static int calib_apply_step(void)
 {
-  if (dry_run()) return;
+  if (dry_run()) return LL_OK;
   unsigned t = g_calib_steps[g_calib_idx];
   struct ll_tdp_limits lim = { t, t, t };
-  ll_tdp_set(&lim);
-  ll_fan_set_manual(false, 0);
+  int rc = hw_tdp_set(&lim);
+  if (rc != LL_OK) return rc; /* 写入失败：这一档无效，不用请求值冒充测量条件 */
+  return hw_fan_set_manual(false, 0);
 }
 
 static void calib_record_step(void)
 {
   struct calib_result *r = &g_calib_res[g_calib_idx];
   r->tdp = g_calib_steps[g_calib_idx];
-  r->max_temp = g_calib_max_temp;
-  r->avg_temp = g_calib_nsamp ? g_calib_sum_temp / g_calib_nsamp : 0;
-  r->avg_fan = g_calib_nsamp ? g_calib_sum_fan / g_calib_nsamp : 0;
-  r->avg_pwr = g_calib_nsamp ? g_calib_sum_pwr / g_calib_nsamp : 0;
+  r->max_temp = g_calib_ntemp ? g_calib_max_temp : 0;
+  r->avg_temp = g_calib_ntemp ? g_calib_sum_temp / g_calib_ntemp : 0;
+  r->avg_fan = g_calib_nfan ? g_calib_sum_fan / g_calib_nfan : 0;
+  r->avg_pwr = g_calib_npwr ? g_calib_sum_pwr / g_calib_npwr : 0;
   r->cool_start_c = g_calib_cool_start_temp;
   r->cool_end_c = g_calib_cool_end_temp;
   r->cool_ok = g_calib_cool_ok;
+  r->temp_ok = g_calib_ntemp > 0;
+  r->fan_ok = g_calib_nfan > 0;
+  r->pwr_ok = g_calib_npwr > 0;
+  r->nsamp = (unsigned)g_calib_nsamp;
+  r->valid = (g_calib_step_applied && r->temp_ok) ? 1 : 0;
+}
+
+static void append_calib_error(const char *msg)
+{
+  size_t l = strlen(g_calib_error);
+  if (l + 3 >= sizeof g_calib_error) return;
+  if (l) { g_calib_error[l++] = ';'; g_calib_error[l++] = ' '; }
+  snprintf(g_calib_error + l, sizeof g_calib_error - l, "%s", msg);
 }
 
 static void calib_finish(void)
@@ -965,31 +1063,54 @@ static void calib_finish(void)
   g_calib_paused = 0;
   g_calib_pause_reason[0] = 0;
   load_stop();
-  if (!dry_run()) ll_fan_set_manual(false, 0);
-  /* 高性能：max_temp ≤ 95 的最高 TDP */
-  unsigned perf_tdp = g_calib_res[0].tdp;
-  for (int i = 0; i < g_calib_n; i++)
-    if (g_calib_res[i].max_temp <= 95.0 && g_calib_res[i].tdp >= perf_tdp) perf_tdp = g_calib_res[i].tdp;
-  /* 长续航：avg_temp 最低的那一档 */
-  int low_i = 0;
-  for (int i = 1; i < g_calib_n; i++)
-    if (g_calib_res[i].avg_temp < g_calib_res[low_i].avg_temp) low_i = i;
-  unsigned batt_tdp = g_calib_res[low_i].tdp;
-  /* 低噪音：max_temp ≤ 95 里 avg_fan 最低的那一档 */
-  int quiet_i = 0; double fan_best = 1e9;
-  for (int i = 0; i < g_calib_n; i++)
-    if (g_calib_res[i].max_temp <= 95.0 && g_calib_res[i].avg_fan < fan_best) { fan_best = g_calib_res[i].avg_fan; quiet_i = i; }
-  unsigned quiet_tdp = g_calib_res[quiet_i].tdp;
+  reclaim_release();
+  g_calib_error[0] = 0;
   /* 只生成待保存配置；用户明确「保存并应用」后才写入（按带电/离电与所选风格） */
   const bool dc = strcmp(g_calib_source, "dc") == 0;
   g_pending_perf = dc ? g_profile_perf_dc : g_profile_perf;
   g_pending_batt = dc ? g_profile_batt_dc : g_profile_batt;
   g_pending_quiet = dc ? g_profile_quiet_dc : g_profile_quiet;
-  if (g_calib_styles_mask & 1) g_pending_perf.stapm = g_pending_perf.fast = g_pending_perf.slow = perf_tdp;
-  if (g_calib_styles_mask & 2) g_pending_batt.stapm = g_pending_batt.fast = g_pending_batt.slow = batt_tdp;
-  if (g_calib_styles_mask & 4) g_pending_quiet.stapm = g_pending_quiet.fast = g_pending_quiet.slow = quiet_tdp;
   snprintf(g_calib_pending_source, sizeof g_calib_pending_source, "%s", g_calib_source);
   g_calib_pending_styles = g_calib_styles_mask;
+
+  int ntemp_ok = 0;
+  for (int i = 0; i < g_calib_n; i++)
+    if (g_calib_res[i].valid && g_calib_res[i].temp_ok) ntemp_ok++;
+  if (ntemp_ok == 0) {
+    g_calib_pending = 0;
+    snprintf(g_calib_error, sizeof g_calib_error,
+      "没有有效温度样本（温度无读数或 TDP 未写入成功），未生成推荐档");
+    return;
+  }
+
+  /* 高性能：max_temp ≤ 该风格温度上限里 TDP 最高的一档 */
+  int perf_i = -1;
+  for (int i = 0; i < g_calib_n; i++)
+    if (g_calib_res[i].valid && g_calib_res[i].max_temp <= (double)g_pending_perf.temp_limit &&
+        (perf_i < 0 || g_calib_res[i].tdp > g_calib_res[perf_i].tdp)) perf_i = i;
+  /* 长续航：avg_temp 最低的一档 */
+  int batt_i = -1;
+  for (int i = 0; i < g_calib_n; i++)
+    if (g_calib_res[i].valid &&
+        (batt_i < 0 || g_calib_res[i].avg_temp < g_calib_res[batt_i].avg_temp)) batt_i = i;
+  /* 低噪音：max_temp ≤ 该风格温度上限里 avg_fan 最低的一档 */
+  int quiet_i = -1;
+  for (int i = 0; i < g_calib_n; i++)
+    if (g_calib_res[i].valid && g_calib_res[i].max_temp <= (double)g_pending_quiet.temp_limit &&
+        (quiet_i < 0 || g_calib_res[i].avg_fan < g_calib_res[quiet_i].avg_fan)) quiet_i = i;
+
+  if (g_calib_styles_mask & 1) {
+    if (perf_i >= 0) g_pending_perf.stapm = g_pending_perf.fast = g_pending_perf.slow = g_calib_res[perf_i].tdp;
+    else append_calib_error("高性能无合格候选（保留原配置）");
+  }
+  if (g_calib_styles_mask & 2) {
+    if (batt_i >= 0) g_pending_batt.stapm = g_pending_batt.fast = g_pending_batt.slow = g_calib_res[batt_i].tdp;
+    else append_calib_error("长续航无合格候选（保留原配置）");
+  }
+  if (g_calib_styles_mask & 4) {
+    if (quiet_i >= 0) g_pending_quiet.stapm = g_pending_quiet.fast = g_pending_quiet.slow = g_calib_res[quiet_i].tdp;
+    else append_calib_error("低噪音无合格候选（保留原配置）");
+  }
   g_calib_pending = 1;
 }
 
@@ -1041,6 +1162,15 @@ static void calib_tick(void)
     return;
   }
   if (g_calib_phase != CALIB_PHASE_RUN) return;
+  /* TDP 写入失败：这一档无效，直接结束该档（不采样、不参与选档） */
+  if (!g_calib_step_applied) {
+    calib_record_step();
+    g_calib_idx++;
+    if (g_calib_idx >= g_calib_n) { calib_finish(); calib_state_save(); return; }
+    calib_state_save();
+    calib_begin_cool();
+    return;
+  }
   if (now >= g_calib_next_sample) {
     struct ll_sensors s;
     memset(&s, 0, sizeof s);
@@ -1048,9 +1178,10 @@ static void calib_tick(void)
     if (s.cpu_temp_c == s.cpu_temp_c) { /* not NaN */
       if (s.cpu_temp_c > g_calib_max_temp) g_calib_max_temp = s.cpu_temp_c;
       g_calib_sum_temp += s.cpu_temp_c;
+      g_calib_ntemp++;
     }
-    g_calib_sum_fan += (s.fan_rpm > 0 ? s.fan_rpm : 0);
-    g_calib_sum_pwr += (s.cpu_power_w == s.cpu_power_w ? s.cpu_power_w : 0);
+    if (s.fan_rpm > 0) { g_calib_sum_fan += s.fan_rpm; g_calib_nfan++; }
+    if (s.cpu_power_w == s.cpu_power_w) { g_calib_sum_pwr += s.cpu_power_w; g_calib_npwr++; }
     g_calib_nsamp++;
     g_calib_next_sample = now + 1000;
   }
@@ -1491,12 +1622,12 @@ static void handle_hotkey(int fn)
   case 2: {
     bool active = false;
     if (ll_hotspot_get_state(&active) == LL_OK && active) {
-      int rc = ll_hotspot_stop();
+      int rc = hw_hotspot_stop();
       hotkey_set(key, "hotspot", rc == LL_OK, rc == LL_OK ? "热点已关闭" : ll_strerror(rc));
     } else if (!g_hs_ssid[0]) {
       hotkey_set(key, "hotspot", false, "未配置热点（先在 Wi-Fi 热点页应用一次）");
     } else {
-      int rc = ll_hotspot_start(g_hs_if[0] ? g_hs_if : "wlan0", g_hs_ssid, g_hs_psk[0] ? g_hs_psk : NULL);
+      int rc = hw_hotspot_start(g_hs_if[0] ? g_hs_if : "wlan0", g_hs_ssid, g_hs_psk[0] ? g_hs_psk : NULL);
       hotkey_set(key, "hotspot", rc == LL_OK, rc == LL_OK ? "热点已开启" : ll_strerror(rc));
     }
     break;
@@ -1517,7 +1648,7 @@ static void handle_hotkey(int fn)
     bool active = false;
     int rc = ll_vdisplay_get_state(&active);
     if (rc != LL_OK) { hotkey_set(key, "vdisplay", false, ll_strerror(rc)); break; }
-    rc = ll_vdisplay_set(!active);
+    rc = hw_vdisplay_set(!active);
     hotkey_set(key, "vdisplay", rc == LL_OK, rc == LL_OK ? (active ? "虚拟显示器已关闭" : "虚拟显示器已开启") : ll_strerror(rc));
     break;
   }
@@ -1534,7 +1665,7 @@ static void handle_hotkey(int fn)
     bool en = true;
     int rc = ll_touchpad_get_enabled(&en);
     if (rc != LL_OK) { hotkey_set(key, "touchpad", false, ll_strerror(rc)); break; }
-    rc = ll_touchpad_set_enabled(!en);
+    rc = hw_touchpad_set_enabled(!en);
     hotkey_set(key, "touchpad", rc == LL_OK, rc == LL_OK ? (!en ? "触摸板已启用" : "触摸板已禁用") : ll_strerror(rc));
     break;
   }
@@ -1717,7 +1848,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       "\"fan\":{\"manual\":%s,\"percent\":%u,\"rpm\":%d},"
       "\"tdp\":{\"available\":%s,\"stapm_mw\":%u,\"fast_mw\":%u,\"slow_mw\":%u},"
       "\"policy\":{\"last_apply_rc\":%d,\"last_apply_age_ms\":%lld},"
-      "\"hotspot\":{\"active\":%s,\"if\":\"%s\",\"ssid\":\"%s\",\"psk\":\"%s\"},"
+      "\"hotspot\":{\"active\":%s,\"if\":\"%s\",\"ssid\":\"%s\"},"
       "\"hotkeys\":%s}",
       g_mode, g_style,
       num_or_null(s.cpu_temp_c, b1, sizeof b1, 1), num_or_null(s.gpu_temp_c, b2, sizeof b2, 1),
@@ -1729,7 +1860,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       manual ? "true" : "false", pct, rpm,
       have_tdp ? "true" : "false", t.stapm_mw, t.fast_mw, t.slow_mw,
       g_last_apply_rc, g_last_apply_ms ? now_ms() - g_last_apply_ms : -1LL,
-      hs_active ? "true" : "false", g_hs_if[0] ? g_hs_if : "wlan0", g_hs_ssid, g_hs_psk,
+      hs_active ? "true" : "false", g_hs_if[0] ? g_hs_if : "wlan0", g_hs_ssid,
       (hotkeys_json(hk, sizeof hk), hk));
     reply(out, outlen, id, true, buf);
     return;
@@ -1739,7 +1870,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     bool enable = false; long percent = 0;
     if (!get_bool(line, "enable", &enable)) { reply(out, outlen, id, false, "\"missing enable\""); return; }
     if (enable && !get_long(line, "percent", &percent)) { reply(out, outlen, id, false, "\"missing percent\""); return; }
-    int rc = ll_fan_set_manual(enable, enable ? (unsigned)percent : 0);
+    int rc = hw_fan_set_manual(enable, enable ? (unsigned)percent : 0);
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
@@ -1750,7 +1881,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     if (!get_long(line, "index", &index) || !get_bool(line, "on", &on)) {
       reply(out, outlen, id, false, "\"need index and on\""); return;
     }
-    int rc = ll_led_set((unsigned)index, on);
+    int rc = hw_led_set((unsigned)index, on);
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
@@ -1759,7 +1890,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "touchpad.set") == 0) {
     bool enabled = false;
     if (!get_bool(line, "enabled", &enabled)) { reply(out, outlen, id, false, "\"missing enabled\""); return; }
-    int rc = ll_touchpad_set_enabled(enabled);
+    int rc = hw_touchpad_set_enabled(enabled);
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
@@ -1781,7 +1912,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       reply(out, outlen, id, false, "\"need stapm_mw/fast_mw/slow_mw\""); return;
     }
     struct ll_tdp_limits t = { (unsigned)a, (unsigned)b, (unsigned)c };
-    int rc = ll_tdp_set(&t);
+    int rc = hw_tdp_set(&t);
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
@@ -1950,11 +2081,13 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "calibrate.status") == 0) {
     char b[4096];
     const char *ph = g_calib_phase == CALIB_PHASE_COOL ? "cool" : (g_calib_phase == CALIB_PHASE_RUN ? "run" : "");
+    char eh[512];
+    json_escape_str(eh, sizeof eh, g_calib_error);
     size_t used = snprintf(b, sizeof b, "{\"running\":%s,\"pending\":%s,\"source\":\"%s\",\"styles\":%u,"
       "\"step_index\":%d,\"steps\":%d,"
       "\"phase\":\"%s\",\"paused\":%s,\"pause_reason\":\"%s\",\"cool_temp_c\":%.1f,\"cool_elapsed_ms\":%lld,"
       "\"cool_tdp_rc\":%d,\"cool_fan_rc\":%d,\"current_tdp_mw\":%u,\"cap_mw\":%u,"
-      "\"pending_tdp\":{\"perf\":%u,\"battery\":%u,\"quiet\":%u},\"results\":[",
+      "\"error\":\"%s\",\"pending_tdp\":{\"perf\":%u,\"battery\":%u,\"quiet\":%u},\"results\":[",
       g_calib_running ? "true" : "false", g_calib_pending ? "true" : "false",
       g_calib_running ? g_calib_source : g_calib_pending_source,
       g_calib_running ? g_calib_styles_mask : g_calib_pending_styles,
@@ -1964,14 +2097,21 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       g_calib_cool_tdp_rc, g_calib_cool_fan_rc,
       (g_calib_phase == CALIB_PHASE_RUN && g_calib_idx < g_calib_n) ? g_calib_steps[g_calib_idx] : 0u,
       pcap_effective_max(g_calib_running ? g_calib_source : g_calib_pending_source),
-      g_pending_perf.stapm, g_pending_batt.stapm, g_pending_quiet.stapm);
+      eh, g_pending_perf.stapm, g_pending_batt.stapm, g_pending_quiet.stapm);
     int done = g_calib_running ? g_calib_idx : (g_calib_pending ? g_calib_n : 0);
-    for (int i = 0; i < done && i < CALIB_MAX_STEPS && used + 200 < sizeof b; i++)
+    for (int i = 0; i < done && i < CALIB_MAX_STEPS && used + 300 < sizeof b; i++) {
+      const struct calib_result *rr = &g_calib_res[i];
+      char mt[24], at[24], af[24], ap[24];
+      if (rr->temp_ok) snprintf(mt, sizeof mt, "%.1f", rr->max_temp); else snprintf(mt, sizeof mt, "null");
+      if (rr->temp_ok) snprintf(at, sizeof at, "%.1f", rr->avg_temp); else snprintf(at, sizeof at, "null");
+      if (rr->fan_ok) snprintf(af, sizeof af, "%.0f", rr->avg_fan); else snprintf(af, sizeof af, "null");
+      if (rr->pwr_ok) snprintf(ap, sizeof ap, "%.2f", rr->avg_pwr); else snprintf(ap, sizeof ap, "null");
       used += snprintf(b + used, sizeof b - used,
-        "%s{\"tdp_mw\":%u,\"max_temp_c\":%.1f,\"avg_temp_c\":%.1f,\"avg_fan_rpm\":%.0f,\"avg_power_w\":%.2f,"
-        "\"cool_start_c\":%.1f,\"cool_end_c\":%.1f,\"cool_ok\":%s}",
-        i ? "," : "", g_calib_res[i].tdp, g_calib_res[i].max_temp, g_calib_res[i].avg_temp, g_calib_res[i].avg_fan,
-        g_calib_res[i].avg_pwr, g_calib_res[i].cool_start_c, g_calib_res[i].cool_end_c, g_calib_res[i].cool_ok ? "true" : "false");
+        "%s{\"tdp_mw\":%u,\"max_temp_c\":%s,\"avg_temp_c\":%s,\"avg_fan_rpm\":%s,\"avg_power_w\":%s,"
+        "\"cool_start_c\":%.1f,\"cool_end_c\":%.1f,\"cool_ok\":%s,\"valid\":%s,\"samples\":%u}",
+        i ? "," : "", rr->tdp, mt, at, af, ap, rr->cool_start_c, rr->cool_end_c,
+        rr->cool_ok ? "true" : "false", rr->valid ? "true" : "false", rr->nsamp);
+    }
     snprintf(b + used, sizeof b - used, "]}");
     reply(out, outlen, id, true, b);
     return;
@@ -1984,7 +2124,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       g_calib_paused = 0;
       g_calib_pause_reason[0] = 0;
       load_stop();
-      if (!dry_run()) ll_fan_set_manual(false, 0);
+      reclaim_release();
       g_calib_n = 0;
       g_calib_pending = 0;
       calib_state_save();
@@ -2017,6 +2157,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "calibrate.discard") == 0) {
     g_calib_pending = 0;
     g_calib_n = 0;
+    reclaim_release();
     calib_state_save();
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
@@ -2289,7 +2430,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "vdisplay.set") == 0) {
     bool enable = false;
     if (!get_bool(line, "enable", &enable)) { reply(out, outlen, id, false, "\"missing enable\""); return; }
-    int rc = ll_vdisplay_set(enable);
+    int rc = hw_vdisplay_set(enable);
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
@@ -2305,13 +2446,23 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     return;
   }
 
+  /* 热点密码不进 state.get（它会被助手、工具与持久化会话带入上下文）。
+     需要显示时单独按需读取。 */
+  if (strcmp(method, "hotspot.psk") == 0) {
+    char e[256], b[512];
+    json_escape_str(e, sizeof e, g_hs_psk);
+    snprintf(b, sizeof b, "{\"psk\":\"%s\"}", e);
+    reply(out, outlen, id, true, b);
+    return;
+  }
+
   if (strcmp(method, "hotspot.start") == 0) {
     char ifname[32] = { 0 }, ssid[64] = { 0 }, psk[64] = { 0 };
     if (!get_str(line, "ifname", ifname, sizeof ifname) || !get_str(line, "ssid", ssid, sizeof ssid)) {
       reply(out, outlen, id, false, "\"need ifname and ssid\""); return;
     }
     get_str(line, "psk", psk, sizeof psk);
-    int rc = ll_hotspot_start(ifname, ssid, psk[0] ? psk : NULL);
+    int rc = hw_hotspot_start(ifname, ssid, psk[0] ? psk : NULL);
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     snprintf(g_hs_if, sizeof g_hs_if, "%s", ifname);
     snprintf(g_hs_ssid, sizeof g_hs_ssid, "%s", ssid);
@@ -2322,7 +2473,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   }
 
   if (strcmp(method, "hotspot.stop") == 0) {
-    int rc = ll_hotspot_stop();
+    int rc = hw_hotspot_stop();
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
@@ -2373,7 +2524,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     if (!get_bool(line, "enabled", &en)) { reply(out, outlen, id, false, "\"missing enabled\""); return; }
     g_hotkeys_enabled = en;
     if (en && g_events_fd < 0) {
-      g_events_fd = ll_events_open();
+      g_events_fd = hw_events_open();
       if (g_events_fd < 0) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(g_events_fd)); reply(out, outlen, id, false, e); return; }
     }
     reply(out, outlen, id, true, "{\"ok\":true}");
@@ -2590,7 +2741,8 @@ int main(void)
 
   load_state();
   calib_state_load();
-  g_events_fd = ll_events_open();
+  reclaim_record();
+  g_events_fd = hw_events_open();
   if (g_events_fd < 0)
     fprintf(stderr, "linghud: events unavailable: %s\n", ll_strerror(g_events_fd));
   fprintf(stderr, "linghud %s (liblinghu %s) listening on %s\n",
@@ -2675,6 +2827,7 @@ int main(void)
     gpu_auto_tick();
   }
 
+  reclaim_release();
   for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd >= 0) close(clients[i].fd);
   close(srv);
   unlink(sockpath);

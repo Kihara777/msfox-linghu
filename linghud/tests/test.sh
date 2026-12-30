@@ -28,7 +28,7 @@ c profile.set '{"which":"battery","stapm_mw":11000}' | grep -q '"ok":true' || fa
 c profiles.get | grep -q '11000' || fail profile.set-effect
 c policy.apply | grep -q '"ok":true' || fail policy.apply
 c calibrate.start '{"step_ms":200,"steps":"10000,15000"}' | grep -q '"started":true' || fail calibrate.start
-sleep 0.8
+sleep 3
 c calibrate.status | grep -q '"running":false' || fail calibrate.finish
 c calibrate.start '{"step_ms":200,"steps":"10000,15000"}' >/dev/null
 c calibrate.cancel | grep -q '"ok":true' || fail calibrate.cancel
