@@ -8,23 +8,28 @@
 2. システム設定にモジュールを読み込み、任意コンポーネントを有効にする：
 
 ```nix
-{ config, inputs, ... }: {
-  imports = [ inputs.linghu.nixosModules.linghu ];
-  services.linghu = {
-    enable = true;     # linghud サービス + linglong グループ + <user> をグループに追加
-    # qtApp は Plasma 6 ウィジェットを同梱（独立した plasmoid スイッチはない）
-    qtApp = true;      # linghu-qt コントロールパネル（トレイアイコン + .desktop 付き）
-    autostart = false; # ログイン後に linghu-qt をトレイへ自動起動
-    btKeyboard = false; # Bluetooth キーボード（BLE HOGP 周辺機器）サービス linghu-btkbd（Fn+F3 で制御；bluetoothd が必要）
-    webSearch = true;  # ローカル SearXNG（127.0.0.1:8888、JSON）を同梱し「玲狐お嬢様」の web_search/web_fetch に提供；false で宣言的に無効化
-    webSearchPort = 8888; # SearXNG のローカルポート（127.0.0.1 のみ）
-    assistantArgs = []; # 任意：宣言的な llama-server 既定引数（実行時引数が無い場合のみ有効。「ローカルモデル」ページの適用は実行時引数を書き、優先される。rebuild 不要）
-  };
-  # 玲狐お嬢様（ローカルアシスタント）は既定で DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M を含む（ビルド時にモデル + modelPresets をダウンロード）；
-  # モデルを追加する場合：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }、詳細は docs/linghu-assistant.md。
-  # デバイス依存：ryzen_smu モジュール + ryzenadj（玲瓏の hosts/linglong.nix に既に含まれる）
-  boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
-  boot.kernelModules = [ "ryzen_smu" ];
+nixpkgs.lib.nixosSystem {
+  specialArgs = { hostUser = "alice"; };  # ローカルログイン名（モジュール引数、NixOS オプションではない）
+  modules = [
+    inputs.linghu.nixosModules.linghu
+    ({ config, ... }: {
+      services.linghu = {
+        enable = true;     # linghud サービス + linglong グループ + <user> をグループに追加
+        # qtApp は Plasma 6 ウィジェットを同梱（独立した plasmoid スイッチはない）
+        qtApp = true;      # linghu-qt コントロールパネル（トレイアイコン + .desktop 付き）
+        autostart = false; # ログイン後に linghu-qt をトレイへ自動起動
+        btKeyboard = false; # Bluetooth キーボード（BLE HOGP 周辺機器）サービス linghu-btkbd（Fn+F3 で制御；bluetoothd が必要）
+        webSearch = true;  # ローカル SearXNG（127.0.0.1:8888、JSON）を同梱し「玲狐お嬢様」の web_search/web_fetch に提供；false で宣言的に無効化
+        webSearchPort = 8888; # SearXNG のローカルポート（127.0.0.1 のみ）
+        assistantArgs = []; # 任意：宣言的な llama-server 既定引数（実行時引数が無い場合のみ有効。「ローカルモデル」ページの適用は実行時引数を書き、優先される。rebuild 不要）
+      };
+      # 玲狐お嬢様（ローカルアシスタント）は既定で DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M を含む（ビルド時にモデル + modelPresets をダウンロード）；
+      # モデルを追加する場合：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }、詳細は docs/linghu-assistant.md。
+      # デバイス依存：ryzen_smu モジュール + ryzenadj（玲瓏の hosts/linglong.nix に既に含まれる）
+      boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
+      boot.kernelModules = [ "ryzen_smu" ];
+    })
+  ];
 }
 ```
 

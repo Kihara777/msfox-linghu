@@ -606,10 +606,14 @@ export function apply(ctx) {
 
   // ---- 安装说明 ----
   const NIXOS_SNIPPET = [
-    '{ inputs, ... }: {',
-    '  imports = [ inputs.linghu.nixosModules.linghu ];',
-    '  services.linghu = { enable = true; qtApp = true; assistant = false; sunshine = false; comfyui = false; };',
-    '  specialArgs.hostUser = "<user>";',
+    'nixpkgs.lib.nixosSystem {',
+    '  specialArgs = { hostUser = "<user>"; };  // 本机登录名（模块参数，不是 NixOS 选项）',
+    '  modules = [',
+    '    inputs.linghu.nixosModules.linghu',
+    '    {',
+    '      services.linghu = { enable = true; qtApp = true; assistant = false; sunshine = false; comfyui = false; };',
+    '    }',
+    '  ];',
     '}',
   ].join('\n');
   const GENERIC_STEPS = [

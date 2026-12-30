@@ -8,23 +8,28 @@
 2. 系統設定 内 模組 導入、任意部品 有効化：
 
 ```nix
-{ config, inputs, ... }: {
-  imports = [ inputs.linghu.nixosModules.linghu ];
-  services.linghu = {
-    enable = true;     # linghud 服務 + linglong 組 + <user> 組加入
-    # qtApp Plasma 6 小部品 同梱（独立 plasmoid 開閉 無）
-    qtApp = true;      # linghu-qt 制御面板（托盘図標 + .desktop 附帯）
-    autostart = false; # login 後 linghu-qt 托盘 自起動
-    btKeyboard = false; # 藍牙鍵盤（BLE HOGP 周辺機器）服務 linghu-btkbd（Fn+F3 制御；bluetoothd 必要）
-    webSearch = true;  # 本地 SearXNG（127.0.0.1:8888、JSON）同梱、「玲狐嬢」之 web_search/web_fetch 用；false 時 宣言的 無効化
-    webSearchPort = 8888; # SearXNG 本地 端口（127.0.0.1 専用）
-    assistantArgs = []; # 任意：宣言的 llama-server 既定 引数（実行時 引数 無 場合のみ 有効。「本地模型」頁 適用 は 実行時 引数 書込、優先。rebuild 不要）
-  };
-  # 玲狐嬢（本地助手）既定 DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M 包含（構築時 模型 下載 + modelPresets）；
-  # 模型 増加：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }、詳細 docs/linghu-assistant.md 参照。
-  # 機器依存：ryzen_smu 模組 + ryzenadj（玲瓏 之 hosts/linglong.nix 既含）
-  boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
-  boot.kernelModules = [ "ryzen_smu" ];
+nixpkgs.lib.nixosSystem {
+  specialArgs = { hostUser = "alice"; };  # 本機登録名（模組引数、非 NixOS 選択肢）
+  modules = [
+    inputs.linghu.nixosModules.linghu
+    ({ config, ... }: {
+      services.linghu = {
+        enable = true;     # linghud 服務 + linglong 組 + <user> 組加入
+        # qtApp Plasma 6 小部品 同梱（独立 plasmoid 開閉 無）
+        qtApp = true;      # linghu-qt 制御面板（托盘図標 + .desktop 附帯）
+        autostart = false; # login 後 linghu-qt 托盘 自起動
+        btKeyboard = false; # 藍牙鍵盤（BLE HOGP 周辺機器）服務 linghu-btkbd（Fn+F3 制御；bluetoothd 必要）
+        webSearch = true;  # 本地 SearXNG（127.0.0.1:8888、JSON）同梱、「玲狐嬢」之 web_search/web_fetch 用；false 時 宣言的 無効化
+        webSearchPort = 8888; # SearXNG 本地 端口（127.0.0.1 専用）
+        assistantArgs = []; # 任意：宣言的 llama-server 既定 引数（実行時 引数 無 場合のみ 有効。「本地模型」頁 適用 は 実行時 引数 書込、優先。rebuild 不要）
+      };
+      # 玲狐嬢（本地助手）既定 DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M 包含（構築時 模型 下載 + modelPresets）；
+      # 模型 増加：services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }、詳細 docs/linghu-assistant.md 参照。
+      # 機器依存：ryzen_smu 模組 + ryzenadj（玲瓏 之 hosts/linglong.nix 既含）
+      boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
+      boot.kernelModules = [ "ryzen_smu" ];
+    })
+  ];
 }
 ```
 

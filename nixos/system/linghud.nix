@@ -167,6 +167,13 @@ in
         };
       }
       {
+        # hostlink 连接信息（端口可配）：Qt 从这里读，不再写死 8787
+        "linghu/hostlink.json".text = builtins.toJSON {
+          port = cfg.hostlinkPort;
+          enabled = cfg.hostlink;
+        };
+      }
+      {
         # 声明式组件状态（2026-12-29）：给 linghu-qt 的「声明式禁用」通用页用。
         # 文件存在 = NixOS 声明式部署；组件值 = services.linghu.* 的求值结果。
         "linghu/components.json".text = builtins.toJSON {

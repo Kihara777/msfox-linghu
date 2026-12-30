@@ -8,23 +8,28 @@
 2. Import the module into your system configuration and enable optional components:
 
 ```nix
-{ config, inputs, ... }: {
-  imports = [ inputs.linghu.nixosModules.linghu ];
-  services.linghu = {
-    enable = true;     # linghud service + linglong group + add <user> to the group
-    # qtApp bundles the Plasma 6 widget (no separate plasmoid option)
-    qtApp = true;      # linghu-qt control panel (with tray icon + .desktop)
-    autostart = false; # start linghu-qt in the tray after login
-    btKeyboard = false; # Bluetooth keyboard (BLE HOGP peripheral) service linghu-btkbd (Fn+F3 control; needs bluetoothd)
-    webSearch = true;  # bundle a local SearXNG (127.0.0.1:8888, JSON) for Ms. Linghu's web_search/web_fetch; set false to disable declaratively
-    webSearchPort = 8888; # local SearXNG port (127.0.0.1 only)
-    assistantArgs = []; # optional: declarative default llama-server args (used only when no runtime args exist; the Local Models page apply writes runtime args that take precedence, no rebuild needed)
-  };
-  # Ms. Linghu (local assistant) includes DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M by default (model downloaded at build time + modelPresets);
-  # To add more models: services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }; see docs/linghu-assistant.md.
-  # Device dependencies: ryzen_smu module + ryzenadj (already included in Linglong's hosts/linglong.nix)
-  boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
-  boot.kernelModules = [ "ryzen_smu" ];
+nixpkgs.lib.nixosSystem {
+  specialArgs = { hostUser = "alice"; };  # local login name (module arg, not a NixOS option)
+  modules = [
+    inputs.linghu.nixosModules.linghu
+    ({ config, ... }: {
+      services.linghu = {
+        enable = true;     # linghud service + linglong group + add <user> to the group
+        # qtApp bundles the Plasma 6 widget (no separate plasmoid option)
+        qtApp = true;      # linghu-qt control panel (with tray icon + .desktop)
+        autostart = false; # start linghu-qt in the tray after login
+        btKeyboard = false; # Bluetooth keyboard (BLE HOGP peripheral) service linghu-btkbd (Fn+F3 control; needs bluetoothd)
+        webSearch = true;  # bundle a local SearXNG (127.0.0.1:8888, JSON) for Ms. Linghu's web_search/web_fetch; set false to disable declaratively
+        webSearchPort = 8888; # local SearXNG port (127.0.0.1 only)
+        assistantArgs = []; # optional: declarative default llama-server args (used only when no runtime args exist; the Local Models page apply writes runtime args that take precedence, no rebuild needed)
+      };
+      # Ms. Linghu (local assistant) includes DeepSeek-R1-Distill-Qwen-1.5B Q4_K_M by default (model downloaded at build time + modelPresets);
+      # To add more models: services.linghu.assistantModels.<id> = { fileName; url; hash; parameters?; }; see docs/linghu-assistant.md.
+      # Device dependencies: ryzen_smu module + ryzenadj (already included in Linglong's hosts/linglong.nix)
+      boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
+      boot.kernelModules = [ "ryzen_smu" ];
+    })
+  ];
 }
 ```
 

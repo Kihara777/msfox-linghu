@@ -61,6 +61,7 @@ modules = [
     services.linghu.sunshine = false;
     services.linghu.assistant = false;
     services.linghu.comfyui = false;
+    services.linghu.webSearch = false;
   }
 ];
 ```
