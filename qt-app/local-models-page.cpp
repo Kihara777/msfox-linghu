@@ -386,7 +386,7 @@ QWidget *LocalModelsPage::buildModelPage(const McCatalog &cat, const McModel &in
                     }
                     break;
                 }
-                if (!active) ar.w->setVisible(false);
+                ar.w->setVisible(active);  /* 活动行也要重新显示：取消「禁用视觉塔」后要能回来 */
             }
         }
 

@@ -368,9 +368,13 @@ static QJsonObject callDaemon(const QString &method, const QJsonObject &params =
     for (auto it = params.begin(); it != params.end(); ++it) req.insert(it.key(), it.value());
     sock.write(QJsonDocument(req).toJson(QJsonDocument::Compact) + "\n");
     sock.flush();
-    if (!sock.waitForReadyRead(3000)) return {{"ok", false}, {"error", "linghud timeout"}};
-    QByteArray line = sock.readLine();
-    if (line.trimmed().isEmpty()) line = sock.readAll();
+    // 等整行再解析：首次可读可能只到半条（2026-12-31 修：旧写法 readLine 遇到半行就解析）
+    QByteArray line;
+    while (!line.endsWith('\n')) {
+        if (!sock.waitForReadyRead(3000)) break;
+        line += sock.readAll();
+    }
+    if (line.trimmed().isEmpty()) return {{"ok", false}, {"error", "linghud timeout"}};
     QJsonDocument d = QJsonDocument::fromJson(line.trimmed());
     if (!d.isObject()) return {{"ok", false}, {"error", "non-JSON reply"}};
     return d.object();
@@ -2624,18 +2628,26 @@ int main(int argc, char **argv)
     battW->setRange(6, 35);
     battW->setSuffix(" W");
     battW->setFixedWidth(160);
+    auto *fastW = new QSpinBox;
+    fastW->setRange(6, 35);
+    fastW->setSuffix(" W");
+    fastW->setFixedWidth(160);
     auto *fanPct = new QSpinBox;
     fanPct->setRange(0, 100);
     fanPct->setSuffix(" %");
     fanPct->setFixedWidth(160);
     auto *ef = new QGridLayout;
-    ef->addWidget(mkLabel(T("插电功耗"), "dim"), 0, 0);
+    // 手动档是 STAPM/Fast/Slow 三项（ryzenadj 同时生效），都不是「插电/未插电」两档
+    ef->addWidget(mkLabel("STAPM（W）", "dim"), 0, 0);
     ef->addWidget(plugW, 0, 1);
-    ef->addWidget(mkLabel(T("未插电功耗"), "dim"), 1, 0);
-    ef->addWidget(battW, 1, 1);
-    ef->addWidget(mkLabel(T("风扇"), "dim"), 2, 0);
-    ef->addWidget(fanPct, 2, 1);
+    ef->addWidget(mkLabel("Fast（W）", "dim"), 1, 0);
+    ef->addWidget(fastW, 1, 1);
+    ef->addWidget(mkLabel("Slow（W）", "dim"), 2, 0);
+    ef->addWidget(battW, 2, 1);
+    ef->addWidget(mkLabel(T("风扇"), "dim"), 3, 0);
+    ef->addWidget(fanPct, 3, 1);
     el->addLayout(ef);
+    bool expertDirty = false;
     auto *expStatus = mkLabel("", "dim");
     auto *savedProfile = mkLabel("");
     savedProfile->setWordWrap(true);
@@ -2655,6 +2667,7 @@ int main(int argc, char **argv)
     pl->addStretch(1);
     stack->addWidget(perf);
     QObject::connect(applyNow, &QPushButton::clicked, [&] {
+        if (expertDirty) { expStatus->setText(T("有未保存的修改：请先点「保存」")); return; }
         QJsonObject r = callDaemon("policy.apply");
         expStatus->setText(r.value("ok").toBool() ? T("已立即应用") : T("应用失败：") + r.value("error").toString());
     });
@@ -2668,29 +2681,42 @@ int main(int argc, char **argv)
             return;
         }
         const int stapmW = qRound(values[0].toDouble()/1000);
+        const int fastWv = qRound(values[1].toDouble()/1000);
         const int slowW = qRound(values[2].toDouble()/1000);
         plugW->setRange(qMin(6, stapmW), qMax(35, stapmW));
+        fastW->setRange(qMin(6, fastWv), qMax(35, fastWv));
         battW->setRange(qMin(6, slowW), qMax(35, slowW));
-        plugW->setValue(stapmW);
-        battW->setValue(slowW);
-        fanPct->setValue(values[3].toInt());
+        {
+            QSignalBlocker b1(plugW), b2(fastW), b3(battW), b4(fanPct);
+            plugW->setValue(stapmW);
+            fastW->setValue(fastWv);
+            battW->setValue(slowW);
+            fanPct->setValue(values[3].toInt());
+        }
         savedProfile->setText(QString(T("已保存：STAPM %1 W · Fast %2 W · Slow %3 W · 风扇 %4%"))
             .arg(values[0].toDouble()/1000).arg(values[1].toDouble()/1000)
             .arg(values[2].toDouble()/1000).arg(values[3].toInt()));
     };
+    auto markExpertDirty = [&](int) { expertDirty = true; };
+    QObject::connect(plugW, QOverload<int>::of(&QSpinBox::valueChanged), markExpertDirty);
+    QObject::connect(fastW, QOverload<int>::of(&QSpinBox::valueChanged), markExpertDirty);
+    QObject::connect(battW, QOverload<int>::of(&QSpinBox::valueChanged), markExpertDirty);
+    QObject::connect(fanPct, QOverload<int>::of(&QSpinBox::valueChanged), markExpertDirty);
     auto saveExpert = [&] {
         QJsonObject p{{"which", "manual"},
                       {"stapm_mw", plugW->value() * 1000},
-                      {"fast_mw", plugW->value() * 1000},
+                      {"fast_mw", fastW->value() * 1000},
                       {"slow_mw", battW->value() * 1000},
                       {"fan_percent", fanPct->value()}};
         QJsonObject r = callDaemon("profile.set", p);
         expStatus->setText(r.value("ok").toBool() ? T("参数保存成功。") : T("参数错误，请检查后再次尝试。"));
+        expertDirty = false;
         readProfile();
     };
     QObject::connect(saveBtn, &QPushButton::clicked, saveExpert);
     QObject::connect(restoreBtn, &QPushButton::clicked, [&] {
         plugW->setValue(28);
+        fastW->setValue(34);
         battW->setValue(30);
         fanPct->setValue(0);
         saveExpert();
@@ -3514,6 +3540,14 @@ vStatus->setVisible(true);
     homeLay->addStretch(1);
 
     auto showHostlinkDialog = [&]() {
+        int port = 8787;
+        {
+            QFile pf(QStringLiteral("/etc/linghu/hostlink.json"));
+            if (pf.open(QIODevice::ReadOnly)) {
+                const QJsonObject pj = QJsonDocument::fromJson(pf.readAll()).object();
+                if (pj.value(QStringLiteral("port")).toInt() > 0) port = pj.value(QStringLiteral("port")).toInt();
+            }
+        }
         QString tok;
         {
             QFile f(QStringLiteral("/var/lib/linghu/hostlink/token"));
@@ -3522,18 +3556,22 @@ vStatus->setVisible(true);
         bool running = false;
         {
             QProcess p;
-            p.start(QStringLiteral("curl"), {QStringLiteral("-sS"), QStringLiteral("-m"), QStringLiteral("2"), QStringLiteral("http://127.0.0.1:8787/healthz")});
+            p.start(QStringLiteral("curl"), {QStringLiteral("-sS"), QStringLiteral("-m"), QStringLiteral("2"),
+                                            QStringLiteral("http://127.0.0.1:%1/healthz").arg(port)});
             if (p.waitForFinished(2500)) {
                 const QJsonObject j = QJsonDocument::fromJson(p.readAllStandardOutput()).object();
                 running = j.value(QStringLiteral("ok")).toBool();
             }
             if (p.state() != QProcess::NotRunning) { p.kill(); p.waitForFinished(500); }
         }
-        QString usb4;
+        QString usb4v4, usb4v6;
         for (const QNetworkInterface &ni : QNetworkInterface::allInterfaces()) {
             if (ni.name() != QStringLiteral("thunderbolt0")) continue;
             for (const QNetworkAddressEntry &ae : ni.addressEntries()) {
-                if (ae.ip().protocol() == QAbstractSocket::IPv6Protocol) { usb4 = ae.ip().toString(); break; }
+                if (ae.ip().protocol() == QAbstractSocket::IPv4Protocol && usb4v4.isEmpty())
+                    usb4v4 = ae.ip().toString();
+                else if (ae.ip().protocol() == QAbstractSocket::IPv6Protocol && ae.ip().isLinkLocal() && usb4v6.isEmpty())
+                    usb4v6 = ae.ip().toString();
             }
         }
         QDialog dlg(&win);
@@ -3544,9 +3582,12 @@ vStatus->setVisible(true);
         v->setSpacing(10);
         v->addWidget(mkLabel(T("主机互联 · 文件传输"), "title"));
         v->addWidget(mkLabel(T("服务状态：%1").arg(running ? T("运行中") : T("未运行")), "dim"));
-        const QString localUrl = tok.isEmpty() ? QString() : QStringLiteral("http://127.0.0.1:8787/?token=%1").arg(tok);
-        const QString usb4Url = (usb4.isEmpty() || tok.isEmpty()) ? QString()
-            : QStringLiteral("http://[%1%25thunderbolt0]:8787/?token=%2").arg(usb4, tok);
+        const QString localUrl = tok.isEmpty() ? QString() : QStringLiteral("http://127.0.0.1:%1/?token=%2").arg(port).arg(tok);
+        const QString usb4Url = tok.isEmpty() ? QString()
+            : (!usb4v4.isEmpty()
+                ? QStringLiteral("http://%1:%2/?token=%3").arg(usb4v4).arg(port).arg(tok)
+                : (!usb4v6.isEmpty() ? QStringLiteral("http://[%1%25thunderbolt0]:%2/?token=%3").arg(usb4v6).arg(port).arg(tok)
+                                     : QString()));
         if (!localUrl.isEmpty()) {
             auto *l = mkLabel(T("本机页面：%1").arg(localUrl));
             l->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -3573,11 +3614,17 @@ vStatus->setVisible(true);
             auto *openBtn = new QPushButton(T("打开本机页面"));
             openBtn->setAutoDefault(false);
             QObject::connect(openBtn, &QPushButton::clicked, &dlg, [localUrl]() { QDesktopServices::openUrl(QUrl(localUrl)); });
-            auto *copyBtn = new QPushButton(T("复制链接"));
+            auto *copyBtn = new QPushButton(T("复制本机链接"));
             copyBtn->setAutoDefault(false);
             QObject::connect(copyBtn, &QPushButton::clicked, &dlg, [localUrl]() { QGuiApplication::clipboard()->setText(localUrl); });
             row->addWidget(openBtn);
             row->addWidget(copyBtn);
+        }
+        if (!usb4Url.isEmpty()) {
+            auto *copyPeerBtn = new QPushButton(T("复制给对端"));
+            copyPeerBtn->setAutoDefault(false);
+            QObject::connect(copyPeerBtn, &QPushButton::clicked, &dlg, [usb4Url]() { QGuiApplication::clipboard()->setText(usb4Url); });
+            row->addWidget(copyPeerBtn);
         }
         auto *closeBtn = new QPushButton(T("关闭"));
         closeBtn->setAutoDefault(false);
@@ -5283,12 +5330,24 @@ vStatus->setVisible(true);
                     if (++(*atries) > 30) { at->stop(); at->deleteLater(); return; }
                     const QJsonObject g = callDaemon("assistant.get");
                     const QJsonObject res = g.value("result").toObject();
-                    if (res.value("active").toString() == QStringLiteral("active") && !res.value("configured").toBool()) {
-                        at->stop();
-                        at->deleteLater();
-                        assistModelArg = mid;
-                        refreshModelList(false);
-                        QMessageBox::information(&win, T("应用官方模型预设"), T("已切到官方模型预设（router），当前模型：%1").arg(mid));
+                    if (res.value("active").toString() == QStringLiteral("active")) {
+                        // 要按实际运行参数判断：有声明式 assistantArgs 时 reset 会回到声明式直启，而不是 router
+                        bool router = false;
+                        for (const QJsonValue &av : res.value("running_args").toArray())
+                            if (av.toString().contains(QStringLiteral("models-preset"))) { router = true; break; }
+                        if (router) {
+                            at->stop();
+                            at->deleteLater();
+                            assistModelArg = mid;
+                            refreshModelList(false);
+                            QMessageBox::information(&win, T("应用官方模型预设"), T("已切到官方模型预设（router），当前模型：%1").arg(mid));
+                        } else if (!res.value("configured").toBool()) {
+                            at->stop();
+                            at->deleteLater();
+                            refreshModelList(false);
+                            QMessageBox::information(&win, T("应用官方模型预设"),
+                                T("已恢复声明式默认配置（不是 router 预设）；当前启动参数来自 services.linghu.assistantArgs。"));
+                        }
                     }
                 });
                 at->start(2000);
@@ -5333,6 +5392,7 @@ vStatus->setVisible(true);
                                 bar->setValue(100);
                                 bar->setVisible(false);
                                 refreshModelList(true);
+                                refreshState();  /* 重算「应用」按钮：下载成功后不必重开页面 */
                             } else {
                                 status->setText(T("重命名失败"));
                                 btn->setEnabled(true);
@@ -5699,13 +5759,17 @@ vStatus->setVisible(true);
                             QMessageBox::warning(dlg, T("会话管理"), T("导出失败：%1").arg(sf.errorString()));
                     });
                     QObject::connect(ab, &QPushButton::clicked, [&, id]() {
+                        // 先保存并切到新会话（newSession 内 saveSession 会重写当前会话文件），
+                        // 再给要归档的那份原子打上 archived —— 旧顺序 newSession 会把 archived 顶掉
+                        if (id == assistSessionId) newSession();
                         QFile f(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
                         if (!f.open(QIODevice::ReadOnly)) return;
                         QJsonObject so = QJsonDocument::fromJson(f.readAll()).object();
                         f.close();
                         so.insert(QStringLiteral("archived"), true);
-                        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) { f.write(QJsonDocument(so).toJson(QJsonDocument::Compact)); f.close(); }
-                        if (id == assistSessionId) newSession();
+                        QSaveFile sf(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
+                        if (sf.open(QIODevice::WriteOnly) && sf.write(QJsonDocument(so).toJson(QJsonDocument::Compact)) >= 0)
+                            sf.commit();
                         reload();
                     });
                     if (narrowRow) {
@@ -6019,7 +6083,7 @@ vStatus->setVisible(true);
         lastStyle = style;
         smartPanel->setVisible(mode == "smart");
         expertPanel->setVisible(mode == "manual");
-        if (mode == "manual") readProfile();
+        if (mode == "manual" && !expertDirty) readProfile();
         setGroupChecked(cardGroup, bSmart, mode == "smart");
         setGroupChecked(cardGroup, bExpert, mode == "manual");
         setGroupChecked(cardGroup, bSystem, mode == "system");
