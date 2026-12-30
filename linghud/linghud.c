@@ -366,8 +366,14 @@ static void load_state(void)
   if (!f) return;
   char line[256];
   while (fgets(line, sizeof line, f)) {
-    char key[32], val[128];
-    if (sscanf(line, "%31[^=]=%127s", key, val) != 2) continue;
+    /* 按首个 '=' 切分、保留值里的空格（SSID 可含空格与等号）：
+       旧写法 sscanf("%127s") 遇到空格就停，`My Home WiFi` 重载成 `My` */
+    char *nl = strchr(line, '\n');
+    if (nl) *nl = 0;
+    char *eq = strchr(line, '=');
+    if (!eq) continue;
+    *eq = 0;
+    const char *key = line, *val = eq + 1;
     if (strcmp(key, "mode") == 0) snprintf(g_mode, sizeof g_mode, "%.15s", val);
     else if (strcmp(key, "style") == 0) snprintf(g_style, sizeof g_style, "%.15s", val);
     else if (strcmp(key, "perf") == 0) parse_profile(val, &g_profile_perf);
@@ -902,6 +908,8 @@ static int gpu_apply_conf(const struct gpu_conf *gc, char *err, size_t errn)
     snprintf(err, errn, "找不到 amdgpu 性能级别接口");
     return -1;
   }
+  char prev[64] = "";
+  const bool have_prev = gpu_read_trim(p, prev, sizeof prev) == 0;
   if (gpu_write_str(p, gpu_pl_name(gc->pl)) != 0) {
     snprintf(err, errn, "写入 GPU 性能级别失败：%s", strerror(errno));
     return -1;
@@ -911,6 +919,8 @@ static int gpu_apply_conf(const struct gpu_conf *gc, char *err, size_t errn)
     snprintf(b, sizeof b, "%u", gc->gtt_pages);
     if (gpu_write_str("/sys/module/ttm/parameters/pages_limit", b) != 0) {
       snprintf(err, errn, "写入 GTT 上限失败：%s", strerror(errno));
+      /* 第二步失败：把第一步（性能级别）恢复原值，避免半套配置生效 */
+      if (have_prev) gpu_write_str(p, prev);
       return -1;
     }
   }
@@ -1342,6 +1352,8 @@ struct client {
   int fd;
   int sub_ms;
   long long next_ms;
+  char inbuf[LINE_MAX_LEN]; /* 每连接读缓冲：保留半行、一次 read 可含多行 */
+  size_t inlen;
 };
 
 /* ---------- 方法实现 ---------- */
@@ -1932,8 +1944,14 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       reply(out, outlen, id, false, "\"mode must be smart|manual|system\""); return;
     }
     snprintf(g_mode, sizeof g_mode, "%s", m);
-    apply_policy();
+    const int rc = apply_policy();
     save_state();
+    if (rc != LL_OK) {
+      char e[160];
+      snprintf(e, sizeof e, "\"已保存模式，但应用失败：%s\"", ll_strerror(rc));
+      reply(out, outlen, id, false, e);
+      return;
+    }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
   }
@@ -1946,8 +1964,14 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       reply(out, outlen, id, false, "\"style must be performance|battery|quiet\""); return;
     }
     snprintf(g_style, sizeof g_style, "%s", s);
-    apply_policy();
+    const int rc = apply_policy();
     save_state();
+    if (rc != LL_OK) {
+      char e[160];
+      snprintf(e, sizeof e, "\"已保存风格，但应用失败：%s\"", ll_strerror(rc));
+      reply(out, outlen, id, false, e);
+      return;
+    }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
   }
@@ -2328,17 +2352,18 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     struct gpu_conf *gc = gpu_conf_by_name(prof);
     if (!gc) { reply(out, outlen, id, false, "\"unknown profile\""); return; }
     if (gc->pl == 0 && gc->gtt_pages == 0) { reply(out, outlen, id, false, "\"该 profile 没有自定义 GPU 配置，无需验证\""); return; }
+    /* 先检查依赖，再动硬件（旧实现先 apply 一次配置，发现缺 ffmpeg 才报错） */
+    char ffbin[512] = "";
+    if (!find_ffmpeg(ffbin, sizeof ffbin)) {
+      reply(out, outlen, id, false, "\"找不到 ffmpeg（GPU 负载验证需要 ffmpeg；可设置 LINGHU_FFMPEG 指定路径）\"");
+      return;
+    }
     char err[180] = "";
     if (gpu_apply_conf(gc, err, sizeof err) != 0) {
       char eh[260], eb[300];
       json_escape_str(eh, sizeof eh, err);
       snprintf(eb, sizeof eb, "\"%s\"", eh);
       reply(out, outlen, id, false, eb);
-      return;
-    }
-    char ffbin[512] = "";
-    if (!find_ffmpeg(ffbin, sizeof ffbin)) {
-      reply(out, outlen, id, false, "\"找不到 ffmpeg（GPU 负载验证需要 ffmpeg；可设置 LINGHU_FFMPEG 指定路径）\"");
       return;
     }
     const pid_t pid = fork();
@@ -2737,7 +2762,7 @@ int main(void)
   }
 
   struct client clients[MAX_CLIENTS];
-  for (int i = 0; i < MAX_CLIENTS; i++) { clients[i].fd = -1; clients[i].sub_ms = 0; clients[i].next_ms = 0; }
+  for (int i = 0; i < MAX_CLIENTS; i++) { clients[i].fd = -1; clients[i].sub_ms = 0; clients[i].next_ms = 0; clients[i].inlen = 0; }
 
   load_state();
   calib_state_load();
@@ -2783,23 +2808,44 @@ int main(void)
         if (slot < 0) { close(c); continue; }
         clients[slot].fd = c;
         clients[slot].sub_ms = 0;
+        clients[slot].inlen = 0;
         continue;
       }
-      char line[LINE_MAX_LEN];
-      ssize_t n = read(fd, line, sizeof line - 1);
-      if (n <= 0) {
-        for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd == fd) { close(fd); clients[i].fd = -1; }
-        continue;
-      }
-      line[n] = 0;
-      char *nl = strchr(line, '\n');
-      if (nl) *nl = 0;
-      char out[LINE_MAX_LEN * 2];
       struct client *cl = NULL;
       for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd == fd) { cl = &clients[i]; break; }
-      if (cl) handle(line, out, sizeof out, cl);
-      ssize_t w = write(fd, out, strlen(out));
-      (void)w;
+      if (!cl) continue;
+      if (cl->inlen >= sizeof cl->inbuf - 1) { /* 超长且没有换行：断开 */
+        close(fd); cl->fd = -1; cl->sub_ms = 0; cl->inlen = 0;
+        continue;
+      }
+      ssize_t n = read(fd, cl->inbuf + cl->inlen, sizeof cl->inbuf - 1 - cl->inlen);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) {
+        close(fd); cl->fd = -1; cl->sub_ms = 0; cl->inlen = 0;
+        continue;
+      }
+      cl->inlen += (size_t)n;
+      cl->inbuf[cl->inlen] = 0;
+      /* 每连接缓冲：循环消费完整行、保留尾部半行；响应写完整（短写重试）。
+         旧实现一次 read 只当一行：两条合并只回第一条，一条被拆开就报 missing method。 */
+      while (cl->fd >= 0) {
+        char *nl = strchr(cl->inbuf, '\n');
+        if (!nl) break;
+        *nl = 0;
+        if (nl > cl->inbuf && nl[-1] == '\r') nl[-1] = 0;
+        char out[LINE_MAX_LEN * 2];
+        handle(cl->inbuf, out, sizeof out, cl);
+        size_t wl = strlen(out), done = 0;
+        while (done < wl) {
+          ssize_t w = write(cl->fd, out + done, wl - done);
+          if (w <= 0) { close(cl->fd); cl->fd = -1; cl->sub_ms = 0; cl->inlen = 0; break; }
+          done += (size_t)w;
+        }
+        if (cl->fd < 0) break;
+        size_t consume = (size_t)(nl - cl->inbuf) + 1;
+        if (consume >= cl->inlen) { cl->inlen = 0; cl->inbuf[0] = 0; }
+        else { memmove(cl->inbuf, cl->inbuf + consume, cl->inlen - consume + 1); cl->inlen -= consume; }
+      }
     }
 
     process_events_poll();

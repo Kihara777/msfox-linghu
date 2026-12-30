@@ -27,9 +27,20 @@ int main(int argc, char **argv)
   if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) { perror("connect"); return 1; }
 
   char req[4096];
-  if (params)
-    snprintf(req, sizeof req, "{\"id\":1,\"method\":\"%s\",%s}\n", method, params);
-  else
+  if (params && *params) {
+    /* 参数对象合并到顶层：把 `{...}` 的括号剥掉再插到 method 后面。
+       旧写法直接拼 `{"id":1,"method":"mode.set",{"mode":"smart"}}` —— 非法 JSON。 */
+    size_t l = strlen(params);
+    while (l && (params[l - 1] == '\n' || params[l - 1] == '\r' || params[l - 1] == ' ')) l--;
+    if (l >= 2 && params[0] == '{' && params[l - 1] == '}') {
+      if (l == 2)
+        snprintf(req, sizeof req, "{\"id\":1,\"method\":\"%s\"}\n", method);
+      else
+        snprintf(req, sizeof req, "{\"id\":1,\"method\":\"%s\",%.*s}\n", method, (int)(l - 2), params + 1);
+    } else {
+      snprintf(req, sizeof req, "{\"id\":1,\"method\":\"%s\",%s}\n", method, params);
+    }
+  } else
     snprintf(req, sizeof req, "{\"id\":1,\"method\":\"%s\"}\n", method);
   if (write(fd, req, strlen(req)) < 0) { perror("write"); return 1; }
   char resp[16384];
