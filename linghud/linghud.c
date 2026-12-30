@@ -46,6 +46,19 @@ static int g_pcap_probed[2];
 
 static long long now_ms(void);
 
+/* 状态快照：主循环每秒刷新一次；state.get / sensors.get / gpu.get 读它，
+   不再每次查询都走 ll_sensors_read（它内部固定睡 200ms 做差值测量）。 */
+static struct ll_sensors g_snap;
+static long long g_snap_ms = 0;
+static void snap_refresh(void)
+{
+  struct ll_sensors s;
+  memset(&s, 0, sizeof s);
+  ll_sensors_read(&s);
+  g_snap = s;
+  g_snap_ms = now_ms();
+}
+
 /* 三风格 + manual 的 TDP/风扇配置（校准前用默认值；可用 state 文件覆盖） */
 struct profile {
   unsigned stapm, fast, slow; /* mW */
@@ -957,10 +970,8 @@ static void gpu_current_profile(char *buf, size_t n)
   buf[0] = 0;
   if (strcmp(g_mode, "system") == 0) return;
   if (strcmp(g_mode, "manual") == 0) { snprintf(buf, n, "manual"); return; }
-  struct ll_sensors ss;
-  memset(&ss, 0, sizeof ss);
-  ll_sensors_read(&ss);
-  const bool ac = ss.ac_online;
+  if (g_snap_ms == 0) snap_refresh();
+  const bool ac = g_snap.ac_online;
   const char *base = strcmp(g_style, "performance") == 0 ? "perf"
                    : (strcmp(g_style, "quiet") == 0 ? "quiet" : "battery");
   snprintf(buf, n, "%s%s", base, ac ? "" : "_dc");
@@ -1324,9 +1335,8 @@ static void gtt_usage_bytes(long long *used, long long *total)
 /* 传感器快照 → JSON（NaN → null） */
 static void sensors_json(char *buf, size_t buflen)
 {
-  struct ll_sensors s;
-  memset(&s, 0, sizeof s);
-  ll_sensors_read(&s);
+  if (g_snap_ms == 0) snap_refresh();
+  const struct ll_sensors s = g_snap;
   char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], b7[32], b8[32];
   const long long mt = meminfo_kb("MemTotal");
   const long long ma = meminfo_kb("MemAvailable");
@@ -1837,8 +1847,8 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   }
 
   if (strcmp(method, "state.get") == 0) {
-    struct ll_sensors s;
-    ll_sensors_read(&s);
+    if (g_snap_ms == 0) snap_refresh();
+    const struct ll_sensors s = g_snap;
     int rpm = -1; ll_fan_get_rpm(&rpm);
     bool manual = false; unsigned pct = 0; ll_fan_get_manual(&manual, &pct);
     struct ll_tdp_limits t = { 0, 0, 0 };
@@ -1860,6 +1870,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       "\"fan\":{\"manual\":%s,\"percent\":%u,\"rpm\":%d},"
       "\"tdp\":{\"available\":%s,\"stapm_mw\":%u,\"fast_mw\":%u,\"slow_mw\":%u},"
       "\"policy\":{\"last_apply_rc\":%d,\"last_apply_age_ms\":%lld},"
+      "\"snapshot_age_ms\":%lld,"
       "\"hotspot\":{\"active\":%s,\"if\":\"%s\",\"ssid\":\"%s\"},"
       "\"hotkeys\":%s}",
       g_mode, g_style,
@@ -1872,6 +1883,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       manual ? "true" : "false", pct, rpm,
       have_tdp ? "true" : "false", t.stapm_mw, t.fast_mw, t.slow_mw,
       g_last_apply_rc, g_last_apply_ms ? now_ms() - g_last_apply_ms : -1LL,
+      now_ms() - g_snap_ms,
       hs_active ? "true" : "false", g_hs_if[0] ? g_hs_if : "wlan0", g_hs_ssid,
       (hotkeys_json(hk, sizeof hk), hk));
     reply(out, outlen, id, true, buf);
@@ -2261,9 +2273,8 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "gpu.get") == 0) {
     char cur[16];
     gpu_current_profile(cur, sizeof cur);
-    struct ll_sensors s;
-    memset(&s, 0, sizeof s);
-    ll_sensors_read(&s);
+    if (g_snap_ms == 0) snap_refresh();
+    const struct ll_sensors s = g_snap;
     char pp[256], level[32] = "", num[32];
     if (gpu_find_attr("power_dpm_force_performance_level", pp, sizeof pp) == 0)
       gpu_read_trim(pp, level, sizeof level);
@@ -2849,6 +2860,9 @@ int main(void)
     }
 
     process_events_poll();
+
+    /* 状态快照：每秒刷新一次（state.get/sensors.get/gpu.get 读它，不再每次 200ms） */
+    if (g_snap_ms == 0 || now_ms() - g_snap_ms >= 1000) snap_refresh();
 
     /* 非 system 模式：每 5s 重新施加一次（防 DE 覆盖） */
     if (strcmp(g_mode, "system") != 0 && now_ms() - g_last_apply_ms >= 5000)
