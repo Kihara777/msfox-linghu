@@ -67,7 +67,7 @@
 
 [更新图](./linghu-v5-lab.png) · [480 窄窗](./linghu-v5-lab-narrow.png) · [浅色](./linghu-v5-lab-light.png)
 
-宽窗左右并列，间隔 18，单项至少 86 高；≤760 上下堆叠，间隔 14，单项至少 51 高。**两组用同样的灰色行，左对齐名称、右对齐状态，无数字、图标或序号。** 行内左右边距宽窗 20、窄窗 12。主机互联在前，NTP 服务、DP2UVC 采集盒、有线键盘是静态条目，逐项写「规划中」。**UEFI 固件**下的暗色模式、自定义 LOGO、UMA 大小是整行置灰的原生禁用按钮，逐项写「开发中」。不绑定点击、快捷键、文件选择、主题切换或固件操作，不显示可切换开关或伪造当前值。页尾「这些功能尚未开放，不会更改设备或固件设置。」不要把 UEFI 暗色模式解释为应用主题，或把 UMA 大小当成 GTT 用量。
+宽窗左右并列，间隔 18，单项至少 86 高；≤760 上下堆叠，间隔 14，单项至少 51 高。**两组用同样的灰色行，左对齐名称、右对齐状态，无数字、图标或序号。** 行内左右边距宽窗 20、窄窗 12。主机互联在前，MTP 服务、DP2UVC 采集盒、有线键盘是静态条目，逐项写「规划中」。**UEFI 固件**下的暗色模式、自定义 LOGO、UMA 大小是整行置灰的原生禁用按钮，逐项写「开发中」。不绑定点击、快捷键、文件选择、主题切换或固件操作，不显示可切换开关或伪造当前值。页尾「这些功能尚未开放，不会更改设备或固件设置。」不要把 UEFI 暗色模式解释为应用主题，或把 UMA 大小当成 GTT 用量。
 
 ## 5　键盘和读屏交接
 
@@ -95,7 +95,7 @@
 | 生成速度 / 缓存命中 | Generation speed / Cache hit rate | 生成速度 / キャッシュヒット率 | 生成速度 / 一時記憶命中率 |
 | 内存 / 共享显存 GTT / 暂无读数 | Memory / GTT shared VRAM / No reading | メモリ / GTT 共有 VRAM / 測定値なし | 記憶 / GTT 共有顕存 / 測定値無 |
 | 实验特性 / 主机互联 / 规划中 | Experimental / Host-to-host / Planned | 実験機能 / ホスト間接続 / 計画中 | 実験機能 / 主機間接続 / 計画中 |
-| NTP 服务 / DP2UVC 采集盒 / 有线键盘 | NTP service / DP2UVC capture box / Wired keyboard | NTP サービス / DP2UVC キャプチャ機器 / 有線キーボード | NTP 提供 / DP2UVC 取込装置 / 有線鍵盤 |
+| MTP 服务 / DP2UVC 采集盒 / 有线键盘 | MTP service / DP2UVC capture box / Wired keyboard | MTP サービス / DP2UVC キャプチャ機器 / 有線キーボード | MTP 提供 / DP2UVC 取込装置 / 有線鍵盤 |
 | UEFI 固件 / 开发中 | UEFI firmware / In development | UEFI ファームウェア / 開発中 | UEFI 固件 / 開発中 |
 | 暗色模式 / 自定义 LOGO / UMA 大小 | Dark mode / Custom logo / UMA size | ダークモード / カスタムロゴ / UMA サイズ | 暗色表示 / 任意標章 / UMA 容量 |
 

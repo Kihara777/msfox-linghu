@@ -518,7 +518,7 @@ public:
             return g;
         };
         m_groups->addWidget(mkGroup(T("主机互联"), QList<QPair<QString, QString>>{
-                                         {T("NTP 服务"), T("开发中")},
+                                         {T("MTP 服务"), T("开发中")},
                                          {T("DP2UVC 采集盒"), T("开发中")},
                                          {T("有线键盘"), T("开发中")}}, false));
         m_groups->addWidget(mkGroup(T("UEFI 固件"), QList<QPair<QString, QString>>{

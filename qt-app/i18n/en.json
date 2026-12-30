@@ -632,7 +632,6 @@
   "自定义 LOGO": "Custom logo",
   "UMA 大小": "UMA size",
   "开发中": "In development",
-  "NTP 服务": "NTP service",
   "DP2UVC 采集盒": "DP2UVC capture box",
   "有线键盘": "Wired keyboard",
   "这些功能尚未开放，不会更改设备或固件设置。": "These features are not available yet and will not change device or firmware settings.",
@@ -695,5 +694,6 @@
   "确认导入为副本？": "Import as a copy?",
   "玲狐小姐页面": "Linghu assistant page",
   "%1 / %2": "%1 / %2",
-  "主机互联 · 开发中": "Host-to-host · In development"
+  "主机互联 · 开发中": "Host-to-host · In development",
+  "MTP 服务": "MTP service"
 }

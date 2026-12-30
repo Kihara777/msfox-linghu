@@ -29,7 +29,7 @@ NixOS 模块同捆 SearXNG：`services.linghu.webSearch = true`（默认；`fals
 - 统计：底行「窗口 used / n_ctx（/props）、累计（Σprompt+completion）、轮·步（每次模型推理算一步）、生成速度（Σtimings.predicted_n/Σpredicted_ms）、缓存命中率（Σusage.prompt_tokens_details.cached_tokens / Σprompt）」；缺数显示 —。输入框占位含 Shift+Enter 发送 · Enter 换行。
 - 模型卡：`Qwen4-35B-A3B  UD-IQ1_S · 1M ›`（名称/量化/上下文，不显路径）；多模型弹菜单，单模型弹详情。
 - 首页/Plasma：sensors 新增 `mem_total_bytes/mem_used_bytes/gtt_total_bytes/gtt_used_bytes`（/proc/meminfo 与 mem_info_gtt_used/total）；两条双色用量条。
-- 首页与侧栏新增「实验特性」页：主机互联（NTP 服务、DP2UVC 采集盒、有线键盘，开发中）与 UEFI 固件（暗色模式、自定义 LOGO、UMA 大小，禁用「开发中」）。
+- 首页与侧栏新增「实验特性」页：主机互联（MTP 服务、DP2UVC 采集盒、有线键盘，开发中）与 UEFI 固件（暗色模式、自定义 LOGO、UMA 大小，禁用「开发中」）。
 - 测试：`--session-manager` 2.5s 后打开会话管理面板。
 
 ## v5.1 打磨（2026-12-30）
