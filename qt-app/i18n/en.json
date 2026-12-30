@@ -500,7 +500,7 @@
   "已发送重启请求，等待服务就绪…": "Restart requested; waiting for the service to become ready…",
   "等待服务就绪超时": "Timed out waiting for service readiness",
   "等待服务就绪超时：重启命令已返回，但配置回读不一致或服务未就绪。": "Timed out: the restart command returned, but the configuration readback does not match or the service is not ready.",
-  "服务状态：%1": "Service state: %1",
+  "服务状态：%1": "Service: %1",
   "未知": "unknown",
   "服务已启动，等待目标配置回读…": "Service is up; waiting for target configuration readback…",
   "已就绪（配置回读一致）": "Ready (configuration readback matches)",
@@ -695,5 +695,16 @@
   "玲狐小姐页面": "Linghu assistant page",
   "%1 / %2": "%1 / %2",
   "主机互联 · 开发中": "Host-to-host · In development",
-  "MTP 服务": "MTP service"
+  "MTP 服务": "MTP service",
+  "主机互联 · 文件传输": "Host link · File transfer",
+  "运行中": "running",
+  "未运行": "not running",
+  "本机页面：%1": "Local page: %1",
+  "访问令牌尚未生成（服务未启动过）": "Access token not generated yet (service has not run)",
+  "USB4 直连地址：%1": "USB4 direct address: %1",
+  "USB4 未连接（thunderbolt0 不存在）": "USB4 not connected (thunderbolt0 is missing)",
+  "文件保存在 %1": "Files are saved in %1",
+  "在另一台主机上打开上面的地址即可上传 / 下载。": "Open the address above on the other host to upload / download.",
+  "打开本机页面": "Open local page",
+  "复制链接": "Copy link"
 }

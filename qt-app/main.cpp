@@ -38,6 +38,8 @@
 #include <QMouseEvent>
 #include <QCloseEvent>
 #include <QUrl>
+#include <QDesktopServices>
+#include <QNetworkInterface>
 #include <QUrlQuery>
 #include <vector>
 #include <QInputMethodEvent>
@@ -470,6 +472,7 @@ static QLabel *mkLabel(const QString &text, const char *cls = nullptr)
 class ExperimentalPage : public QWidget
 {
 public:
+    std::function<void(const QString &)> onItem;
     explicit ExperimentalPage(QWidget *parent = nullptr) : QWidget(parent)
     {
         auto *v = new QVBoxLayout(this);
@@ -483,11 +486,18 @@ public:
             .arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle));
         auto mkRow = [&](const QString &name, const QString &state, bool disabled) -> QWidget * {
             QWidget *row;
+            const bool clickable = !disabled && name == T("MTP 服务");
             if (disabled) {
                 auto *b = new QPushButton;
                 b->setEnabled(false);
                 b->setAutoDefault(false);
                 b->setAccessibleName(T("%1，%2").arg(name, state));
+                row = b;
+            } else if (clickable) {
+                auto *b = new QPushButton;
+                b->setAutoDefault(false);
+                b->setAccessibleName(T("%1，%2").arg(name, state));
+                QObject::connect(b, &QPushButton::clicked, this, [this, name]() { if (onItem) onItem(name); });
                 row = b;
             } else {
                 row = new QFrame;
@@ -2165,6 +2175,7 @@ int main(int argc, char **argv)
     bool lmAutotest = false;
     bool sessionManagerFlag = false;
     bool statsDetailFlag = false;
+    bool hostlinkDialogFlag = false;
     QString importSessionPath;
     bool webSelftest = false;
     QString catalogDump;
@@ -2194,6 +2205,7 @@ int main(int argc, char **argv)
         else if (a == "--lm-autotest") lmAutotest = true;
         else if (a == "--session-manager") sessionManagerFlag = true;
         else if (a == "--stats-detail") statsDetailFlag = true;
+        else if (a == "--hostlink-dialog") hostlinkDialogFlag = true;
         else if (a == "--import-session" && i + 1 < argc) importSessionPath = QString::fromLocal8Bit(argv[++i]);
         else if (a == "--web-selftest") webSelftest = true;
         else if (a == "--catalog-dump" && i + 1 < argc) catalogDump = QString::fromLocal8Bit(argv[++i]);
@@ -3501,7 +3513,83 @@ vStatus->setVisible(true);
     homeLay->addLayout(hGrid);
     homeLay->addStretch(1);
 
+    auto showHostlinkDialog = [&]() {
+        QString tok;
+        {
+            QFile f(QStringLiteral("/var/lib/linghu/hostlink/token"));
+            if (f.open(QIODevice::ReadOnly)) tok = QString::fromUtf8(f.readAll()).trimmed();
+        }
+        bool running = false;
+        {
+            QProcess p;
+            p.start(QStringLiteral("curl"), {QStringLiteral("-sS"), QStringLiteral("-m"), QStringLiteral("2"), QStringLiteral("http://127.0.0.1:8787/healthz")});
+            if (p.waitForFinished(2500)) {
+                const QJsonObject j = QJsonDocument::fromJson(p.readAllStandardOutput()).object();
+                running = j.value(QStringLiteral("ok")).toBool();
+            }
+            if (p.state() != QProcess::NotRunning) { p.kill(); p.waitForFinished(500); }
+        }
+        QString usb4;
+        for (const QNetworkInterface &ni : QNetworkInterface::allInterfaces()) {
+            if (ni.name() != QStringLiteral("thunderbolt0")) continue;
+            for (const QNetworkAddressEntry &ae : ni.addressEntries()) {
+                if (ae.ip().protocol() == QAbstractSocket::IPv6Protocol) { usb4 = ae.ip().toString(); break; }
+            }
+        }
+        QDialog dlg(&win);
+        dlg.setWindowTitle(T("主机互联 · 文件传输"));
+        dlg.setModal(true);
+        auto *v = new QVBoxLayout(&dlg);
+        v->setContentsMargins(24, 20, 24, 20);
+        v->setSpacing(10);
+        v->addWidget(mkLabel(T("主机互联 · 文件传输"), "title"));
+        v->addWidget(mkLabel(T("服务状态：%1").arg(running ? T("运行中") : T("未运行")), "dim"));
+        const QString localUrl = tok.isEmpty() ? QString() : QStringLiteral("http://127.0.0.1:8787/?token=%1").arg(tok);
+        const QString usb4Url = (usb4.isEmpty() || tok.isEmpty()) ? QString()
+            : QStringLiteral("http://[%1%25thunderbolt0]:8787/?token=%2").arg(usb4, tok);
+        if (!localUrl.isEmpty()) {
+            auto *l = mkLabel(T("本机页面：%1").arg(localUrl));
+            l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            l->setWordWrap(true);
+            v->addWidget(l);
+        } else {
+            v->addWidget(mkLabel(T("访问令牌尚未生成（服务未启动过）"), "dim"));
+        }
+        if (!usb4Url.isEmpty()) {
+            auto *u = mkLabel(T("USB4 直连地址：%1").arg(usb4Url));
+            u->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            u->setWordWrap(true);
+            v->addWidget(u);
+        } else {
+            v->addWidget(mkLabel(T("USB4 未连接（thunderbolt0 不存在）"), "dim"));
+        }
+        v->addWidget(mkLabel(T("文件保存在 %1").arg(QStringLiteral("/var/lib/linghu/hostlink/files")), "dim"));
+        auto *note = mkLabel(T("在另一台主机上打开上面的地址即可上传 / 下载。"), "dim");
+        note->setWordWrap(true);
+        v->addWidget(note);
+        auto *row = new QHBoxLayout;
+        row->addStretch(1);
+        if (!localUrl.isEmpty()) {
+            auto *openBtn = new QPushButton(T("打开本机页面"));
+            openBtn->setAutoDefault(false);
+            QObject::connect(openBtn, &QPushButton::clicked, &dlg, [localUrl]() { QDesktopServices::openUrl(QUrl(localUrl)); });
+            auto *copyBtn = new QPushButton(T("复制链接"));
+            copyBtn->setAutoDefault(false);
+            QObject::connect(copyBtn, &QPushButton::clicked, &dlg, [localUrl]() { QGuiApplication::clipboard()->setText(localUrl); });
+            row->addWidget(openBtn);
+            row->addWidget(copyBtn);
+        }
+        auto *closeBtn = new QPushButton(T("关闭"));
+        closeBtn->setAutoDefault(false);
+        QObject::connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+        row->addWidget(closeBtn);
+        v->addLayout(row);
+        dlg.exec();
+    };
     auto *labPage = new ExperimentalPage;
+    labPage->onItem = [&](const QString &name) {
+        if (name == T("MTP 服务")) showHostlinkDialog();
+    };
     stack->addWidget(labPage);
     // 导航：0=回到首页，1..8=功能页（性能管理/核显调校/无线热点/键盘模式/虚拟屏幕/玲狐小姐/实验特性/关于设备）
     std::function<void()> onAssistShow;
@@ -5775,6 +5863,9 @@ vStatus->setVisible(true);
     }
     if (statsDetailFlag) {
         QTimer::singleShot(2500, &win, [&]() { if (assistStatsBtn->isEnabled()) assistStatsBtn->click(); });
+    }
+    if (hostlinkDialogFlag) {
+        QTimer::singleShot(2500, &win, [&]() { showHostlinkDialog(); });
     }
     if (!importSessionPath.isEmpty()) {
         if (!sessionManagerFlag) QTimer::singleShot(2500, &win, [&]() { openSessionManager(); });
