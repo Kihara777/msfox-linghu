@@ -43,3 +43,17 @@ python3 hostlink/tests/test_hostlinkd.py
 2026-12-30 在 NixOS（Python 3.14）跑通；设备上 `linghu-hostlinkd` active，经 SSH 端口转发
 从另一台主机（HarukaX）`curl http://127.0.0.1:18787/...` 上传 `from-host.txt`、列表、下载回显一致。
 **USB4 直连（thunderbolt0）端到端尚未验证**——两端当前没有 XDomain。
+
+## USB4 端到端（2026-12-30 12:20）
+
+- 物理：玲珑 USB4 ↔ HarukaX USB4，先玲珑侧、再主机侧；XDomain `0-2: host HarukaX`，`thunderbolt0`
+  carrier=1 speed=20000；设备侧 udev 固定 `169.254.20.3/16`（主机侧自动 `169.254.20.2/16`）。
+- 障碍：玲珑上的 mihomo（TUN 模式）的 nft 表 `inet mihomo` 把所有 IPv4 TCP redirect 到 37249、
+  IPv6 全部 reject（日志 `[TCP] 169.254.20.2 → 169.254.20.3:8787 match Match using…`）。
+  已在 `nixos/system/usb4-host.nix` 加声明式修复：`usb4-policy`（ip rule 8900… 走 main）、
+  nft `inet mihomo prerouting iifname "thunderbolt0" return`（`mihomo.postStart` 每次重插）、
+  udev `thunderbolt0` up + 169.254.20.3/16。
+- 验证（经 `thunderbolt0`）：`http://169.254.20.3:8787/healthz` 200；POST `/upload` →
+  `usb4-from-host.txt` 35 B；`/api/list` 列出；`/files/...` 回显一致；坏 token 401；
+  `ssh kix@169.254.20.3`（经 USB4）→ hostname Linglong。IPv6 link-local 端到端未通：
+  主机侧 mihomo `ip -6 rule 9000 unreachable` 把 IPv6 禁了（不在本仓配置里，未改）。
