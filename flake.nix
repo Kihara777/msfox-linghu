@@ -24,6 +24,8 @@
       linghu-plasmoid = pkgs.callPackage ./plasma-plugin { };
       # 蓝牙键盘（BLE HOGP 外设 daemon）
       bt-keyboard = pkgs.callPackage ./bt-keyboard { };
+      # 主机互联 · 文件传输（USB4 host-to-host 的 MTP 替代）
+      hostlink = pkgs.callPackage ./hostlink { };
       # 自包含 AppImage（非 NixOS 用）
       linghu-qt-appimage = pkgs.callPackage ./packaging/appimage { };
       # 可搬运组合包（liblinghu + linghud + llctl + linghu-qt）

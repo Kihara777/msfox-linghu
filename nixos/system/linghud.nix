@@ -7,6 +7,7 @@ let
   linghud = pkgs.callPackage ../../linghud { inherit liblinghu; };
   qtApp = pkgs.callPackage ../../qt-app { inherit liblinghu; };
   btKeyboard = pkgs.callPackage ../../bt-keyboard { };
+  hostlink = pkgs.callPackage ../../hostlink { };
   nixosSkills = pkgs.callPackage ../../assistant/nixos-skills { };
   assistantModelPaths = lib.mapAttrs (_: m: pkgs.fetchurl {
     name = m.fileName;
@@ -51,6 +52,16 @@ in
       type = lib.types.bool;
       default = false;
       description = "启用蓝牙键盘（BLE HOGP 外设）服务 linghu-btkbd（需 bluetoothd；Fn+F3 经 btkeyboard.set 控制）。";
+    };
+    hostlink = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "启用主机互联文件传输服务 linghu-hostlinkd（USB4 host-to-host / thunderbolt0 上的 HTTP 文件共享，MTP 服务的软件替代）。";
+    };
+    hostlinkPort = lib.mkOption {
+      type = lib.types.port;
+      default = 8787;
+      description = "主机互联文件服务监听端口（双栈；防火墙只放行 thunderbolt0 等受信接口）。";
     };
     testTcp = lib.mkOption {
       type = lib.types.str;
@@ -139,6 +150,7 @@ in
       ++ lib.optional cfg.qtApp qtApp
       ++ lib.optional cfg.qtApp pkgs.kdePackages.plasma5support
       ++ lib.optional cfg.btKeyboard btKeyboard
+      ++ lib.optional cfg.hostlink hostlink
       ++ [ pkgs.ryzenadj pkgs.kmod pkgs.aria2 ]
       ++ lib.optional cfg.sunshine pkgs.sunshine
       ++ lib.optional cfg.comfyui pkgs.nerdctl;
@@ -198,6 +210,18 @@ in
         "linghu/nixos-skills".source = "${nixosSkills}/share/linghu/nixos-skills";
       })
     ];
+
+    systemd.services.linghu-hostlinkd = lib.mkIf cfg.hostlink {
+      description = "Linghu host-link file transfer (USB4 host-to-host)";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" ];
+      serviceConfig = {
+        ExecStart = "${hostlink}/bin/linghu-hostlinkd --port ${toString cfg.hostlinkPort} --root /var/lib/linghu/hostlink";
+        StateDirectory = "linghu/hostlink";
+        Restart = "on-failure";
+        RestartSec = 2;
+      };
+    };
 
     systemd.services.linghu-btkbd = lib.mkIf cfg.btKeyboard {
       description = "Linglong Bluetooth keyboard (BLE HOGP) daemon";
