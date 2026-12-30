@@ -41,7 +41,8 @@
 
 ## 未做 / 未验
 
-- **性能**：`state.get`/`gpu.get` 在 GUI 线程同步、`ll_sensors_read` 每次 200 ms 的采样路径未改（快照缓存 + Qt 异步未实现）。
-- **助手独立低权限账户**、**助手/DSH 字段允许列表**（P1-5 建议的剩余部分）。
+- **性能**：linghud 侧已加状态快照（`d69a80c`：主循环每秒采一次；`state.get`/`sensors.get`/`gpu.get` 读快照并输出 `snapshot_age_ms`，实测 state.get 10–14 ms）；**Qt 端异步收取未做**（仍同步 RPC）。
+- **字段允许列表**：已修（`2d3c4f2`：PC 助手与 device_state 工具只用白名单字段）。
+- **助手独立低权限账户**：未做——需要先确认模型目录对低权限用户的读权限，并在设备上验证。
 - **真机验证**：EC 回读、GPU、蓝牙、USB4 与完整 NixOS/Qt 构建均未在本轮复跑；验证限于：`linghud/tests/test.sh`（PROTOCOL: OK，含 3 秒校准等待调整）、`hostlink/tests/test_hostlinkd.py`（7 项通过）、手工分帧脚本、代码路径核对。
 - 评审原文提到的 `linghu-review-checks.py` 未随报告提供，本轮没有运行该脚本。
