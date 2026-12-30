@@ -6489,7 +6489,8 @@ btModeStatus->setVisible(true);
         if (key == "F2") {
             const QJsonObject hs = callDaemon("state.get").value("result").toObject().value("hotspot").toObject();
             const QString ssid = hs.value("ssid").toString();
-            const QString psk = hs.value("psk").toString();
+            // 热点密码不进 state.get：需要显示时按需单独读取（hotspot.psk）
+            const QString psk = callDaemon("hotspot.psk").value("result").toObject().value("psk").toString();
             QString s = T("Wi-Fi 热点：") + (hs.value("active").toBool() ? T("已开启") : T("已关闭"));
             if (!ssid.isEmpty())
                 s += QStringLiteral("\nSSID：") + ssid + T("    密码：") + (psk.isEmpty() ? T("（无）") : psk);
