@@ -289,8 +289,9 @@ in
       path = [ pkgs.ryzenadj pkgs.kmod pkgs.networkmanager pkgs.aria2 pkgs.systemd ];
       serviceConfig = {
         ExecStart = "${linghud}/libexec/linghud";
-        # socket 属组用主组 users（kix 主 gid），避免改组成员后必须重新登录才可访问
-        Environment = [ "LINGHUD_GROUP=users" ] ++ lib.optional (cfg.testTcp != "") ("LINGHUD_TCP=" + cfg.testTcp);
+        # socket 属组用专用组 linghu（上面 users.users.${hostUser}.extraGroups 已加入）；
+        # 旧写法 LINGHUD_GROUP=users 会让 users 组成员都能访问 socket（多用户机上范围过大）
+        Environment = [ "LINGHUD_GROUP=linghu" ] ++ lib.optional (cfg.testTcp != "") ("LINGHUD_TCP=" + cfg.testTcp);
         StateDirectory = "linghud";
         Restart = "on-failure";
         RestartSec = 2;
