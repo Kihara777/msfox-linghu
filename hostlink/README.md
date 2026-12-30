@@ -32,3 +32,14 @@ linghu-hostlinkd --status                                      # 询问本机状
 
 USB4 链路需要 USB4 全功能线直连（先玲珑侧、再主机侧）。链路起来前服务也照常在本机
 （127.0.0.1）工作，但另一台主机访问不到。
+
+## 自测
+
+```sh
+python3 hostlink/tests/test_hostlinkd.py
+```
+
+6 项：healthz、鉴权（无 token/坏 token 401）、上传/列表/下载（含中文名）、重名后缀、`../` 取 basename、空文件 400。
+2026-12-30 在 NixOS（Python 3.14）跑通；设备上 `linghu-hostlinkd` active，经 SSH 端口转发
+从另一台主机（HarukaX）`curl http://127.0.0.1:18787/...` 上传 `from-host.txt`、列表、下载回显一致。
+**USB4 直连（thunderbolt0）端到端尚未验证**——两端当前没有 XDomain。
