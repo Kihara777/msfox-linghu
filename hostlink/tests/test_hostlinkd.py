@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.parse
@@ -112,6 +113,34 @@ class HostlinkTest(unittest.TestCase):
     def test_06_empty_upload_rejected(self) -> None:
         s, _ = self._req("POST", f"/upload?name=empty.txt&token={self.token}")
         self.assertEqual(s, 400)
+
+    def test_07_concurrent_same_name(self) -> None:
+        """两路并发、同名上传：都 200、名字不同、内容各自正确（2026-12-31 回归）。"""
+        bodies = {"a": b"A" * 8192, "b": b"B" * 8192}
+        got: dict[str, tuple[int, dict]] = {}
+
+        def push(tag: str) -> None:
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            try:
+                c.request("POST", f"/upload?name=race.txt&token={self.token}", body=bodies[tag])
+                r = c.getresponse()
+                got[tag] = (r.status, json.loads(r.read()))
+            finally:
+                c.close()
+
+        ts = [threading.Thread(target=push, args=(tag,)) for tag in bodies]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        names = set()
+        for tag in bodies:
+            status, j = got[tag]
+            self.assertEqual(status, 200)
+            self.assertTrue(j["ok"])
+            names.add(j["name"])
+            self.assertEqual((Path(self.root) / "files" / j["name"]).read_bytes(), bodies[tag])
+        self.assertEqual(len(names), 2)
 
 
 if __name__ == "__main__":
