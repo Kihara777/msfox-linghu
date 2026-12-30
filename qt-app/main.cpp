@@ -380,6 +380,18 @@ static QJsonObject callDaemon(const QString &method, const QJsonObject &params =
     return d.object();
 }
 
+// 只把白名单字段交给助手/工具：state.get 的其它字段不进入对话上下文
+static QJsonObject deviceStateAllowed(const QJsonObject &res)
+{
+    static const char *const keys[] = {"mode", "style", "sensors", "fan", "tdp", "policy", "hotspot", "hotkeys"};
+    QJsonObject out;
+    for (const char *k : keys) {
+        const QString key = QString::fromLatin1(k);
+        if (res.contains(key)) out.insert(key, res.value(key));
+    }
+    return out;
+}
+
 static QString depFixHint(const QString &id)
 {
     if (id == "ryzen_smu")
@@ -3836,7 +3848,7 @@ vStatus->setVisible(true);
             QJsonObject st = callDaemon("state.get");
             return p + T(" 任务：作为设备助手，结合下面的本机快照回答性能/模式/硬件问题，可给出 llctl 控制命令建议（不假装已执行）。"
                                       "可用 llctl 方法：state.get、sensors.get、mode.set、style.set、profiles.get、profile.set、tdp.get/set、fan.set、led.set、touchpad.get/set、vdisplay.get/set、hotspot.start/stop、btkeyboard.get/set、sunshine.get、sysinfo.get、deps.get、calibrate.start/status/cancel。本机快照：")
-                      + QString::fromUtf8(QJsonDocument(st.value("result").toObject()).toJson(QJsonDocument::Compact));
+                      + QString::fromUtf8(QJsonDocument(deviceStateAllowed(st.value("result").toObject())).toJson(QJsonDocument::Compact));
         }
         return p;
     };
@@ -4447,7 +4459,9 @@ vStatus->setVisible(true);
             return okJson(now.toString(Qt::ISODateWithMs) + QStringLiteral(" (") + now.timeZoneAbbreviation() + QLatin1Char(')'));
         }
         if (name == QStringLiteral("device_state")) {
-            return okJson(callDaemon(QStringLiteral("state.get")));
+            const QJsonObject r = callDaemon(QStringLiteral("state.get"));
+            if (!r.value(QStringLiteral("ok")).toBool()) return okJson(r);
+            return okJson(deviceStateAllowed(r.value(QStringLiteral("result")).toObject()));
         }
         if (name == QStringLiteral("file_read")) {
             const QString path = expandUserPath(args.value(QStringLiteral("path")).toString());
