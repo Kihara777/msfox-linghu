@@ -1764,6 +1764,45 @@ static void cast_action_run(const char *name, const char *action)
   }
 }
 
+/* 该名字是否在 BlueZ 已配对设备里（/var/lib/bluetooth/<ctrl>/<addr>/info 的 Name=）。 */
+static bool bt_device_paired(const char *name)
+{
+  if (!name || !*name) return false;
+  DIR *d = opendir("/var/lib/bluetooth");
+  if (!d) return false;
+  bool found = false;
+  struct dirent *c;
+  while (!found && (c = readdir(d)) != NULL) {
+    if (c->d_name[0] == '.') continue;
+    char p1[512];
+    snprintf(p1, sizeof p1, "/var/lib/bluetooth/%s", c->d_name);
+    DIR *d2 = opendir(p1);
+    if (!d2) continue;
+    struct dirent *e;
+    while (!found && (e = readdir(d2)) != NULL) {
+      if (e->d_name[0] == '.') continue;
+      char info[600];
+      snprintf(info, sizeof info, "%s/%s/info", p1, e->d_name);
+      FILE *f = fopen(info, "r");
+      if (!f) continue;
+      char line[256];
+      while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "Name=", 5) == 0) {
+          char *v = line + 5;
+          char *nl = strchr(v, '\n');
+          if (nl) *nl = '\0';
+          if (strcasecmp(v, name) == 0) found = true;
+          break;
+        }
+      }
+      fclose(f);
+    }
+    closedir(d2);
+  }
+  closedir(d);
+  return found;
+}
+
 static void cast_tick(void)
 {
   static bool was_live;
@@ -1783,7 +1822,7 @@ static void cast_tick(void)
   was_live = true;
   struct ll_cast_config c;
   if (ll_cast_config_get(&c) != LL_OK) return;
-  if (c.auto_bt_switch && !auto_bt_done) {
+  if (c.auto_bt_switch && !auto_bt_done && bt_device_paired(st.device)) {
     char resp[1024];
     if (btkbd_call("start", resp, sizeof resp) == 0 && json_ok_true(resp))
       auto_bt_done = true;
