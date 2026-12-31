@@ -218,17 +218,26 @@ class TouchpadState:
 
 
 def find_touchpads(sysfs: str = "/sys/class/input") -> list[str]:
-    """找触摸板 evdev 设备（按 sysfs name；排除玲狐/玲珑自己的虚拟设备）。"""
-    out = []
+    """触摸板 evdev + 同 HID 芯片的兄弟节点（PNP0C50 触摸板还多一个相对的 Mouse 节点）。
+
+    只抓 Touchpad 节点不够：libinput 会用同芯片的 Mouse 节点继续动本机指针
+    （滑动时「本机画面在滚动、手机光标不动」就是这么来的）。
+    """
+    items = []
     for name_path in sorted(glob.glob(os.path.join(sysfs, "event*", "device", "name"))):
         try:
             with open(name_path, encoding="utf-8", errors="replace") as f:
                 name = f.read().strip()
         except OSError:
             continue
-        low = name.lower()
-        if "touchpad" in low and "linglong" not in low and "linghu" not in low:
-            ev = os.path.basename(os.path.dirname(os.path.dirname(name_path)))
+        ev = os.path.basename(os.path.dirname(os.path.dirname(name_path)))
+        device = os.path.realpath(os.path.join(sysfs, ev, "device"))
+        holder = os.path.dirname(os.path.dirname(device))
+        items.append((ev, name.lower(), holder))
+    holders = {h for _ev, n, h in items if "touchpad" in n}
+    out = []
+    for ev, n, h in items:
+        if h in holders and "linghu" not in n and "linglong" not in n:
             out.append("/dev/input/" + ev)
     return out
 
@@ -302,13 +311,14 @@ class KeyboardForwarder:
                 self.log.warning("抓取触摸板 %s 失败: %s", path, e)
                 os.close(fd)
                 continue
-            rx = _abs_range(fd, ABS_MT_POSITION_X) or _abs_range(fd, ABS_X) or 1024
-            ry = _abs_range(fd, ABS_MT_POSITION_Y) or _abs_range(fd, ABS_Y) or 1024
-            self._tp_state = TouchpadState(range_x=rx, range_y=ry)
+            rx = _abs_range(fd, ABS_MT_POSITION_X) or _abs_range(fd, ABS_X)
+            ry = _abs_range(fd, ABS_MT_POSITION_Y) or _abs_range(fd, ABS_Y)
+            if rx > 0 and ry > 0:
+                self._tp_state = TouchpadState(range_x=rx, range_y=ry)
             loop.add_reader(fd, self._on_touchpad_readable, fd)
             self._fds.append(fd)
             self._tp_fds.add(fd)
-            self.log.info("转发本机触摸板：%s（已 EVIOCGRAB，range %dx%d）", path, rx, ry)
+            self.log.info("抓取触摸板节点：%s（已 EVIOCGRAB，abs range %dx%d）", path, rx, ry)
         if not self._fds:
             self.log.warning("没有可抓取的键盘设备，转发未启用")
             self._queue = None

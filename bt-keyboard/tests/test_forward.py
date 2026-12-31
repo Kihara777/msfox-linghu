@@ -126,9 +126,19 @@ class TouchpadStateTest(unittest.TestCase):
 class KeyFindTouchtpadTest(unittest.TestCase):
     def test_find_touchpads(self):
         with tempfile.TemporaryDirectory() as td:
-            for i, name in enumerate(["PNP0C50:00 093A:0255 Touchpad", "AT Translated Set 2 keyboard", "Linghu Virtual Touchpad"]):
-                d = os.path.join(td, f"event{i}", "device")
-                os.makedirs(d, exist_ok=True)
-                with open(os.path.join(d, "name"), "w") as f:
+            def mk(ev, name, grp):
+                os.makedirs(os.path.join(td, f"event{ev}"))
+                inp = os.path.join(td, grp, "input", f"input{ev}")
+                os.makedirs(inp)
+                with open(os.path.join(inp, "name"), "w") as f:
                     f.write(name + "\n")
-            self.assertEqual(forward.find_touchpads(td), ["/dev/input/event0"])
+                os.symlink(inp, os.path.join(td, f"event{ev}", "device"))
+            mk(0, "PNP0C50:00 093A:0255 Touchpad", "gp")
+            mk(1, "PNP0C50:00 093A:0255 Mouse", "gp")      # 同 HID 的 Mouse 节点
+            mk(2, "AT Translated Set 2 keyboard", "gk")
+            mk(3, "Linghu Virtual Touchpad", "gl")
+            out = forward.find_touchpads(td)
+            self.assertIn("/dev/input/event0", out)
+            self.assertIn("/dev/input/event1", out)
+            self.assertNotIn("/dev/input/event2", out)
+            self.assertNotIn("/dev/input/event3", out)
