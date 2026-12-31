@@ -96,10 +96,11 @@ linghucast/
 - RTSP 侧：sink 的 `wfd_content_protection` 参数支持 `none`/`HDCP2`（`WfdSink(content_protection=...)`），并记录 source 在 SET_PARAMETER 里选的取值；真正的 AKE/LC/SKE 接入尚待（PoC receiver 与 WFD 会话的衔接）。
 - 许可与合规：这只是让自有设备的兼容性成立的研究性用法；不要把泄露密钥提交进仓库或发行包。
 
-### 4.5 后续：MICE / 纯 IP
+### 4.5 MICE / 纯 IP（部分可用）
 
-- MICE = Miracast over Infrastructure：WFD 会话搬到普通 IP（host-to-host 的 169.254.20.0/16 也可），发现用 mDNS/Avahi。
-- 这样对端不必支持 Wi-Fi Direct。
+- 调研（2026-12-31）：MS-MICE 的 **sink** 用 mDNS 注册 `_display._tcp`（SRV 端口 **7250**，TXT 含 `container_id` GUID）；source 侧（如 GNOME Network Displays 的 `nd-wfd-mice-provider.c`）browse 该服务并连 7250。数据面仍是 **source 在 TCP 7236 监听 RTSP（sink 去连）+ UDP RTP**，与普通 WFD 相同（MS-MICE 文档也提醒「receiver 要连回源端的 7236」）。
+- linghucast 现状：`connect --host <ip>` 已覆盖 IP 模式的 RTSP/RTP（LAN 或 USB4 的 169.254.20.x 都行）；**mDNS 广告 + 7250 控制通道未实现**（待做）。细节需再核对 `_display._tcp` 的 TXT 与服务行为。
+- 参考：GNOME Network Displays README / `nd-wfd-mice-provider.c`；Microsoft "Miracast over Infrastructure" 规范。
 
 ## 5. 里程碑
 
