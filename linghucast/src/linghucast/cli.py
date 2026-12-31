@@ -72,7 +72,7 @@ async def cmd_wfd_selftest(args: argparse.Namespace) -> int:
 async def cmd_decode_selftest(args: argparse.Namespace) -> int:
     from .media import decode_ts
 
-    stats = decode_ts(args.file, max_frames=args.max_frames)
+    stats = decode_ts(args.file, max_frames=args.max_frames, decoder=args.decoder)
     print(f"[linghucast] frames={stats.frames} {stats.width}x{stats.height}")
     ok = stats.frames > 0
     print("[linghucast] decode-selftest PASS" if ok else "[linghucast] decode-selftest FAIL")
@@ -104,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("decode-selftest", help="离线解码 MPEG-TS 并统计帧数")
     d.add_argument("--file", required=True)
     d.add_argument("--max-frames", type=int, default=0)
+    d.add_argument("--decoder", choices=["sw", "vaapi"], default="sw")
 
     ch = sub.add_parser("chain-selftest", help="RTP 包 → RtpReceiver 落盘 → GStreamer 解码")
     ch.add_argument("--file", required=True)

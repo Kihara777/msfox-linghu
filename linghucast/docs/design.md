@@ -74,7 +74,7 @@ linghucast/
 ### 4.3 媒体
 
 - 接收：RTP / MPEG-TS（H.264 / HEVC）→ `rtp.py`：`RtpReceiver`（统计、剥 RTP 头、可选落盘 payload）
-- 解码：`media.py` 的 `decode_ts()` —— GStreamer `filesrc → tsdemux → decodebin → videoconvert → appsink`；离线验证（ffmpeg 生成的 320x240 H.264 TS）：`frames=10 320x240` PASS。运行需 nix shell 提供的 GStreamer 插件与 `GI_TYPELIB_PATH` / `GST_PLUGIN_SYSTEM_PATH_1_0` / `GST_PLUGIN_SCANNER`（gst-python 的 `Gst` typelib 在 gstreamer 的 lib 输出里，symlinkJoin 不一定并得全；拼各插件包的 `lib/gstreamer-1.0` 得到 257 个插件）。
+- 解码：`media.py` 的 `decode_ts(decoder="sw"|"vaapi")` —— 软件用 `tsdemux → decodebin`；VAAPI 用 `tsdemux → h264parse → vah264dec → vapostproc → videoconvert → appsink`（玲珑上 `decode-selftest --decoder vaapi` PASS，`frames=10 320x240`，`/dev/dri/renderD128`）；离线验证（ffmpeg 生成的 320x240 H.264 TS）：`frames=10 320x240` PASS。运行需 nix shell 提供的 GStreamer 插件与 `GI_TYPELIB_PATH` / `GST_PLUGIN_SYSTEM_PATH_1_0` / `GST_PLUGIN_SCANNER`（gst-python 的 `Gst` typelib 在 gstreamer 的 lib 输出里，symlinkJoin 不一定并得全；拼各插件包的 `lib/gstreamer-1.0` 得到 257 个插件）。
 - 串联验证：`chain-selftest --file <ts>` —— TS 切 188B 包 → RTP 发给 `RtpReceiver`（落盘）→ `decode_ts` 解码；结果 34968 B / 186 包 / 34968 B out / `frames=10 320x240` PASS。
 - 输出分支：
   - 监看：窗口或 vkms 虚拟屏

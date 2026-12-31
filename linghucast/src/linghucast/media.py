@@ -24,13 +24,20 @@ def _gst():
     return Gst
 
 
-def decode_ts(path: str, max_frames: int = 0) -> DecodeStats:
-    """把 MPEG-TS 文件解成帧，返回统计。需要 GStreamer + 插件在环境里。"""
+def decode_ts(path: str, max_frames: int = 0, decoder: str = "sw") -> DecodeStats:
+    """把 MPEG-TS 文件解成帧，返回统计。decoder="vaapi" 走 VAAPI 硬解。"""
     Gst = _gst()
-    desc = (
-        f'filesrc location="{path}" ! tsdemux ! decodebin ! videoconvert ! '
-        "appsink name=sink sync=false max-buffers=4 drop=true"
-    )
+    if decoder == "vaapi":
+        desc = (
+            f'filesrc location="{path}" ! tsdemux ! h264parse ! vah264dec ! '
+            "vapostproc ! videoconvert ! "
+            "appsink name=sink sync=false max-buffers=4 drop=true"
+        )
+    else:
+        desc = (
+            f'filesrc location="{path}" ! tsdemux ! decodebin ! videoconvert ! '
+            "appsink name=sink sync=false max-buffers=4 drop=true"
+        )
     pipeline = Gst.parse_launch(desc)
     sink = pipeline.get_by_name("sink")
     stats = DecodeStats(pipeline=desc)
