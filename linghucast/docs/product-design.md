@@ -5,11 +5,11 @@
 
 ## 一、组件形态
 
-- `linghucastd`：C++ 守护进程（root）。持有 Wi-Fi 适配器（P2P GO）、DHCP、RTSP/RTP、
-  解码/录制；对前端暴露 JSON-line socket。
-- `linghucastctl`：命令行（调试/脚本）。
-- systemd unit + NixOS module（`services.linghu.cast.*`）。
-- socket：`/run/linghucast.sock`，协议与 linghud 相同（AF_UNIX + 每行一个 JSON）。
+- **不新增第二个服务**（狐莉 2026-12-31）：功能做进现有 `liblinghu`（C 库）与 `linghud`
+  （root 守护，持有状态、暴露方法）。
+- `liblinghu` 增 cast 模块：状态机、P2P/WFD、RTSP/RTP、HDCP、解码/录制。
+- `linghud` 暴露 `cast.*` 方法；IPC 复用 `/run/linghud.sock`（AF_UNIX + 每行一个 JSON）。
+- 调试走 `llctl`（现有命令行）；不新增 ctl。
 
 ## 二、状态机
 
@@ -63,7 +63,7 @@
 
 ## 六、里程碑
 
-1. **M1 骨架**：C++ `linghucastd`（socket、状态机、配置、cast.* 方法）＋ Nix 打包。
+1. **M1 骨架**：`liblinghu` 的 cast 模块 + `linghud` 的 `cast.*` 方法与状态机、配置；Nix 打包沿用 linghud。
 2. **M2 无线**：接管 wlan0（停 NM/iwd、起 wpa_supplicant P2P GO，含已验过的 wpa_supplicant
    邀请补丁与 DHCP）。
 3. **M3 流**：RTSP/RTP、GStreamer 解码、v4l2loopback、录制（编码可选项）。
