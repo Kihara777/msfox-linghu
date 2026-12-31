@@ -125,6 +125,7 @@ struct ll_cast_status {
 struct ll_cast_config {
   bool auto_bt_switch;         /* 蓝牙键盘/触摸板配对设备连上后自动切蓝牙模式 + 全屏 */
   bool auto_fullscreen;
+  bool auto_start;            /* 记住上次的开关：linghud 重启后自动恢复 cast 服务 */
   char codec[16];              /* "h264" / "hevc" */
   /* 蓝牙模式下 L1~L4 的动作；空 = 用默认 L1~L4 自定义。
    * 动作名：record_toggle / screen_toggle / bt_toggle / fullscreen_toggle */

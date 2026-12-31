@@ -1829,6 +1829,19 @@ static void cast_tick(void)
   static long long last_probe_ms;
   struct ll_cast_status st;
   if (ll_cast_get(&st) != LL_OK) return;
+  if (st.state == LL_CAST_STOPPED) {
+    /* 记住上次的开关（config.auto_start）：linghud 重启 / 开机后自动恢复 cast 服务 */
+    struct ll_cast_config c;
+    if (ll_cast_config_get(&c) == LL_OK && c.auto_start) {
+      static long long last_try_ms;
+      long long now = now_ms();
+      if (now - last_try_ms > 3000) {
+        last_try_ms = now;
+        ll_cast_start();
+      }
+    }
+    return;
+  }
   bool live = st.state == LL_CAST_CONNECTED || st.state == LL_CAST_STREAMING ||
               st.state == LL_CAST_RECORDING;
   if (!live) {

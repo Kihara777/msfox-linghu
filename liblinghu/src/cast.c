@@ -79,6 +79,9 @@ int ll_cast_get(struct ll_cast_status *out)
 static bool cast_thread_start(void);
 static void cast_thread_stop(void);
 
+static void cfg_load_locked(void);
+static int cfg_save_locked(void);
+
 int ll_cast_start(void)
 {
   pthread_mutex_lock(&g_lock);
@@ -87,6 +90,9 @@ int ll_cast_start(void)
     return LL_ERR_BUSY;
   }
   g_st.state = LL_CAST_STARTING;
+  cfg_load_locked();
+  g_cfg.auto_start = true;
+  cfg_save_locked();
   g_st.device[0] = '\0';
   g_st.ip[0] = '\0';
   g_st.rtp_packets = 0;
@@ -118,6 +124,9 @@ int ll_cast_stop(void)
   g_st.recording = false;
   g_st.hdcp_authenticated = false;
   g_st.error[0] = '\0';
+  cfg_load_locked();
+  g_cfg.auto_start = false;
+  cfg_save_locked();
   pthread_mutex_unlock(&g_lock);
   return LL_OK;
 }
@@ -230,6 +239,7 @@ static void cfg_load_locked(void)
   bool b;
   if (get_json_bool(buf, "auto_bt_switch", &b)) g_cfg.auto_bt_switch = b;
   if (get_json_bool(buf, "auto_fullscreen", &b)) g_cfg.auto_fullscreen = b;
+  if (get_json_bool(buf, "auto_start", &b)) g_cfg.auto_start = b;
   get_json_str(buf, "codec", g_cfg.codec, sizeof g_cfg.codec);
   get_json_str(buf, "l1", g_cfg.l1, sizeof g_cfg.l1);
   get_json_str(buf, "l2", g_cfg.l2, sizeof g_cfg.l2);
@@ -250,11 +260,12 @@ static int cfg_save_locked(void)
   FILE *f = fopen(cfg_path(), "w");
   if (!f) return LL_ERR_IO;
   fprintf(f,
-          "{\n  \"auto_bt_switch\": %s,\n  \"auto_fullscreen\": %s,\n"
+          "{\n  \"auto_bt_switch\": %s,\n  \"auto_fullscreen\": %s,\n  \"auto_start\": %s,\n"
           "  \"codec\": \"%s\",\n  \"l1\": \"%s\",\n  \"l2\": \"%s\",\n"
           "  \"l3\": \"%s\",\n  \"l4\": \"%s\"\n}\n",
           g_cfg.auto_bt_switch ? "true" : "false",
-          g_cfg.auto_fullscreen ? "true" : "false", g_cfg.codec, g_cfg.l1,
+          g_cfg.auto_fullscreen ? "true" : "false",
+          g_cfg.auto_start ? "true" : "false", g_cfg.codec, g_cfg.l1,
           g_cfg.l2, g_cfg.l3, g_cfg.l4);
   fclose(f);
   return LL_OK;
