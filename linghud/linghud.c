@@ -59,6 +59,18 @@ static void snap_refresh(void)
   g_snap_ms = now_ms();
 }
 
+/* 传感器快照在后台线程刷新：sysfs 读（尤其 amdgpu 的 gpu_busy_percent）可能卡在内核态，
+ * 放在主循环里会让整个 linghud 停止响应（实测 SMU 卡住时 read 不返回）。 */
+static void *snap_worker(void *arg)
+{
+  (void)arg;
+  while (!g_stop) {
+    snap_refresh();
+    for (int i = 0; i < 10 && !g_stop; i++) usleep(100000);
+  }
+  return NULL;
+}
+
 /* 三风格 + manual 的 TDP/风扇配置（校准前用默认值；可用 state 文件覆盖） */
 struct profile {
   unsigned stapm, fast, slow; /* mW */
@@ -970,7 +982,6 @@ static void gpu_current_profile(char *buf, size_t n)
   buf[0] = 0;
   if (strcmp(g_mode, "system") == 0) return;
   if (strcmp(g_mode, "manual") == 0) { snprintf(buf, n, "manual"); return; }
-  if (g_snap_ms == 0) snap_refresh();
   const bool ac = g_snap.ac_online;
   const char *base = strcmp(g_style, "performance") == 0 ? "perf"
                    : (strcmp(g_style, "quiet") == 0 ? "quiet" : "battery");
@@ -1335,7 +1346,6 @@ static void gtt_usage_bytes(long long *used, long long *total)
 /* 传感器快照 → JSON（NaN → null） */
 static void sensors_json(char *buf, size_t buflen)
 {
-  if (g_snap_ms == 0) snap_refresh();
   const struct ll_sensors s = g_snap;
   char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], b7[32], b8[32];
   const long long mt = meminfo_kb("MemTotal");
@@ -2128,7 +2138,6 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   }
 
   if (strcmp(method, "state.get") == 0) {
-    if (g_snap_ms == 0) snap_refresh();
     const struct ll_sensors s = g_snap;
     int rpm = -1; ll_fan_get_rpm(&rpm);
     bool manual = false; unsigned pct = 0; ll_fan_get_manual(&manual, &pct);
@@ -2554,7 +2563,6 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "gpu.get") == 0) {
     char cur[16];
     gpu_current_profile(cur, sizeof cur);
-    if (g_snap_ms == 0) snap_refresh();
     const struct ll_sensors s = g_snap;
     char pp[256], level[32] = "", num[32];
     if (gpu_find_attr("power_dpm_force_performance_level", pp, sizeof pp) == 0)
@@ -3058,6 +3066,10 @@ int main(void)
 
   load_state();
   calib_state_load();
+  {
+    pthread_t snap_thread;
+    if (pthread_create(&snap_thread, NULL, snap_worker, NULL) == 0) pthread_detach(snap_thread);
+  }
   reclaim_record();
   g_events_fd = hw_events_open();
   if (g_events_fd < 0)
@@ -3152,7 +3164,6 @@ int main(void)
     }
 
     /* 状态快照：每秒刷新一次（state.get/sensors.get/gpu.get 读它，不再每次 200ms） */
-    if (g_snap_ms == 0 || now_ms() - g_snap_ms >= 1000) snap_refresh();
 
     /* 非 system 模式：每 5s 重新施加一次（防 DE 覆盖） */
     if (strcmp(g_mode, "system") != 0 && now_ms() - g_last_apply_ms >= 5000)
