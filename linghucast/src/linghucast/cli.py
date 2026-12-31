@@ -167,6 +167,16 @@ async def cmd_p2p_connect(args: argparse.Namespace) -> int:
         bus.disconnect()
 
 
+async def cmd_mice_selftest(args: argparse.Namespace) -> int:
+    from .mice import run_mice_selftest
+
+    ok, result = await run_mice_selftest()
+    for k, v in result.items():
+        print(f"[mice] {k}: {v}")
+    print("[mice] PASS" if ok else "[mice] FAIL")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -219,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("--pin", default=None)
     pc.add_argument("--device", default="/net/connman/iwd/0")
 
+    ms = sub.add_parser("mice-selftest", help="MICE 最小骨架自测（mDNS _display._tcp + 7250 监听）")
+    ms.add_argument("--name", default="LinghuCastTest")
+
     args = ap.parse_args(argv)
     if args.cmd == "p2p-smoke":
         return asyncio.run(cmd_p2p_smoke(args))
@@ -240,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_view(args))
     if args.cmd == "p2p-connect":
         return asyncio.run(cmd_p2p_connect(args))
+    if args.cmd == "mice-selftest":
+        return asyncio.run(cmd_mice_selftest(args))
     return 2
 
 

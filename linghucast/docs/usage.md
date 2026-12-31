@@ -17,6 +17,7 @@
 | `v4l2-play --file ts --device /dev/video10` | 解码写入 v4l2loopback | v4l2loopback |
 | `view --file ts` | GStreamer 窗口播放（监看） | Wayland/X11 会话 |
 | `hdcp-selftest` | 外部 HDCP 2.x PoC 自检（密钥不入库） | PoC 目录 + cryptography |
+| `mice-selftest` | MICE 骨架自测（mDNS `_display._tcp` + 7250 监听） | python zeroconf |
 
 ## 运行环境
 
@@ -95,4 +96,4 @@ streams:
 ## 现状（2026-12-31）
 
 - 已验证：iwd 注册 WFD Display Service + 发现；WFD RTSP M1–M7 自测；RTP 接收；H.264/HEVC 软解 + VAAPI；RTP→TS→解码整链；v4l2loopback；go2rtc MJPEG（USB4 跨机）；Wayland 窗口监看（KWin 截图确认）；HDCP 2.x PoC 自检（27/27）。
-- 未验证 / 未做：真实 Miracast 源（没有设备）；iwd `SimpleConfiguration` 真连 peer（只做了负向测试）；HDCP AKE/LC/SKE 与 WFD RTSP 会话的衔接（只适配 + 参数位）；MICE 的 mDNS + 7250 控制通道；go2rtc RTSP 出口；vkms 虚拟屏。
+- 未验证 / 未做：真实 Miracast 源（没有设备）；iwd `SimpleConfiguration` 真连 peer（只做了负向测试）；HDCP AKE/LC/SKE 与 WFD RTSP 会话的衔接（只适配 + 参数位）；MICE 的 7250 控制通道协议（mDNS 广告 + 7250 监听骨架已通过 `mice-selftest`）；go2rtc RTSP 出口；vkms 虚拟屏。

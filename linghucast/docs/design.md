@@ -99,7 +99,7 @@ linghucast/
 ### 4.5 MICE / 纯 IP（部分可用）
 
 - 调研（2026-12-31）：MS-MICE 的 **sink** 用 mDNS 注册 `_display._tcp`（SRV 端口 **7250**，TXT 含 `container_id` GUID）；source 侧（如 GNOME Network Displays 的 `nd-wfd-mice-provider.c`）browse 该服务并连 7250。数据面仍是 **source 在 TCP 7236 监听 RTSP（sink 去连）+ UDP RTP**，与普通 WFD 相同（MS-MICE 文档也提醒「receiver 要连回源端的 7236」）。
-- linghucast 现状：`connect --host <ip>` 已覆盖 IP 模式的 RTSP/RTP（LAN 或 USB4 的 169.254.20.x 都行）；**mDNS 广告 + 7250 控制通道未实现**（待做）。细节需再核对 `_display._tcp` 的 TXT 与服务行为。
+- linghucast 现状：`connect --host <ip>` 已覆盖 IP 模式的 RTSP/RTP（LAN 或 USB4 的 169.254.20.x 都行）；**mDNS 广告 + 7250 监听骨架已实现**（`mice.py`：`MiceScaffold` 注册 `_display._tcp`（port 7250 + TXT `container_id`）并监听 7250；`mice-selftest` 在主机与玲珑都 PASS：zeroconf 发现、端口一致、TXT 一致、TCP 连接到达）。**7250 上的 MS-MICE 控制协议未实现**（只接受连接并记录字节）。细节需再核对。
 - 参考：GNOME Network Displays README / `nd-wfd-mice-provider.c`；Microsoft "Miracast over Infrastructure" 规范。
 
 ## 5. 里程碑
