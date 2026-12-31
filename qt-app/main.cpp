@@ -89,6 +89,12 @@
 #include <functional>
 #include <QTimer>
 #include <QTabWidget>
+#include <QShortcut>
+#include <linux/videodev2.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QAbstractButton>
@@ -2172,6 +2178,176 @@ private:
     QBoxLayout *m_actions = nullptr;
 };
 
+// ================= v4l2 监看预览：直接读 v4l2loopback 输出端（/dev/video10） =================
+class V4l2Preview
+{
+public:
+    ~V4l2Preview() { close(); }
+
+    bool isOpen() const { return m_fd >= 0; }
+    int width() const { return m_w; }
+    int height() const { return m_h; }
+
+    bool open(const QString &dev)
+    {
+        close();
+        m_fd = ::open(dev.toUtf8().constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC, 0);
+        if (m_fd < 0) return false;
+        struct v4l2_format fmt;
+        memset(&fmt, 0, sizeof fmt);
+        fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        if (ioctl(m_fd, VIDIOC_G_FMT, &fmt) < 0) { close(); return false; }
+        m_pixfmt = fmt.fmt.pix.pixelformat;
+        if (!supported(m_pixfmt)) {
+            fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
+            fmt.fmt.pix.field = V4L2_FIELD_NONE;
+            if (ioctl(m_fd, VIDIOC_S_FMT, &fmt) == 0) m_pixfmt = fmt.fmt.pix.pixelformat;
+        }
+        m_w = (int)fmt.fmt.pix.width;
+        m_h = (int)fmt.fmt.pix.height;
+        m_stride = (int)fmt.fmt.pix.bytesperline;
+        if (m_w <= 0 || m_h <= 0 || !supported(m_pixfmt)) { close(); return false; }
+        struct v4l2_requestbuffers rb;
+        memset(&rb, 0, sizeof rb);
+        rb.count = 4;
+        rb.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        rb.memory = V4L2_MEMORY_MMAP;
+        if (ioctl(m_fd, VIDIOC_REQBUFS, &rb) < 0) { close(); return false; }
+        for (unsigned i = 0; i < rb.count && i < kMaxBufs; i++) {
+            struct v4l2_buffer b;
+            memset(&b, 0, sizeof b);
+            b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+            b.memory = V4L2_MEMORY_MMAP;
+            b.index = i;
+            if (ioctl(m_fd, VIDIOC_QUERYBUF, &b) < 0) break;
+            void *p = mmap(nullptr, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, m_fd, (off_t)b.m.offset);
+            if (p == MAP_FAILED) break;
+            m_buf[i].start = p;
+            m_buf[i].length = b.length;
+            m_nbufs++;
+            if (ioctl(m_fd, VIDIOC_QBUF, &b) < 0) break;
+        }
+        if (m_nbufs == 0) { close(); return false; }
+        enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        if (ioctl(m_fd, VIDIOC_STREAMON, &type) < 0) { close(); return false; }
+        m_streaming = true;
+        return true;
+    }
+
+    void close()
+    {
+        if (m_streaming) {
+            enum v4l2_buf_type t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+            ioctl(m_fd, VIDIOC_STREAMOFF, &t);
+            m_streaming = false;
+        }
+        for (int i = 0; i < m_nbufs; i++)
+            if (m_buf[i].start) munmap(m_buf[i].start, m_buf[i].length);
+        m_nbufs = 0;
+        if (m_fd >= 0) ::close(m_fd);
+        m_fd = -1;
+        m_w = m_h = m_stride = 0;
+        m_pixfmt = 0;
+    }
+
+    // 取一帧（不阻塞；没有帧就返回空 QImage）
+    QImage grab()
+    {
+        if (m_fd < 0) return QImage();
+        struct pollfd p = { m_fd, POLLIN, 0 };
+        if (poll(&p, 1, 0) <= 0) return QImage();
+        struct v4l2_buffer b;
+        memset(&b, 0, sizeof b);
+        b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        b.memory = V4L2_MEMORY_MMAP;
+        if (ioctl(m_fd, VIDIOC_DQBUF, &b) < 0) return QImage();
+        QImage img;
+        if (b.index < (unsigned)m_nbufs)
+            img = toImage((const unsigned char *)m_buf[b.index].start);
+        ioctl(m_fd, VIDIOC_QBUF, &b);
+        return img;
+    }
+
+private:
+    static const int kMaxBufs = 4;
+    struct Buf { void *start = nullptr; size_t length = 0; };
+    Buf m_buf[kMaxBufs];
+    int m_nbufs = 0;
+    int m_fd = -1;
+    int m_w = 0, m_h = 0, m_stride = 0;
+    unsigned int m_pixfmt = 0;
+    bool m_streaming = false;
+
+    static bool supported(unsigned int f)
+    {
+        return f == V4L2_PIX_FMT_YUYV || f == V4L2_PIX_FMT_UYVY ||
+               f == V4L2_PIX_FMT_NV12 || f == V4L2_PIX_FMT_NV21 ||
+               f == V4L2_PIX_FMT_YUV420;
+    }
+    static inline unsigned char clamp8(int v)
+    {
+        return v < 0 ? 0 : (v > 255 ? 255 : (unsigned char)v);
+    }
+    static inline void yuv2rgb(int y, int u, int v, unsigned char *dst)
+    {
+        const int c = y - 16, d = u - 128, e = v - 128;
+        dst[0] = clamp8((298 * c + 409 * e + 128) >> 8);
+        dst[1] = clamp8((298 * c - 100 * d - 208 * e + 128) >> 8);
+        dst[2] = clamp8((298 * c + 516 * d + 128) >> 8);
+    }
+    QImage toImage(const unsigned char *src)
+    {
+        QImage img(m_w, m_h, QImage::Format_RGB888);
+        if (img.isNull()) return QImage();
+        const int stride = m_stride > 0 ? m_stride : m_w;
+        if (m_pixfmt == V4L2_PIX_FMT_YUYV || m_pixfmt == V4L2_PIX_FMT_UYVY) {
+            const bool yuyv = m_pixfmt == V4L2_PIX_FMT_YUYV;
+            for (int y = 0; y < m_h; y++) {
+                const unsigned char *row = src + (size_t)y * stride;
+                unsigned char *dst = img.scanLine(y);
+                for (int x = 0; x + 1 < m_w; x += 2) {
+                    int y0, u, y1, v;
+                    if (yuyv) { y0 = row[0]; u = row[1]; y1 = row[2]; v = row[3]; }
+                    else { u = row[0]; y0 = row[1]; v = row[2]; y1 = row[3]; }
+                    row += 4;
+                    yuv2rgb(y0, u, v, dst + x * 3);
+                    yuv2rgb(y1, u, v, dst + (x + 1) * 3);
+                }
+            }
+        } else if (m_pixfmt == V4L2_PIX_FMT_NV12 || m_pixfmt == V4L2_PIX_FMT_NV21) {
+            const unsigned char *uvp = src + (size_t)stride * m_h;
+            const bool nv12 = m_pixfmt == V4L2_PIX_FMT_NV12;
+            for (int y = 0; y < m_h; y++) {
+                const unsigned char *row = src + (size_t)y * stride;
+                const unsigned char *uv = uvp + (size_t)(y / 2) * stride;
+                unsigned char *dst = img.scanLine(y);
+                for (int x = 0; x < m_w; x++) {
+                    const int yv = row[x];
+                    const int u = nv12 ? uv[(x & ~1)] : uv[(x & ~1) + 1];
+                    const int v = nv12 ? uv[(x & ~1) + 1] : uv[(x & ~1)];
+                    yuv2rgb(yv, u, v, dst + x * 3);
+                }
+            }
+        } else { // V4L2_PIX_FMT_YUV420 (I420): Y 平面 + 两个半尺寸平面
+            const unsigned char *up = src + (size_t)stride * m_h;
+            const unsigned char *vp = up + (size_t)(stride / 2) * (m_h / 2);
+            for (int y = 0; y < m_h; y++) {
+                const unsigned char *row = src + (size_t)y * stride;
+                const unsigned char *ur = up + (size_t)(y / 2) * (stride / 2);
+                const unsigned char *vr = vp + (size_t)(y / 2) * (stride / 2);
+                unsigned char *dst = img.scanLine(y);
+                for (int x = 0; x < m_w; x++) {
+                    const int yv = row[x];
+                    const int u = ur[x / 2];
+                    const int v = vr[x / 2];
+                    yuv2rgb(yv, u, v, dst + x * 3);
+                }
+            }
+        }
+        return img;
+    }
+};
+
 int main(int argc, char **argv)
 {
     // --page N：启动时直接打开第 N 个页面（0=性能管理 … 5=设置；便于截图/验证）
@@ -3039,6 +3215,8 @@ btModeStatus->setVisible(true);
         sel(castL3, c.value("l3").toString());
         sel(castL4, c.value("l4").toString());
     }
+    bool castLive = false;
+    bool castHasFrame = false;
     auto castRefresh = [&]() {
         const QJsonObject r = callDaemon(QStringLiteral("cast.get"));
         if (!r.value("ok").toBool()) return;
@@ -3066,7 +3244,14 @@ btModeStatus->setVisible(true);
         else text = state;
         castStatus->setText(text);
         const bool live = state == QStringLiteral("streaming") || state == QStringLiteral("recording");
-        castPreview->setText(live ? T("监看画面（/dev/video10）") : T("连接后显示监看画面"));
+        castLive = live;
+        if (!live) {
+            castHasFrame = false;
+            castPreview->setPixmap(QPixmap());
+            castPreview->setText(T("连接后显示监看画面"));
+        } else if (!castHasFrame) {
+            castPreview->setText(T("监看画面（/dev/video10）"));
+        }
     };
     auto *castTimer = new QTimer(vdisp);
     QObject::connect(castTimer, &QTimer::timeout, [&]() { castRefresh(); });
@@ -6795,6 +6980,44 @@ btModeStatus->setVisible(true);
         {"F9", T("静音")}, {"F10", T("音量−")}, {"F11", T("音量+")}, {"F12", T("自定义键 L1~L4")}};
     const QList<QPair<QString, QString>> customItems{
         {"L1", T("自定义按键 1")}, {"L2", T("自定义按键 2")}, {"L3", T("自定义按键 3")}, {"L4", T("自定义按键 4")}};
+    // ================= LinghuCast 监看：/dev/video10 → 输入页预览 + 全屏监看窗 =================
+    auto *castPrev = new V4l2Preview;
+    auto *fsWin = new QWidget(&win, Qt::Window | Qt::FramelessWindowHint);
+    fsWin->setWindowTitle(T("全屏监看"));
+    auto *fsLay = new QVBoxLayout(fsWin);
+    fsLay->setContentsMargins(0, 0, 0, 0);
+    auto *fsLabel = new QLabel(fsWin);
+    fsLabel->setAlignment(Qt::AlignCenter);
+    fsLabel->setText(T("等待监看画面…"));
+    fsLabel->setStyleSheet(QStringLiteral("background: #000; color: #888;"));
+    fsLay->addWidget(fsLabel);
+    auto *fsEsc = new QShortcut(QKeySequence(Qt::Key_Escape), fsWin);
+    QObject::connect(fsEsc, &QShortcut::activated, [fsWin] { fsWin->hide(); });
+    auto *castV4lTimer = new QTimer(&win);
+    QObject::connect(castV4lTimer, &QTimer::timeout, [&]() {
+        const bool need = castLive || fsWin->isVisible();
+        if (!need) {
+            if (castPrev->isOpen()) castPrev->close();
+            return;
+        }
+        if (!castPrev->isOpen()) {
+            const QString dev = qEnvironmentVariableIsSet("LINGHU_CAST_V4L2")
+                ? qEnvironmentVariable("LINGHU_CAST_V4L2") : QStringLiteral("/dev/video10");
+            if (!castPrev->open(dev)) return;
+        }
+        const QImage img = castPrev->grab();
+        if (img.isNull()) return;
+        const QPixmap pm = QPixmap::fromImage(img);
+        if (fsWin->isVisible()) {
+            fsLabel->setPixmap(pm.scaled(fsLabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        } else {
+            castPreview->setPixmap(pm.scaled(castPreview->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            castPreview->setText(QString());
+            castHasFrame = true;
+        }
+    });
+    castV4lTimer->start(100);
+
     qint64 lastEvSeq = -1;
     auto *hkTimer = new QTimer(&win);
     QObject::connect(hkTimer, &QTimer::timeout, [&] {
@@ -6812,7 +7035,11 @@ btModeStatus->setVisible(true);
             const QString kind = e.value("kind").toString();
             const QString key = e.value("key").toString();
             const QString action = e.value("action").toString();
-            if (kind == "osd_big_open") {
+            if (kind == "cast_fullscreen_enter") {
+                fsWin->showFullScreen();
+            } else if (kind == "cast_fullscreen_toggle") {
+                if (fsWin->isVisible()) fsWin->hide(); else fsWin->showFullScreen();
+            } else if (kind == "osd_big_open") {
                 bigOsd.open(T("Fn 快捷键总览"), bigItems, 4, T("按住 Meta：按 Fn 键（松开触发）；松开 Meta 取消"));
             } else if (kind == "osd_big_close") {
                 bigOsd.closeOsd();
