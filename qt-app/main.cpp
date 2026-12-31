@@ -3603,21 +3603,16 @@ vStatus->setVisible(true);
                 ? QStringLiteral("http://%1:%2/?token=%3").arg(usb4v4).arg(port).arg(tok)
                 : (!usb4v6.isEmpty() ? QStringLiteral("http://[%1%25thunderbolt0]:%2/?token=%3").arg(usb4v6).arg(port).arg(tok)
                                      : QString()));
-        if (!localUrl.isEmpty()) {
-            auto *l = mkLabel(T("本机页面：%1").arg(localUrl));
-            l->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            l->setWordWrap(true);
-            v->addWidget(l);
-        } else {
-            v->addWidget(mkLabel(T("访问令牌尚未生成（服务未启动过）"), "dim"));
-        }
+        // 只展示「对面设备」能访问的地址（USB4）；玲珑本机的 127.0.0.1 链接不展示
         if (!usb4Url.isEmpty()) {
-            auto *u = mkLabel(T("USB4 直连地址：%1").arg(usb4Url));
+            auto *u = mkLabel(T("另一台设备用这个地址访问玲珑（USB4）：") + QStringLiteral("\n") + usb4Url);
             u->setTextInteractionFlags(Qt::TextSelectableByMouse);
             u->setWordWrap(true);
             v->addWidget(u);
+        } else if (tok.isEmpty()) {
+            v->addWidget(mkLabel(T("访问令牌尚未生成（服务未启动过）"), "dim"));
         } else {
-            v->addWidget(mkLabel(T("USB4 未连接（thunderbolt0 不存在）"), "dim"));
+            v->addWidget(mkLabel(T("USB4 未连接（thunderbolt0 不存在）——连接后这里会显示另一台设备可用的地址"), "dim"));
         }
         v->addWidget(mkLabel(T("文件保存在 %1").arg(QStringLiteral("/var/lib/linghu/hostlink/files")), "dim"));
         auto *note = mkLabel(T("在另一台主机上打开上面的地址即可上传 / 下载。"), "dim");
@@ -3625,21 +3620,17 @@ vStatus->setVisible(true);
         v->addWidget(note);
         auto *row = new QHBoxLayout;
         row->addStretch(1);
+        if (!usb4Url.isEmpty()) {
+            auto *copyPeerBtn = new QPushButton(T("复制地址"));
+            copyPeerBtn->setAutoDefault(false);
+            QObject::connect(copyPeerBtn, &QPushButton::clicked, &dlg, [usb4Url]() { QGuiApplication::clipboard()->setText(usb4Url); });
+            row->addWidget(copyPeerBtn);
+        }
         if (!localUrl.isEmpty()) {
             auto *openBtn = new QPushButton(T("打开本机页面"));
             openBtn->setAutoDefault(false);
             QObject::connect(openBtn, &QPushButton::clicked, &dlg, [localUrl]() { QDesktopServices::openUrl(QUrl(localUrl)); });
-            auto *copyBtn = new QPushButton(T("复制本机链接"));
-            copyBtn->setAutoDefault(false);
-            QObject::connect(copyBtn, &QPushButton::clicked, &dlg, [localUrl]() { QGuiApplication::clipboard()->setText(localUrl); });
             row->addWidget(openBtn);
-            row->addWidget(copyBtn);
-        }
-        if (!usb4Url.isEmpty()) {
-            auto *copyPeerBtn = new QPushButton(T("复制给对端"));
-            copyPeerBtn->setAutoDefault(false);
-            QObject::connect(copyPeerBtn, &QPushButton::clicked, &dlg, [usb4Url]() { QGuiApplication::clipboard()->setText(usb4Url); });
-            row->addWidget(copyPeerBtn);
         }
         auto *closeBtn = new QPushButton(T("关闭"));
         closeBtn->setAutoDefault(false);
