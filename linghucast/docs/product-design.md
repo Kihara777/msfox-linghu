@@ -63,6 +63,19 @@
 
 ## 六、里程碑
 
+状态（2026-12-31 晚 20:40）：
+
+- **M1 骨架** —— 完成：`liblinghu` cast 模块（状态机、配置落盘）+ `linghud` `cast.*`（307c413）。
+- **M2 无线** —— 完成：P2P GO / WFD IE / 持久组 / DHCP / WPS PBC（d059630）；**真机（手机）未连上过**。
+- **M3 流** —— 完成：RTSP/RTP/录制（c393170）、GStreamer 解码输出（917d3c1）、转码录制（93437a0）；假 source 自测过（verification #18 / #20）。
+- **M4 HDCP** —— 完成：C/OpenSSL 2.x sink（74517d8），HDCP2.1 / HDCP2.0 线协议自测过（#17）。
+- **M5 前端** —— 第一版实现（输入/输出两标签 + v4l2 监看 + 全屏窗，ec3d7c8 / e59b632 / 4bbe378）；**设计师稿未出**（gpt_design 429、后确认框超时）。
+- **M6 L1~L4** —— 实现（f5a676c / 746b1d3 / 92dfd86）：蓝牙模式覆盖、自动切蓝牙（BlueZ 配对名称匹配）、自动全屏；**未真机验证**。
+
+待验证（需要玲珑真机）：手机连接 → connected / streaming / 监看 / 录制、蓝牙自动切换与 L1~L4 覆盖。
+玲珑状态：amdgpu SMU 卡死（读 amdgpu hwmon / gpu_busy_percent 不返回）→ 按狐莉同意重启 → 重启后 USB4 无载波、
+SSH 与局域网都不可达（`thunderbolt0` NO-CARRIER）——等恢复后再做真机联调。
+
 1. **M1 骨架**：`liblinghu` 的 cast 模块 + `linghud` 的 `cast.*` 方法与状态机、配置；Nix 打包沿用 linghud。
 2. **M2 无线**：接管 wlan0（停 NM/iwd、起 wpa_supplicant P2P GO，含已验过的 wpa_supplicant
    邀请补丁与 DHCP）。
