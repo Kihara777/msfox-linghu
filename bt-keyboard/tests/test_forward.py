@@ -26,10 +26,10 @@ class KeyStateTest(unittest.TestCase):
     def test_shift_letter(self):
         st = forward.KeyState()
         r = st.feed(KEY_LEFTSHIFT, 1)
-        self.assertEqual(r[0], 0x02)
+        self.assertEqual(r[1], 0x02)  # r[0] 是 Report ID
         r = st.feed(KEY_A, 1)
-        self.assertEqual(r[0], 0x02)
-        self.assertIn(0x04, r[2:3])
+        self.assertEqual(r[1], 0x02)
+        self.assertIn(0x04, r[3:4])
         st.feed(KEY_A, 0)
         r = st.feed(KEY_LEFTSHIFT, 0)
         self.assertEqual(r, hid.release_report())
@@ -39,18 +39,18 @@ class KeyStateTest(unittest.TestCase):
         st.feed(KEY_LEFTCTRL, 1)
         st.feed(KEY_RIGHTSHIFT, 1)
         r = st.feed(KEY_Z, 1)
-        self.assertEqual(r[0], 0x01 | 0x20)
-        self.assertEqual(r[2], 0x1D)  # z
-        self.assertEqual(st.feed(KEY_Z, 0)[2], 0)
+        self.assertEqual(r[1], 0x01 | 0x20)
+        self.assertEqual(r[3], 0x1D)  # z
+        self.assertEqual(st.feed(KEY_Z, 0)[3], 0)
 
     def test_rollover_six(self):
         st = forward.KeyState()
         codes = [KEY_A, KEY_B, KEY_Z, KEY_1, KEY_0, KEY_ENTER, KEY_SPACE]
         for c in codes[:6]:
             last = st.feed(c, 1)
-        self.assertEqual(len([b for b in last[2:] if b]), 6)
-        self.assertEqual(st.feed(KEY_ENTER, 1), hid.keyboard_report(0, last[2:]))  # 第 7 个不加入
-        self.assertEqual(st.feed(KEY_SPACE, 1)[2:], last[2:])
+        self.assertEqual(len([b for b in last[3:] if b]), 6)
+        self.assertEqual(st.feed(KEY_ENTER, 1), hid.keyboard_report(0, last[3:]))  # 第 7 个不加入
+        self.assertEqual(st.feed(KEY_SPACE, 1)[3:], last[3:])
 
     def test_repeat_ignored(self):
         st = forward.KeyState()
@@ -93,3 +93,42 @@ class FindKeyboardsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TouchpadStateTest(unittest.TestCase):
+    def test_move_relative(self):
+        st = forward.TouchpadState(range_x=1000, range_y=1000, screen_w=1920, screen_h=1080)
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_X, 500)
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_Y, 500)
+        st.feed(forward.EV_SYN, 0, 0)
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_X, 600)
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_Y, 450)
+        out = st.feed(forward.EV_SYN, 0, 0)
+        # 位移 192 超过 int8 的 120 上限 → 拆成两条报告
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0][0], hid.MOUSE_REPORT_ID)
+        self.assertEqual(out[0][2], 120)
+        self.assertEqual(out[0][3], (-54) & 0xFF)  # (450-500)*1080/1000 截断
+        self.assertEqual(out[1][2], 72)
+
+    def test_tap_click(self):
+        st = forward.TouchpadState()
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_X, 10)
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_Y, 10)
+        st.feed(forward.EV_KEY, forward.BTN_TOUCH, 1)
+        out = st.feed(forward.EV_KEY, forward.BTN_TOUCH, 0)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0][0], hid.MOUSE_REPORT_ID)
+        self.assertTrue(out[0][1] & 1)
+        self.assertEqual(out[1][1], 0)
+
+
+class KeyFindTouchtpadTest(unittest.TestCase):
+    def test_find_touchpads(self):
+        with tempfile.TemporaryDirectory() as td:
+            for i, name in enumerate(["PNP0C50:00 093A:0255 Touchpad", "AT Translated Set 2 keyboard", "Linghu Virtual Touchpad"]):
+                d = os.path.join(td, f"event{i}", "device")
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, "name"), "w") as f:
+                    f.write(name + "\n")
+            self.assertEqual(forward.find_touchpads(td), ["/dev/input/event0"])

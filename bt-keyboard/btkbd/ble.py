@@ -15,6 +15,7 @@ from dbus_next import BusType, Message, MessageType
 from dbus_next.aio import MessageBus
 from dbus_next.service import ServiceInterface, method
 
+from . import hid
 from .gatt import (
     ADV_PATH,
     AGENT_PATH,
@@ -333,11 +334,26 @@ class BleBackend:
         if not self._registered or self._hogp is None:
             raise BackendError("未在监听（GATT 应用未注册）")
         chars = self._hogp.chars
+        rep = bytes(report)
+        rid = rep[0] if rep else 0
+        if rid == hid.MOUSE_REPORT_ID:
+            target = chars.get("mouse_input_report")
+            if target is None or not target.notifying:
+                raise BackendError("对端尚未订阅鼠标输入报告（通知未启用）")
+            target.notify(rep)
+            return
         protocol = chars["protocol_mode"].value
         boot = bool(protocol) and protocol[0] == 0x00
-        primary = chars["boot_keyboard_input_report"] if boot else chars["input_report"]
-        fallback = chars["input_report"] if boot else chars["boot_keyboard_input_report"]
-        target = primary if primary.notifying else (fallback if fallback.notifying else None)
-        if target is None:
+        if rid == hid.KEYBOARD_REPORT_ID:
+            body = rep[1:]
+            if boot:
+                target = chars["boot_keyboard_input_report"]
+                if target.notifying:
+                    target.notify(body)
+                    return
+            target = chars["input_report"]
+            if target.notifying:
+                target.notify(rep)
+                return
             raise BackendError("对端尚未订阅输入报告（通知未启用）")
-        target.notify(report)
+        raise BackendError(f"未知的 HID 报告 ID: {rid}")

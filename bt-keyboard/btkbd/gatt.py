@@ -277,15 +277,20 @@ def build_hogp_objects(root: str = APP_ROOT) -> HogpObjects:
     input_path, _ = add_char(
         hid_svc, hid_path, "input_report", uuid16(0x2A4D), ["read", "notify"], hid.release_report(),
     )
-    add_report_reference(input_path, 0, 1)
+    add_report_reference(input_path, hid.KEYBOARD_REPORT_ID, 1)
     output_path, _ = add_char(
         hid_svc, hid_path, "output_report", uuid16(0x2A4D),
         ["read", "write", "write-without-response"], b"\x00",
     )
-    add_report_reference(output_path, 0, 2)
+    add_report_reference(output_path, hid.KEYBOARD_REPORT_ID, 2)
+    mouse_path, _ = add_char(
+        hid_svc, hid_path, "mouse_input_report", uuid16(0x2A4D), ["read", "notify"],
+        hid.release_mouse_report(),
+    )
+    add_report_reference(mouse_path, hid.MOUSE_REPORT_ID, 1)
     add_char(
         hid_svc, hid_path, "boot_keyboard_input_report", uuid16(0x2A22),
-        ["read", "notify"], hid.release_report(),
+        ["read", "notify"], hid.boot_release_report(),
     )
     add_char(
         hid_svc, hid_path, "boot_keyboard_output_report", uuid16(0x2A32),

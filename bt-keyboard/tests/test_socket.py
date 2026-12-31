@@ -127,7 +127,7 @@ class SocketProtocolTest(unittest.TestCase):
         r = self.call(id=7, method="send_report",
                       params={"modifiers": 0, "keys": ["b", "c"]})
         self.assertTrue(r["ok"], r)
-        self.assertEqual(r["result"]["report"], "0000050600000000")
+        self.assertEqual(r["result"]["report"], "010000050600000000")
 
         r = self.call(id=8, method="simulate_disconnect")
         self.assertEqual(r["result"]["state"], "listening")

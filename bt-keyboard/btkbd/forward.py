@@ -16,8 +16,16 @@ import struct
 from . import hid
 
 EV_KEY = 1
+EV_ABS = 3
 EV_SYN = 0
 EVIOCGRAB = 0x40044590  # _IOW('E', 0x90, int)
+EVIOCGABS = 0xC0184540  # _IOWR('E', 0x40 + abs, struct input_absinfo)
+ABS_X = 0
+ABS_Y = 1
+ABS_MT_POSITION_X = 53
+ABS_MT_POSITION_Y = 54
+BTN_LEFT = 272
+BTN_TOUCH = 330
 EVENT_STRUCT = struct.Struct("llHHi")  # 64-bit struct input_event（24 字节）
 
 MODIFIER_CODES = {
@@ -136,6 +144,107 @@ def find_keyboards(sysfs: str = "/sys/class/input") -> list[str]:
     return out
 
 
+class TouchpadState:
+    """触摸板 evdev 事件 → 相对鼠标报告（Report ID 2）。纯状态，可离线单测。"""
+
+    def __init__(self, range_x: int = 1024, range_y: int = 1024,
+                 screen_w: int = 1920, screen_h: int = 1080):
+        self.range_x = max(1, range_x)
+        self.range_y = max(1, range_y)
+        self.screen_w = screen_w
+        self.screen_h = screen_h
+        self.x = self.y = None
+        self.last_x = self.last_y = None
+        self.buttons = 0
+        self.touch = False
+        self.down_x = self.down_y = 0
+        self.tap_pending = False
+
+    def feed(self, typ: int, code: int, value: int) -> list[bytes]:
+        out: list[bytes] = []
+        if typ == EV_ABS:
+            if code in (ABS_X, ABS_MT_POSITION_X):
+                self.x = value
+            elif code in (ABS_Y, ABS_MT_POSITION_Y):
+                self.y = value
+            return out
+        if typ == EV_KEY:
+            if code == BTN_LEFT:
+                if value:
+                    self.buttons |= 1
+                elif self.buttons & 1:
+                    self.buttons &= ~1
+                out.append(hid.mouse_report(self.buttons, 0, 0))
+            elif code == BTN_TOUCH:
+                if value:
+                    self.touch = True
+                    self.down_x = self.x or 0
+                    self.down_y = self.y or 0
+                    self.tap_pending = True
+                else:
+                    self.touch = False
+                    if self.tap_pending:
+                        # 轻触 → 左键点一下（按下 + 抬起）
+                        out.append(hid.mouse_report(self.buttons | 1, 0, 0))
+                        out.append(hid.mouse_report(self.buttons, 0, 0))
+                    self.tap_pending = False
+            return out
+        if typ == EV_SYN and code == 0:
+            dx = dy = 0
+            if self.x is not None and self.y is not None:
+                if self.last_x is None or self.last_y is None:
+                    self.last_x, self.last_y = self.x, self.y
+                elif (self.x, self.y) != (self.last_x, self.last_y):
+                    dx = int((self.x - self.last_x) * self.screen_w / self.range_x)
+                    dy = int((self.y - self.last_y) * self.screen_h / self.range_y)
+                    self.last_x, self.last_y = self.x, self.y
+            if self.touch and (abs((self.x or 0) - self.down_x) > 8 or
+                               abs((self.y or 0) - self.down_y) > 8):
+                self.tap_pending = False
+            while dx or dy:
+                sx = max(-120, min(120, dx))
+                sy = max(-120, min(120, dy))
+                out.append(hid.mouse_report(self.buttons, sx, sy))
+                dx -= sx
+                dy -= sy
+            return out
+        return out
+
+    def reset(self):
+        self.buttons = 0
+        self.touch = False
+        self.tap_pending = False
+        self.last_x = self.last_y = None
+
+
+def find_touchpads(sysfs: str = "/sys/class/input") -> list[str]:
+    """找触摸板 evdev 设备（按 sysfs name；排除玲狐/玲珑自己的虚拟设备）。"""
+    out = []
+    for name_path in sorted(glob.glob(os.path.join(sysfs, "event*", "device", "name"))):
+        try:
+            with open(name_path, encoding="utf-8", errors="replace") as f:
+                name = f.read().strip()
+        except OSError:
+            continue
+        low = name.lower()
+        if "touchpad" in low and "linglong" not in low and "linghu" not in low:
+            ev = os.path.basename(os.path.dirname(os.path.dirname(name_path)))
+            out.append("/dev/input/" + ev)
+    return out
+
+
+def _abs_range(fd: int, code: int) -> int:
+    try:
+        buf = bytearray(24)
+        fcntl.ioctl(fd, EVIOCGABS + code, buf)
+        _v, mn, mx, _f, _fl, _r = struct.unpack("iiiiii", buf)
+        if mx > mn:
+            return mx - mn
+    except OSError:
+        pass
+    return 0
+
+
 class KeyboardForwarder:
     def __init__(self, send_report, logger=None, sysfs="/sys/class/input", dev_dir="/dev/input"):
         self.send_report = send_report  # async callable(bytes)
@@ -144,9 +253,11 @@ class KeyboardForwarder:
         self.dev_dir = dev_dir
         self.active = False
         self._fds: list[int] = []
+        self._tp_fds: set[int] = set()
         self._queue: asyncio.Queue | None = None
         self._sender_task = None
         self._state = KeyState()
+        self._tp_state: TouchpadState | None = None
 
     # ---- 调试/测试辅助 ----
     def feed_code(self, code: int, value: int):
@@ -178,6 +289,26 @@ class KeyboardForwarder:
             loop.add_reader(fd, self._on_readable, fd)
             self._fds.append(fd)
             self.log.info("转发本机键盘：%s（已 EVIOCGRAB）", dev)
+        for dev in find_touchpads(self.sysfs):
+            path = os.path.join(self.dev_dir, os.path.basename(dev))
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError as e:
+                self.log.warning("打开触摸板 %s 失败: %s", path, e)
+                continue
+            try:
+                fcntl.ioctl(fd, EVIOCGRAB, 1)
+            except OSError as e:
+                self.log.warning("抓取触摸板 %s 失败: %s", path, e)
+                os.close(fd)
+                continue
+            rx = _abs_range(fd, ABS_MT_POSITION_X) or _abs_range(fd, ABS_X) or 1024
+            ry = _abs_range(fd, ABS_MT_POSITION_Y) or _abs_range(fd, ABS_Y) or 1024
+            self._tp_state = TouchpadState(range_x=rx, range_y=ry)
+            loop.add_reader(fd, self._on_touchpad_readable, fd)
+            self._fds.append(fd)
+            self._tp_fds.add(fd)
+            self.log.info("转发本机触摸板：%s（已 EVIOCGRAB，range %dx%d）", path, rx, ry)
         if not self._fds:
             self.log.warning("没有可抓取的键盘设备，转发未启用")
             self._queue = None
@@ -200,6 +331,22 @@ class KeyboardForwarder:
             rep = self._state.feed(code, value)
             if rep is not None and self._queue is not None:
                 self._queue.put_nowait(rep)
+
+    def _on_touchpad_readable(self, fd):
+        try:
+            data = os.read(fd, EVENT_STRUCT.size * 64)
+        except BlockingIOError:
+            return
+        except OSError as e:
+            self.log.warning("读触摸板 evdev 失败: %s", e)
+            return
+        if self._tp_state is None:
+            return
+        for off in range(0, len(data) - EVENT_STRUCT.size + 1, EVENT_STRUCT.size):
+            _sec, _usec, typ, code, value = EVENT_STRUCT.unpack_from(data, off)
+            for rep in self._tp_state.feed(typ, code, value):
+                if self._queue is not None:
+                    self._queue.put_nowait(rep)
 
     async def _sender(self):
         try:
@@ -228,6 +375,7 @@ class KeyboardForwarder:
             except OSError:
                 pass
         self._fds = []
+        self._tp_fds = set()
         if self._sender_task is not None:
             self._sender_task.cancel()
             try:
@@ -237,9 +385,12 @@ class KeyboardForwarder:
             self._sender_task = None
         self._queue = None
         if self.active and release:
-            try:
-                await self.send_report(hid.release_report())
-            except Exception:
-                pass
+            for rep in (hid.release_report(), hid.release_mouse_report()):
+                try:
+                    await self.send_report(rep)
+                except Exception:
+                    pass
         self._state.reset()
+        if self._tp_state is not None:
+            self._tp_state.reset()
         self.active = False
