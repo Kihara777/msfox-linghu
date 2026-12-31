@@ -3108,7 +3108,6 @@ btModeStatus->setVisible(true);
     ol->addWidget(led2Cb);
     ol->addWidget(ledStatus);
     ol->addStretch();
-    vtabs->addTab(outPage, T("输出"));
 
     // ---- 输入（LinghuCast：Wi-Fi Display 接收端） ----
     auto *inPage = new QWidget;
@@ -3180,6 +3179,7 @@ btModeStatus->setVisible(true);
     auto *castL4 = mkCastAction(QStringLiteral("L4"));
     il->addStretch();
     vtabs->addTab(inPage, T("输入"));
+    vtabs->addTab(outPage, T("输出"));
     stack->addWidget(vdisp);
 
     QObject::connect(castOn, &QCheckBox::toggled, [&](bool on) {
