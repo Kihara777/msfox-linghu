@@ -83,6 +83,8 @@ linghucast/
     - 玲珑 nixos：`boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ]`、`boot.kernelModules = [ "v4l2loopback" ]`、`boot.extraModprobeConfig = "options v4l2loopback video_nr=10 card_label=\"LinghuCast\" exclusive_caps=1"`（私仓 nixos/system/linghucast.nix）
     - 验证：`linghucast v4l2-play --file <ts> --device /dev/video10`（GStreamer → `v4l2sink`）EOS 正常；`videotestsrc is-live` 持续写入时 ffmpeg 抓到帧（11.5 KB PNG）。
     - go2rtc 1.10：配置 `streams: linghucast: v4l2:device?video=/dev/video10&input_format=yuyv422&video_size=320x240&framerate=10`；`/api/streams` 列出该流，`/api/stream.mjpeg?src=linghucast` 返回 multipart JPEG；ffmpeg 走 RTSP(:8554) 目前报 `Output file does not contain any stream`（待查）。
+    - 跨机验证：go2rtc 监听 `0.0.0.0:1984/8554`，主机经 USB4 `http://169.254.20.3:1984/api/stream.mjpeg?src=linghucast` 拿到 multipart JPEG（producer 显示 `v4l2`、`video, recvonly, RAW`）。
+    - 安全：go2rtc 无鉴权，0.0.0.0 会随防火墙开放的接口面暴露；当前玲珑只有 thunderbolt0 是 trusted 接口，LAN 上不可达（若要做 LAN 需另配令牌/白名单）。
 
 ### 4.4 HDCP 2.x
 
