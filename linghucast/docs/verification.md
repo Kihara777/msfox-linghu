@@ -24,8 +24,11 @@
 | 17 | C 版 HDCP 2.x 线协议（假 transmitter，Python 驱动 `ll__cast_hdcp_start`） | `HDCP2.1`（pd=0）与 `HDCP2.0`（pd=1）各跑一遍 AKE/LC/SKE | 两版本都过：`H ok True`、`L ok True`、`hdcp flag True` |
 | 18 | C 版流线程（RTSP 客户端 / RTP / TS 录制）假 source 自测 | `ll__cast_stream_test_start`（测试入口，绕过 P2P）连本机假 WFD source：OPTIONS → SET_PARAMETER(wfd_trigger_method: SETUP) → SETUP → PLAY → RTP(PT=33, `lc-test.ts` 34968 B) | 消息顺序 `RTSP/1.0:1 → OPTIONS:1 → RTSP/1.0:3 → SETUP:2 → PLAY:3`；`state` 4(streaming) → 5(recording)；`rtp_packets=27`、`rtp_bytes=34968`；录制文件 34968 B、首字节 `0x47`（TS 同步字节） |
 | 19 | liblinghu 外部命令超时 | `ll__exec_capture`：`echo hi` / `sleep 100`（`LINGHU_EXEC_TIMEOUT_MS=500`）/ `sh -c 'echo ok; exit 3'` | `echo` → `hi\n`、exit 0（0.01s）；`sleep 100` 在 0.5s 返回 `-9`（`LL_ERR_TIMEOUT`）并杀掉子进程；`exit 3` 的 `exit_code=3` 原样传回 |
+| 20 | 录制编码选项（转码录制） | 假 source → `ll_cast_record_start(path, "h264"/"hevc")`：appsrc → tsdemux → decodebin → x264enc / x265enc → mpegtsmux → filesink | h264：94752 B，`ffprobe` → `codec_name=h264, 320x240, 10/1`；hevc：161868 B，`codec_name=hevc`；首字节都 `0x47`；`codec="ts"`/空仍走原样 TS 直录（34968 B） |
 
 18 顺带抓到一个真 bug：`cast_stream_main` 的 RTSP 响应解析写成了 `atoi(buf + 5)`，对 `"RTSP/1.0 200 OK"` 读到的是版本号 `1` 而不是状态码 200 —— SETUP 之后永远不发 PLAY、`streaming` 进不去。已改为取空格后的状态码；假 source 自测通过后才确认修好。
+
+20 顺带修了 GST_PLUGIN_PATH：`gst_all_1.gstreamer` 默认输出是 `bin`（没有 lib），要 `gst_all_1.gstreamer.out` 才有 `libgstcoreelements.so`（`filesink` / `typefind`）；之前 `decodebin` 不工作就是缺它。
 
 19 的来由：玲珑的 amdgpu SMU 卡住时 `ryzenadj` 子进程 99% CPU 永不返回，`ll__exec_capture` 的 `read`/`waitpid` 把 linghud 主循环一起拖死（socket 请求超时）。现在外部命令有 8 秒超时（可调），超时杀子进程返回 `LL_ERR_TIMEOUT`。
 
