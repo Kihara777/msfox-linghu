@@ -88,6 +88,7 @@
 #include <cmath>
 #include <functional>
 #include <QTimer>
+#include <QTabWidget>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QAbstractButton>
@@ -2890,42 +2891,188 @@ btModeStatus->setVisible(true);
         }
     });
 
-    // ================= 虚拟屏幕 =================
+    // ================= 虚拟屏幕：输入 / 输出 两标签 =================
     auto *vdisp = new QWidget;
     auto *vl = new QVBoxLayout(vdisp);
     vl->addWidget(mkLabel(T("虚拟屏幕"), "title"));
-    vl->addWidget(mkLabel(T("虚拟输出"), "sub"));
+    auto *vtabs = new QTabWidget(vdisp);
+    vl->addWidget(vtabs, 1);
+
+    // ---- 输出（原虚拟屏幕：虚拟输出 + Sunshine + 指示灯） ----
+    auto *outPage = new QWidget;
+    auto *ol = new QVBoxLayout(outPage);
+    ol->addWidget(mkLabel(T("虚拟输出"), "sub"));
     auto *vkmsOn = new ToggleSwitch(T("开启虚拟显示器（立即生效）"));
     auto *vStatus = mkLabel("", "dim");
     vStatus->setVisible(false);
-    vl->addWidget(vkmsOn);
-    vl->addWidget(vStatus);
+    ol->addWidget(vkmsOn);
+    ol->addWidget(vStatus);
     auto *vdispNote = mkLabel(T("Linux 下由 vkms 模块提供（/sys/class/drm/cardN-Virtual-1）。"), "dim");
     vdispNote->setWordWrap(true);
     vdispNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    vl->addWidget(vdispNote);
-    vl->addWidget(mkLabel(T("串流（Sunshine）"), "sub"));
+    ol->addWidget(vdispNote);
+    ol->addWidget(mkLabel(T("串流（Sunshine）"), "sub"));
     auto *sunshineStatus = mkLabel(T("Sunshine：检测中…"));
     sunshineStatus->setWordWrap(true);
-    vl->addWidget(sunshineStatus);
+    ol->addWidget(sunshineStatus);
     auto *sunshinePath = mkLabel("", "dim");
     sunshinePath->setWordWrap(true);
     sunshinePath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     sunshinePath->setVisible(false);
-    vl->addWidget(sunshinePath);
+    ol->addWidget(sunshinePath);
     auto *ledHdr = mkLabel(T("指示灯（只表示灯态，不代表对应功能正在使用）"), "sub");
     ledHdr->setWordWrap(true);
     ledHdr->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    vl->addWidget(ledHdr);
+    ol->addWidget(ledHdr);
     auto *led1Cb = new ToggleSwitch(T("指示灯 1（虚拟显示器指示）"));
     auto *led2Cb = new ToggleSwitch(T("指示灯 2（蓝牙键盘 / Wi-Fi Direct 指示）"));
     auto *ledStatus = mkLabel("", "dim");
     ledStatus->setVisible(false);
-    vl->addWidget(led1Cb);
-    vl->addWidget(led2Cb);
-    vl->addWidget(ledStatus);
-    vl->addStretch();
+    ol->addWidget(led1Cb);
+    ol->addWidget(led2Cb);
+    ol->addWidget(ledStatus);
+    ol->addStretch();
+    vtabs->addTab(outPage, T("输出"));
+
+    // ---- 输入（LinghuCast：Wi-Fi Display 接收端） ----
+    auto *inPage = new QWidget;
+    auto *il = new QVBoxLayout(inPage);
+    auto *castOn = new ToggleSwitch(T("开启服务"));
+    auto *castStatus = mkLabel(T("服务未开启"), "dim");
+    castStatus->setWordWrap(true);
+    il->addWidget(castOn);
+    il->addWidget(castStatus);
+    auto *castPreview = new QLabel(T("连接后显示监看画面"));
+    castPreview->setAlignment(Qt::AlignCenter);
+    castPreview->setMinimumHeight(180);
+    castPreview->setWordWrap(true);
+    castPreview->setStyleSheet(QStringLiteral("background: %1; border-radius: 8px; color: %2;").arg(Tok::qs(Tok::Bg2), Tok::qs(Tok::TextSecondary)));
+    il->addWidget(castPreview);
+    il->addWidget(mkLabel(T("视频采集"), "sub"));
+    auto *castRecord = new ToggleSwitch(T("录制"));
+    il->addWidget(castRecord);
+    auto *castCodecRow = new QHBoxLayout;
+    castCodecRow->addWidget(mkLabel(T("编码"), "dim"));
+    auto *castCodec = new QComboBox;
+    castCodec->addItem(QStringLiteral("H.264"), QStringLiteral("h264"));
+    castCodec->addItem(QStringLiteral("HEVC"), QStringLiteral("hevc"));
+    castCodecRow->addWidget(castCodec, 1);
+    il->addLayout(castCodecRow);
+    auto *castPath = mkLabel(T("保存位置：/var/lib/linghu/cast/rec-<时间>.ts"), "dim");
+    castPath->setWordWrap(true);
+    il->addWidget(castPath);
+    il->addWidget(mkLabel(T("蓝牙"), "sub"));
+    auto *castAutoBt = new ToggleSwitch(T("配对设备连接后自动切换蓝牙键盘模式"));
+    auto *castAutoFs = new ToggleSwitch(T("自动进入全屏监看"));
+    il->addWidget(castAutoBt);
+    il->addWidget(castAutoFs);
+    il->addWidget(mkLabel(T("蓝牙模式 L1~L4（优先于默认 L1~L4 自定义）"), "sub"));
+    auto mkCastAction = [&](const QString &label) -> QComboBox * {
+        auto *row = new QHBoxLayout;
+        row->addWidget(mkLabel(label, "dim"));
+        auto *cb = new QComboBox;
+        cb->addItem(T("默认（不覆盖）"), QString());
+        cb->addItem(T("录制 / 停止"), QStringLiteral("record_toggle"));
+        cb->addItem(T("连接 / 断开屏幕"), QStringLiteral("screen_toggle"));
+        cb->addItem(T("连接 / 断开蓝牙"), QStringLiteral("bt_toggle"));
+        cb->addItem(T("切换全屏监看"), QStringLiteral("fullscreen_toggle"));
+        row->addWidget(cb, 1);
+        il->addLayout(row);
+        return cb;
+    };
+    auto *castL1 = mkCastAction(QStringLiteral("L1"));
+    auto *castL2 = mkCastAction(QStringLiteral("L2"));
+    auto *castL3 = mkCastAction(QStringLiteral("L3"));
+    auto *castL4 = mkCastAction(QStringLiteral("L4"));
+    il->addStretch();
+    vtabs->addTab(inPage, T("输入"));
     stack->addWidget(vdisp);
+
+    QObject::connect(castOn, &QCheckBox::toggled, [&](bool on) {
+        const QJsonObject r = callDaemon(on ? QStringLiteral("cast.start") : QStringLiteral("cast.stop"));
+        if (!r.value("ok").toBool()) {
+            QSignalBlocker blk(castOn);
+            castOn->setChecked(!on);
+            castStatus->setText(T("错误：") + r.value("error").toString());
+        }
+    });
+    QObject::connect(castRecord, &QCheckBox::toggled, [&](bool on) {
+        const QJsonObject r = callDaemon(on ? QStringLiteral("cast.record.start") : QStringLiteral("cast.record.stop"));
+        if (!r.value("ok").toBool()) {
+            QSignalBlocker blk(castRecord);
+            castRecord->setChecked(!on);
+            castStatus->setText(T("错误：") + r.value("error").toString());
+        }
+    });
+    QObject::connect(castCodec, QOverload<int>::of(&QComboBox::currentIndexChanged), [&](int) {
+        callDaemon(QStringLiteral("cast.config.set"), {{QStringLiteral("codec"), castCodec->currentData().toString()}});
+    });
+    QObject::connect(castAutoBt, &QCheckBox::toggled, [&](bool on) {
+        callDaemon(QStringLiteral("cast.config.set"), {{QStringLiteral("auto_bt_switch"), on}});
+    });
+    QObject::connect(castAutoFs, &QCheckBox::toggled, [&](bool on) {
+        callDaemon(QStringLiteral("cast.config.set"), {{QStringLiteral("auto_fullscreen"), on}});
+    });
+    auto castWireAction = [&](QComboBox *cb, const QString &key) {
+        QObject::connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), [cb, key](int) {
+            callDaemon(QStringLiteral("cast.config.set"), {{key, cb->currentData().toString()}});
+        });
+    };
+    castWireAction(castL1, QStringLiteral("l1"));
+    castWireAction(castL2, QStringLiteral("l2"));
+    castWireAction(castL3, QStringLiteral("l3"));
+    castWireAction(castL4, QStringLiteral("l4"));
+    {
+        const QJsonObject c = callDaemon(QStringLiteral("cast.config.get")).value("result").toObject();
+        QSignalBlocker b1(castCodec), b2(castAutoBt), b3(castAutoFs);
+        QSignalBlocker b4(castL1), b5(castL2), b6(castL3), b7(castL4);
+        int ci = castCodec->findData(c.value("codec").toString());
+        castCodec->setCurrentIndex(ci >= 0 ? ci : 0);
+        castAutoBt->setChecked(c.value("auto_bt_switch").toBool());
+        castAutoFs->setChecked(c.value("auto_fullscreen").toBool());
+        auto sel = [](QComboBox *cb, const QString &v) {
+            int k = cb->findData(v);
+            cb->setCurrentIndex(k >= 0 ? k : 0);
+        };
+        sel(castL1, c.value("l1").toString());
+        sel(castL2, c.value("l2").toString());
+        sel(castL3, c.value("l3").toString());
+        sel(castL4, c.value("l4").toString());
+    }
+    auto castRefresh = [&]() {
+        const QJsonObject r = callDaemon(QStringLiteral("cast.get"));
+        if (!r.value("ok").toBool()) return;
+        const QJsonObject st = r.value("result").toObject();
+        const QString state = st.value("state").toString();
+        const QString dev = st.value("device").toString();
+        const QString ip = st.value("ip").toString();
+        const QString err = st.value("error").toString();
+        {
+            QSignalBlocker blk(castOn);
+            castOn->setChecked(!(state == QStringLiteral("stopped") || state == QStringLiteral("error") || state.isEmpty()));
+        }
+        {
+            QSignalBlocker blk(castRecord);
+            castRecord->setChecked(st.value("recording").toBool());
+        }
+        QString text;
+        if (state == QStringLiteral("stopped")) text = T("服务未开启");
+        else if (state == QStringLiteral("starting")) text = T("启动中…");
+        else if (state == QStringLiteral("waiting")) text = T("等待设备连接：在手机「画面ミラーリング」里选择 Linghu Cast");
+        else if (state == QStringLiteral("connected")) text = T("已连接：") + dev + (ip.isEmpty() ? QString() : QStringLiteral("（") + ip + QStringLiteral("）"));
+        else if (state == QStringLiteral("streaming")) text = T("正在接收：") + dev + QStringLiteral(" · ") + QString::number(st.value("rtp_packets").toInteger()) + T(" 包");
+        else if (state == QStringLiteral("recording")) text = T("录制中：") + dev + QStringLiteral(" · ") + QString::number(st.value("rtp_packets").toInteger()) + T(" 包");
+        else if (state == QStringLiteral("error")) text = T("错误：") + err;
+        else text = state;
+        castStatus->setText(text);
+        const bool live = state == QStringLiteral("streaming") || state == QStringLiteral("recording");
+        castPreview->setText(live ? T("监看画面（/dev/video10）") : T("连接后显示监看画面"));
+    };
+    auto *castTimer = new QTimer(vdisp);
+    QObject::connect(castTimer, &QTimer::timeout, [&]() { castRefresh(); });
+    castTimer->start(1000);
+    castRefresh();
+
     QObject::connect(led1Cb, &QCheckBox::toggled, [&](bool on) {
         const QJsonObject r = callDaemon("led.set", {{"index", 1}, {"on", on}});
         if (!r.value("ok").toBool()) {
