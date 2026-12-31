@@ -101,6 +101,35 @@ streams:
 ```
 `ffprobe rtsp://<host>:8554/linghucast` → `codec_name=h264, 320x240`（已验证）。
 
+## 产品形态（C：liblinghu + linghud，2026-12-31）
+
+产品路径不再起单独服务，也不依赖 Python 运行时：cast 做进 `liblinghu`
+（`src/cast.c` 状态机 / P2P / RTSP / RTP / 录制、`src/cast_video.c` GStreamer 解码输出、
+`src/cast_hdcp.c` HDCP 2.x）与 `linghud`（`cast.*` 方法，复用 `/run/linghud.sock`）。
+
+| 方法 | 说明 |
+|---|---|
+| `cast.get` | 状态（`stopped`/`starting`/`waiting`/`connected`/`streaming`/`recording`/`error`）、设备、IP、`rtp_packets`/`rtp_bytes`、`recording`、`hdcp_authenticated`、`error` |
+| `cast.start` / `cast.stop` | 开/关接收：停 NetworkManager/iwd → wpa_supplicant P2P GO（WFD IE、持久组、WPS PBC）+ 内置 DHCP → `waiting` |
+| `cast.record.start` / `cast.record.stop` | TS 落盘，默认 `/var/lib/linghu/cast/rec-<时间>.ts` |
+| `cast.config.get` / `cast.config.set` | `auto_bt_switch`、`auto_fullscreen`、`codec`、`l1..l4`；落盘 `/var/lib/linghu/cast/config.json`（`LINGHU_CAST_CONFIG` 可覆盖） |
+
+环境变量（NixOS 的 `linghud` 服务模块已设前两项）：
+
+- `LINGHU_CAST_WPA`：wpa_supplicant 路径（`linghucast/nix/wpa-supplicant-cast.nix` 打过邀请补丁的版本）
+- `LINGHU_CAST_HDCP_DIR`：HDCP 密钥目录（`hdcp_rx.pem` / `cert.bin` / `lc128.hex`，缺省 `/var/lib/linghu/cast/hdcp`，密钥不入库）
+- `LINGHU_CAST_HDCP`：`HDCP2.1`（默认）| `HDCP2.0` | `none`
+- `LINGHU_CAST_V4L2`：解码输出设备（默认 `/dev/video10`）
+
+Qt 前端「虚拟屏幕」页分 **输入** / **输出** 两标签：输入页是服务开关 → 状态 → 监看画面 →
+录制/编码/保存位置 → 蓝牙自动切换 → 蓝牙模式 L1~L4 动作；输出页是原虚拟显示器 + Sunshine + 指示灯。
+监看画面读 `/dev/video10`（YUYV / UYVY / NV12 / NV21 / I420），全屏监看窗由
+`cast_fullscreen_enter` / `cast_fullscreen_toggle` 事件控制，Esc 退出。
+
+蓝牙模式下的 L1~L4：`cast.l1..l4` 非空且 btkbd 为 connected 时走
+`record_toggle` / `screen_toggle` / `bt_toggle` / `fullscreen_toggle`，**优先于**默认的 L1~L4 自定义；
+cast 连上且对端设备在本机 BlueZ 已配对（`Name=` 匹配）时自动 `btkbd start`，`auto_fullscreen` 时推全屏事件。
+
 ## 现状（2026-12-31）
 
 - 已验证：iwd 注册 WFD Display Service + 发现；WFD RTSP M1–M7 自测；RTP 接收；H.264/HEVC 软解 + VAAPI；RTP→TS→解码整链；v4l2loopback；go2rtc MJPEG（USB4 跨机）；Wayland 窗口监看（KWin 截图确认）；HDCP 2.x PoC 自检（27/27）。

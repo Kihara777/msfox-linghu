@@ -19,6 +19,11 @@
 | 12 | MICE 骨架 | `mice-selftest`（主机 & 玲珑） | mDNS `_display._tcp`（端口一致、TXT `container_id` 一致）+ 7250 连接到达（收到 `hello mice`） |
 | 13 | P2P 连接负向 | `p2p-connect --peer-path <不存在>`（玲珑，root） | iwd 回 `org.freedesktop.DBus.Error.NotFound: No matching method found`，脚本报错 rc=1 不崩 |
 | 14 | HDCP 2.x 与 WFD 会话衔接（自测） | `hdcp2-selftest --version HDCP2.1` / `HDCP2.0`（假 source + WFD RTSP + HDCP2 线上的 AKE/LC/SKE；主机 & 玲珑） | 两个版本都 `PASS`：sink 在 GET_PARAMETER 回包里声明 `wfd_content_protection: HDCP2.1 port=<N>`（或 HDCP2.0），假 source 连该端口走 AKE_Init→AKE_Send_Cert→AKE_No_Stored_km→AKE_Send_rrx/H_prime/Pairing_Info→LC_Init→LC_Send_L_prime→SKE_Send_Eks，`h_prime_ok=True`、`l_prime_ok=True`、`hdcp_state=authenticated`，随后 SETUP/PLAY 200 |
+| 15 | C 版 `cast.*` 与配置（临时 linghud，`LINGHUD_SOCKET=/tmp/lc-linghud-test.sock`） | socket 调 `cast.get` / `cast.start` / `cast.stop` / `cast.config.get` / `cast.config.set` / `cast.record.start` | 配置可回读；`cast.start` → `starting` → **`waiting`**（玲珑上实跑） |
+| 16 | C 版 M2 无线（wpa_supplicant P2P GO） | `cast.start` 后查 `iw dev` / `ip addr` / `/run/linghucast/wpa.log` | `p2p-wlan0-0` GO `ssid DIRECT-A3`、`192.168.49.1/24`、`WPS-PBC-ACTIVE`、持久组 `P2P-GROUP-STARTED … [PERSISTENT]` |
+| 17 | C 版 HDCP 2.x 线协议（假 transmitter，Python 驱动 `ll__cast_hdcp_start`） | `HDCP2.1`（pd=0）与 `HDCP2.0`（pd=1）各跑一遍 AKE/LC/SKE | 两版本都过：`H ok True`、`L ok True`、`hdcp flag True` |
+
+（15–17 是 2026-12-31 晚 C 实现的验证；16 的 GO 起来但**对端没连上过**，见下。）
 
 ## 重跑（2026-12-31 收尾）
 
@@ -38,6 +43,9 @@ mice-selftest PASS
 
 ## 未验证 / 已知限制
 
+- **C 实现的真机联调**：玲珑上 `cast.start` 停在 `waiting`（`cast.get` device 为空），手机（vivo X Fold6）没有再点过 Linghu Cast，**connected / streaming / 录制 / 画面监看 都未真机验过**。
+- **Qt 输入页监看画面与全屏监看窗**：代码已接 `/dev/video10`，但**没有在真机上看到过画面**，`cast_fullscreen_enter` / `cast_fullscreen_toggle` 事件链路也未真机验。
+- **蓝牙自动切换与 L1~L4 覆盖**：`bt_device_paired`（BlueZ `Name=` 匹配）、`cast_tick` 自动 `btkbd start`、蓝牙模式 L1~L4 覆盖都是代码已实现，**未做自动化测试、也未真机验证**。
 - **真实 Miracast 源**（Windows「投影到此电脑」/ 安卓）——手里没有设备，**未验证**。
 - iwd `SimpleConfiguration`（PushButton/StartPin）与**真实 peer** 的连接——只做了负向测试。
 - **真机 HDCP**：vivo X Fold6（Android 17，`stagefright/1.2`）的「画面ミラーリング」GET_PARAMETER 请求体里**没有 `wfd_content_protection`**（AOSP source 会问），我们声明 HDCP2.1/HDCP2.0 后它也没回该字段、没连 HDCP 端口。sink 侧 AKE/LC/SKE 已用 `hdcp2-selftest` 走通（假 source，走线上消息），**真机 HDCP 会话未验**。
