@@ -60,6 +60,13 @@ const char *ll_cast_state_name(enum ll_cast_state s)
   return "unknown";
 }
 
+void ll__cast_mark_hdcp(bool ok)
+{
+  pthread_mutex_lock(&g_lock);
+  g_st.hdcp_authenticated = ok;
+  pthread_mutex_unlock(&g_lock);
+}
+
 int ll_cast_get(struct ll_cast_status *out)
 {
   if (!out) return LL_ERR_INVAL;
@@ -950,13 +957,17 @@ static void *cast_stream_main(void *arg)
         opt_sent = true;
       }
     } else if (strncmp(buf, "GET_PARAMETER", 13) == 0) {
+      char cp[64] = "none";
+      int hport = ll__cast_hdcp_start();
+      if (hport > 0)
+        snprintf(cp, sizeof cp, "%s port=%d", ll__cast_hdcp_version(), hport);
       char body[1024];
       snprintf(body, sizeof body,
-               "wfd_content_protection: none\r\n"
+               "wfd_content_protection: %s\r\n"
                "wfd_video_formats: 00 00 03 10 0001FFFF 1FFFFFFF 00001FFF 00 0000 0000 10 none none\r\n"
                "wfd_audio_codecs: AAC 00000007 00\r\n"
                "wfd_client_rtp_ports: RTP/AVP/UDP;unicast %d 0 mode=play\r\n",
-               rtp_port);
+               cp, rtp_port);
       char reply[2048];
       snprintf(reply, sizeof reply,
                "RTSP/1.0 200 OK\r\nCSeq: %d\r\nContent-Length: %zu\r\n"
@@ -994,6 +1005,7 @@ static void *cast_stream_main(void *arg)
     }
   }
 
+  ll__cast_hdcp_stop();
   ll__cast_video_stop();
   close(rtp_fd);
   close(fd);

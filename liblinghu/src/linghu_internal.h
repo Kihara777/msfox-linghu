@@ -14,6 +14,12 @@ int ll__exec_capture(const char *const argv[], char *out, size_t outlen, int *ex
 /* 按 hwmon 的 name 找 /sys/class/hwmon/hwmonN；0 = 找到 */
 int ll__hwmon_dir(const char *name, char *dir, size_t dirlen);
 
+/* HDCP 2.x sink（OpenSSL） */
+const char *ll__cast_hdcp_version(void);
+int ll__cast_hdcp_start(void);
+void ll__cast_hdcp_stop(void);
+void ll__cast_mark_hdcp(bool ok);
+
 /* cast 的视频解码输出（GStreamer → v4l2loopback） */
 int ll__cast_video_start(const char *device);
 void ll__cast_video_push(const unsigned char *data, size_t len);

@@ -4,6 +4,7 @@ CFLAGS  ?= -O2 -g -Wall -Wextra -std=gnu11 -fPIC
 CPPFLAGS += -Iinclude -Isrc
 GST_CFLAGS := $(shell pkg-config --cflags gstreamer-1.0 gstreamer-app-1.0 2>/dev/null)
 GST_LIBS := $(shell pkg-config --libs gstreamer-1.0 gstreamer-app-1.0 2>/dev/null)
+CRYPTO_LIBS := -lcrypto
 CPPFLAGS += $(GST_CFLAGS)
 
 SRCS := $(wildcard src/*.c)
@@ -18,7 +19,7 @@ build/%.o: src/%.c include/linghu.h src/linghu_internal.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 build/liblinghu.so: $(OBJS)
-	$(CC) -shared -Wl,--no-undefined -o $@ $(OBJS) $(GST_LIBS)
+	$(CC) -shared -Wl,--no-undefined -o $@ $(OBJS) $(GST_LIBS) $(CRYPTO_LIBS)
 
 build/llsmoke: tests/smoke.c build/liblinghu.so | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< -o $@ -Lbuild -llinghu -Wl,-rpath,'$$ORIGIN'

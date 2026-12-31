@@ -1,4 +1,4 @@
-{ stdenv, lib, pkg-config, gst_all_1, ryzenadj, networkmanager, kmod, sunshine, ... }:
+{ stdenv, lib, pkg-config, gst_all_1, openssl, ryzenadj, networkmanager, kmod, sunshine, ... }:
 let
   gstPlugins = lib.makeSearchPath "lib/gstreamer-1.0" [
     gst_all_1.gst-plugins-base
@@ -13,7 +13,7 @@ stdenv.mkDerivation {
   version = "0.2.0";
   src = ./.;
   nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ gst_all_1.gstreamer gst_all_1.gst-plugins-base ];
+  buildInputs = [ gst_all_1.gstreamer gst_all_1.gst-plugins-base openssl ];
   NIX_CFLAGS_COMPILE = "-DGST_PLUGIN_PATH=\"${gstPlugins}\"";
   buildPhase = "make clean && make all";
   installPhase = "make install PREFIX=$out";
