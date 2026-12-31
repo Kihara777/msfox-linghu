@@ -89,6 +89,17 @@ async def cmd_chain_selftest(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+async def cmd_v4l2_play(args: argparse.Namespace) -> int:
+    from .outputs import v4l2_play
+
+    r = v4l2_play(args.file, device=args.device, decoder=args.decoder, timeout=args.timeout)
+    for k, v in r.items():
+        print(f"[v4l2] {k}: {v}")
+    ok = r.get("event") == "200" or r.get("error") == "" and "EOS" in str(r.get("event"))
+    print("[v4l2] PASS" if (r.get("error") == "" and r.get("event") != "timeout") else "[v4l2] FAIL")
+    return 0 if (r.get("error") == "" and r.get("event") != "timeout") else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -109,6 +120,12 @@ def main(argv: list[str] | None = None) -> int:
     ch = sub.add_parser("chain-selftest", help="RTP 包 → RtpReceiver 落盘 → GStreamer 解码")
     ch.add_argument("--file", required=True)
 
+    v = sub.add_parser("v4l2-play", help="解码 MPEG-TS 并写入 v4l2loopback 设备")
+    v.add_argument("--file", required=True)
+    v.add_argument("--device", default="/dev/video10")
+    v.add_argument("--decoder", choices=["sw", "vaapi"], default="sw")
+    v.add_argument("--timeout", type=float, default=15.0)
+
     args = ap.parse_args(argv)
     if args.cmd == "p2p-smoke":
         return asyncio.run(cmd_p2p_smoke(args))
@@ -118,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_decode_selftest(args))
     if args.cmd == "chain-selftest":
         return asyncio.run(cmd_chain_selftest(args))
+    if args.cmd == "v4l2-play":
+        return asyncio.run(cmd_v4l2_play(args))
     return 2
 
 
