@@ -22,10 +22,8 @@ EVIOCGRAB = 0x40044590  # _IOW('E', 0x90, int)
 EVIOCGABS = 0x80184540  # _IOR('E', 0x40 + abs, struct input_absinfo) —— 0xC0... 是 IOWR，取范围会失败
 ABS_X = 0
 ABS_Y = 1
-ABS_MT_SLOT = 47
 ABS_MT_POSITION_X = 53
 ABS_MT_POSITION_Y = 54
-ABS_MT_TRACKING_ID = 57
 BTN_LEFT = 272
 BTN_TOUCH = 330
 EVENT_STRUCT = struct.Struct("llHHi")  # 64-bit struct input_event（24 字节）
@@ -147,53 +145,76 @@ def find_keyboards(sysfs: str = "/sys/class/input") -> list[str]:
 
 
 class TouchpadState:
-    """物理触摸板的 evdev 多点触控事件 → HID Touch Pad 报告（绝对坐标，5 触点）。
+    """触摸板 evdev 事件 → 相对鼠标报告（Report ID 2）。纯状态，可离线单测。"""
 
-    照「主机物理接到一块触摸板」的原样转发：slot/tracking id/绝对坐标 → Tip Switch、
-    Contact ID、X/Y、Contact Count。单指移指针、双指滚动、tap 点击都由主机的手势处理。
-    """
-
-    def __init__(self, range_x: int = 1024, range_y: int = 1024):
+    def __init__(self, range_x: int = 1024, range_y: int = 1024,
+                 screen_w: int = 1920, screen_h: int = 1080):
         self.range_x = max(1, range_x)
         self.range_y = max(1, range_y)
-        self.cur_slot = 0
-        self.slots: list[list] = [[None, 0, 0] for _ in range(hid.TOUCH_SLOTS)]  # [tracking_id|None, x, y]
-        self._last = None
-
-    def _report(self) -> bytes:
-        contacts = []
-        for i, (tid, x, y) in enumerate(self.slots):
-            tip = 1 if tid is not None else 0
-            sx = int(x * hid.TOUCH_MAX_X / self.range_x)
-            sy = int(y * hid.TOUCH_MAX_Y / self.range_y)
-            contacts.append((tip, i, sx, sy))
-        return hid.touch_report(contacts)
+        self.screen_w = screen_w
+        self.screen_h = screen_h
+        self.x = self.y = None
+        self.last_x = self.last_y = None
+        self.buttons = 0
+        self.touch = False
+        self.down_x = self.down_y = 0
+        self.tap_pending = False
 
     def feed(self, typ: int, code: int, value: int) -> list[bytes]:
+        out: list[bytes] = []
         if typ == EV_ABS:
-            if code == ABS_MT_SLOT:
-                if 0 <= value < hid.TOUCH_SLOTS:
-                    self.cur_slot = value
-            elif code == ABS_MT_TRACKING_ID:
-                slot = self.slots[self.cur_slot]
-                slot[0] = value if value >= 0 else None
-            elif code in (ABS_MT_POSITION_X, ABS_X):
-                self.slots[self.cur_slot][1] = value
-            elif code in (ABS_MT_POSITION_Y, ABS_Y):
-                self.slots[self.cur_slot][2] = value
-            return []
+            if code in (ABS_X, ABS_MT_POSITION_X):
+                self.x = value
+            elif code in (ABS_Y, ABS_MT_POSITION_Y):
+                self.y = value
+            return out
+        if typ == EV_KEY:
+            if code == BTN_LEFT:
+                if value:
+                    self.buttons |= 1
+                elif self.buttons & 1:
+                    self.buttons &= ~1
+                out.append(hid.mouse_report(self.buttons, 0, 0))
+            elif code == BTN_TOUCH:
+                if value:
+                    self.touch = True
+                    self.down_x = self.x or 0
+                    self.down_y = self.y or 0
+                    self.tap_pending = True
+                else:
+                    self.touch = False
+                    if self.tap_pending:
+                        # 轻触 → 左键点一下（按下 + 抬起）
+                        out.append(hid.mouse_report(self.buttons | 1, 0, 0))
+                        out.append(hid.mouse_report(self.buttons, 0, 0))
+                    self.tap_pending = False
+            return out
         if typ == EV_SYN and code == 0:
-            rep = self._report()
-            if rep != self._last:
-                self._last = rep
-                return [rep]
-            return []
-        return []
+            dx = dy = 0
+            if self.x is not None and self.y is not None:
+                if self.last_x is None or self.last_y is None:
+                    self.last_x, self.last_y = self.x, self.y
+                elif (self.x, self.y) != (self.last_x, self.last_y):
+                    dx = int((self.x - self.last_x) * self.screen_w / self.range_x)
+                    dy = int((self.y - self.last_y) * self.screen_h / self.range_y)
+                    self.last_x, self.last_y = self.x, self.y
+            if self.touch and (abs((self.x or 0) - self.down_x) > 8 or
+                               abs((self.y or 0) - self.down_y) > 8):
+                self.tap_pending = False
+            while dx or dy:
+                sx = max(-120, min(120, dx))
+                sy = max(-120, min(120, dy))
+                out.append(hid.mouse_report(self.buttons, sx, sy))
+                dx -= sx
+                dy -= sy
+            return out
+        return out
 
     def reset(self):
-        self.slots = [[None, 0, 0] for _ in range(hid.TOUCH_SLOTS)]
-        self._last = None
-        self.cur_slot = 0
+        self.buttons = 0
+        self.touch = False
+        self.tap_pending = False
+        self.last_x = self.last_y = None
 
 
 def find_touchpads(sysfs: str = "/sys/class/input") -> list[str]:
@@ -336,12 +357,13 @@ class KeyboardForwarder:
             for rep in self._tp_state.feed(typ, code, value):
                 if self._queue is not None:
                     self._queue.put_nowait(rep)
-                if rep[:1] == bytes([hid.TOUCH_REPORT_ID]) and len(rep) > 1:
+                if rep[:1] == bytes([hid.MOUSE_REPORT_ID]) and len(rep) == 5:
                     import time as _t
                     now = _t.time()
                     if now - getattr(self, "_dbg_t", 0) > 0.5:
                         self._dbg_t = now
-                        self.log.info("触摸板报告 %s（触点=%d）", rep.hex(), rep[1])
+                        self.log.info("鼠标报告 %s（x=%s y=%s）", rep.hex(),
+                                      self._tp_state.x, self._tp_state.y)
 
     async def _sender(self):
         try:
@@ -380,7 +402,7 @@ class KeyboardForwarder:
             self._sender_task = None
         self._queue = None
         if self.active and release:
-            for rep in (hid.release_report(), hid.touch_release_report()):
+            for rep in (hid.release_report(), hid.release_mouse_report()):
                 try:
                     await self.send_report(rep)
                 except Exception:

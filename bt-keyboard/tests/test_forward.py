@@ -96,40 +96,31 @@ if __name__ == "__main__":
 
 
 class TouchpadStateTest(unittest.TestCase):
-    def test_single_finger(self):
-        st = forward.TouchpadState(range_x=1000, range_y=1000)
-        st.feed(forward.EV_ABS, forward.ABS_MT_TRACKING_ID, 7)
+    def test_move_relative(self):
+        st = forward.TouchpadState(range_x=1000, range_y=1000, screen_w=1920, screen_h=1080)
         st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_X, 500)
-        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_Y, 250)
-        out = st.feed(forward.EV_SYN, 0, 0)
-        self.assertEqual(len(out), 1)
-        r = out[0]
-        self.assertEqual(r[0], hid.TOUCH_REPORT_ID)
-        self.assertEqual(r[1], 1)  # contact count
-        self.assertEqual(r[2], 1)  # slot0: tip=1 | cid 0
-        x = int.from_bytes(r[3:5], "little")
-        y = int.from_bytes(r[5:7], "little")
-        self.assertEqual(x, int(500 * hid.TOUCH_MAX_X / 1000))
-        self.assertEqual(y, int(250 * hid.TOUCH_MAX_Y / 1000))
-
-    def test_two_slots_and_release(self):
-        st = forward.TouchpadState()
-        st.feed(forward.EV_ABS, forward.ABS_MT_TRACKING_ID, 1)
-        st.feed(forward.EV_ABS, forward.ABS_MT_SLOT, 1)
-        st.feed(forward.EV_ABS, forward.ABS_MT_TRACKING_ID, 2)
-        r = st.feed(forward.EV_SYN, 0, 0)[0]
-        self.assertEqual(r[1], 2)
-        self.assertEqual(r[2 + 5], 1 | (1 << 1))  # slot1: tip=1 cid=1
-        st.feed(forward.EV_ABS, forward.ABS_MT_TRACKING_ID, -1)  # 抬起 slot1
-        r = st.feed(forward.EV_SYN, 0, 0)[0]
-        self.assertEqual(r[1], 1)
-        self.assertEqual(r[2 + 5], (1 << 1))
-
-    def test_no_change_no_report(self):
-        st = forward.TouchpadState()
-        st.feed(forward.EV_ABS, forward.ABS_MT_TRACKING_ID, 1)
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_Y, 500)
         st.feed(forward.EV_SYN, 0, 0)
-        self.assertEqual(st.feed(forward.EV_SYN, 0, 0), [])
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_X, 600)
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_Y, 450)
+        out = st.feed(forward.EV_SYN, 0, 0)
+        # 位移 192 超过 int8 的 120 上限 → 拆成两条报告
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0][0], hid.MOUSE_REPORT_ID)
+        self.assertEqual(out[0][2], 120)
+        self.assertEqual(out[0][3], (-54) & 0xFF)  # (450-500)*1080/1000 截断
+        self.assertEqual(out[1][2], 72)
+
+    def test_tap_click(self):
+        st = forward.TouchpadState()
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_X, 10)
+        st.feed(forward.EV_ABS, forward.ABS_MT_POSITION_Y, 10)
+        st.feed(forward.EV_KEY, forward.BTN_TOUCH, 1)
+        out = st.feed(forward.EV_KEY, forward.BTN_TOUCH, 0)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0][0], hid.MOUSE_REPORT_ID)
+        self.assertTrue(out[0][1] & 1)
+        self.assertEqual(out[1][1], 0)
 
 
 class KeyFindTouchtpadTest(unittest.TestCase):

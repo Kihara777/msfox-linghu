@@ -9,16 +9,11 @@
 from __future__ import annotations
 
 # 标准桌面键盘（Windows/Linux 通用）描述符，含 8 位 LED 输出报告。
-# 报告 ID：1 = 键盘（8 字节 payload），2 = 触摸板（Digitizer/Touch Pad，绝对多点触控）。
+# 报告 ID：1 = 键盘（8 字节 payload），2 = 鼠标/触摸板（buttons + X + Y + wheel）。
 KEYBOARD_REPORT_ID = 1
-TOUCH_REPORT_ID = 2
-TOUCH_SLOTS = 3
-TOUCH_MAX_X = 32767
-TOUCH_MAX_Y = 32767
+MOUSE_REPORT_ID = 2
 
-# 标准桌面键盘（Report ID 1，含 8 位 LED 输出报告）+ Touch Pad（Report ID 2，Digitizer 页 0x0D / usage 0x05）。
-# 触摸板照物理触摸板的原始表达：Contact Count + 5 个 Finger（Tip Switch、Contact ID、X/Y 绝对坐标）。
-# 单指移动指针、双指滚动、tap 点击都交给主机（Android）的触摸板手势，我们不自己做差分/点击判定。
+# 标准桌面键盘（Report ID 1，含 8 位 LED 输出报告）+ 三键相对鼠标（Report ID 2）。
 REPORT_DESCRIPTOR = bytes.fromhex(
     # Keyboard (Report ID 1)
     "05010906A1018501"
@@ -28,16 +23,19 @@ REPORT_DESCRIPTOR = bytes.fromhex(
     "950175039101"
     "95067508150025650507190029658100"
     "C0"
-    # Touch Pad / Digitizer (Report ID 2): Contact Count + 5 × Finger{tip+contact id, X16, Y16}
-    "050D0905A1018502"
-    "095415002505750895018102"
-    + "050D0922A10209421500250175019501810209511500257F75079501810205010930093116000026FF7F751095028102C0" * 3
-    + "C0"
+    # Mouse / touchpad (Report ID 2): 3 buttons, X, Y (relative int8), wheel
+    "05010902A1018502"
+    "0901A100"
+    "05091901290315002501950375018102"
+    "950175058103"
+    "0501093009311581257F750895028106"
+    "09381581257F750895018106"
+    "C0C0"
 )
 
 REPORT_LEN = 8            # 键盘报告 payload（不含 Report ID）
 KEYBOARD_REPORT_LEN = 9   # Report ID + 8
-TOUCH_REPORT_LEN = 17     # Report ID + count + 3 × (tip/id + X16 + Y16)，<= 20 以免超过 ATT MTU 23
+MOUSE_REPORT_LEN = 5      # Report ID + buttons + X + Y + wheel
 OUTPUT_REPORT_LEN = 1
 
 MODIFIERS = {
@@ -193,23 +191,13 @@ def boot_release_report() -> bytes:
     return bytes(REPORT_LEN)
 
 
-def touch_report(slots=()) -> bytes:
-    """触摸板报告：Report ID 2 + Contact Count + 5 个 slot（tip/contact id + X16 + Y16 小端）。"""
-    full = list(slots)[:TOUCH_SLOTS]
-    out = bytearray([TOUCH_REPORT_ID])
-    out.append(sum(1 for x in full if x[0]))
-    for i in range(TOUCH_SLOTS):
-        if i < len(full):
-            tip, cid, x, y = full[i]
-        else:
-            tip, cid, x, y = 0, i, 0, 0
-        out.append((1 if tip else 0) | ((int(cid) & 0x7F) << 1))
-        x = max(0, min(TOUCH_MAX_X, int(x)))
-        y = max(0, min(TOUCH_MAX_Y, int(y)))
-        out += x.to_bytes(2, "little")
-        out += y.to_bytes(2, "little")
-    return bytes(out)
+def mouse_report(buttons: int = 0, dx: int = 0, dy: int = 0, wheel: int = 0) -> bytes:
+    """相对鼠标报告（5 字节）：Report ID 2 + buttons + 有符号 8 位 X/Y/wheel。"""
+    def clamp(v):
+        return max(-127, min(127, int(v)))
+    return bytes([MOUSE_REPORT_ID, buttons & 0x07,
+                  clamp(dx) & 0xFF, clamp(dy) & 0xFF, clamp(wheel) & 0xFF])
 
 
-def touch_release_report() -> bytes:
-    return touch_report([])
+def release_mouse_report() -> bytes:
+    return bytes([MOUSE_REPORT_ID, 0, 0, 0, 0])

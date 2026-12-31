@@ -336,10 +336,10 @@ class BleBackend:
         chars = self._hogp.chars
         rep = bytes(report)
         rid = rep[0] if rep else 0
-        if rid == hid.TOUCH_REPORT_ID:
-            target = chars.get("touch_input_report")
+        if rid == hid.MOUSE_REPORT_ID:
+            target = chars.get("mouse_input_report")
             if target is None or not target.notifying:
-                raise BackendError("对端尚未订阅触摸板输入报告（通知未启用）")
+                raise BackendError("对端尚未订阅鼠标输入报告（通知未启用）")
             target.notify(rep)
             return
         protocol = chars["protocol_mode"].value

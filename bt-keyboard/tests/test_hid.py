@@ -45,14 +45,9 @@ class HidTest(unittest.TestCase):
         self.assertEqual(hid.release_report(), bytes([1]) + bytes(8))
         self.assertEqual(hid.boot_keyboard_report(0x02, [0x04]),
                          bytes([0x02, 0x00, 0x04, 0, 0, 0, 0, 0]))
-        r = hid.touch_report([(1, 0, 100, 200)])
-        self.assertEqual(len(r), 17)  # id + count + 3×5（≤ ATT MTU 默认 20）
-        self.assertEqual(r[0], 2)
-        self.assertEqual(r[1], 1)
-        self.assertEqual(r[2], 1)          # tip=1 | cid 0
-        self.assertEqual(r[3:5], b"\x64\x00")
-        self.assertEqual(r[5:7], b"\xc8\x00")
-        self.assertEqual(hid.touch_release_report()[1], 0)
+        m = hid.mouse_report(1, 10, -5, 0)
+        self.assertEqual(m, bytes([2, 1, 10, 0xFB, 0]))
+        self.assertEqual(hid.release_mouse_report(), bytes([2, 0, 0, 0, 0]))
 
 
 if __name__ == "__main__":
