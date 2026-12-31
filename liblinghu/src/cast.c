@@ -846,6 +846,7 @@ static void cast_rtp_recv(int fd)
     fwrite(pkt + 12, 1, pay, g_rec_fp);
     g_rec_bytes += pay;
   }
+  ll__cast_video_push(pkt + 12, pay);
 }
 
 static void *cast_stream_main(void *arg)
@@ -926,6 +927,8 @@ static void *cast_stream_main(void *arg)
         cast_send_all(fd, play, strlen(play));
       } else if (code == 200 && cseq == play_cseq && play_cseq >= 0) {
         playing = true;
+        const char *vdev = getenv("LINGHU_CAST_V4L2");
+        ll__cast_video_start(vdev && *vdev ? vdev : "/dev/video10");
         cast_state_set(LL_CAST_STREAMING);
       }
       continue;
@@ -991,6 +994,7 @@ static void *cast_stream_main(void *arg)
     }
   }
 
+  ll__cast_video_stop();
   close(rtp_fd);
   close(fd);
   g_stream_run = 0;
