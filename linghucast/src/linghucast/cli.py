@@ -100,6 +100,15 @@ async def cmd_v4l2_play(args: argparse.Namespace) -> int:
     return 0 if (r.get("error") == "" and r.get("event") != "timeout") else 1
 
 
+async def cmd_hdcp_selftest(args: argparse.Namespace) -> int:
+    from .hdcp import selftest
+
+    ok, last = selftest(args.poc)
+    print(f"[hdcp] {last}")
+    print("[hdcp] PASS" if ok else "[hdcp] FAIL")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -126,6 +135,9 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--decoder", choices=["sw", "vaapi"], default="sw")
     v.add_argument("--timeout", type=float, default=15.0)
 
+    h = sub.add_parser("hdcp-selftest", help="外部 HDCP 2.x PoC 的自检（密钥不入库）")
+    h.add_argument("--poc", default=None, help="指向 HDCP PoC 的 poc/ 目录")
+
     args = ap.parse_args(argv)
     if args.cmd == "p2p-smoke":
         return asyncio.run(cmd_p2p_smoke(args))
@@ -137,6 +149,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_chain_selftest(args))
     if args.cmd == "v4l2-play":
         return asyncio.run(cmd_v4l2_play(args))
+    if args.cmd == "hdcp-selftest":
+        return asyncio.run(cmd_hdcp_selftest(args))
     return 2
 
 

@@ -44,7 +44,14 @@ def params_text(params: dict[str, str]) -> str:
 class WfdSink:
     """一个 WFD sink 会话（RTSP 层，不做解码）。"""
 
-    def __init__(self, host: str, port: int = 7236, *, local_rtp_port: int = 7236):
+    def __init__(
+        self,
+        host: str,
+        port: int = 7236,
+        *,
+        local_rtp_port: int = 7236,
+        content_protection: str = "none",
+    ):
         self.host = host
         self.port = port
         self.local_rtp_port = local_rtp_port
@@ -53,7 +60,9 @@ class WfdSink:
         self.presentation_url = ""
         self.session_id = ""
         self.server_port: int | None = None
+        self.content_protection = content_protection
         self.sink_params = dict(DEFAULT_SINK_PARAMS)
+        self.sink_params["wfd_content_protection"] = content_protection
         self.trace: list[str] = []
 
     async def connect(self, timeout: float = 10.0) -> None:
@@ -84,6 +93,10 @@ class WfdSink:
             url = params.get("wfd_presentation_URL", "")
             if url:
                 self.presentation_url = url.split()[0]
+            cp = params.get("wfd_content_protection", "")
+            if cp:
+                self.content_protection = cp
+                self.sink_params["wfd_content_protection"] = cp
             trigger = params.get("wfd_trigger_method", "")
             if trigger:
                 self.trace.append(f"   trigger={trigger}")
