@@ -2,6 +2,9 @@
 // 玲狐 (Linghu) — Qt 前端（linghud 客户端；界面布局参考官方 WPF 玲珑管家）。
 // 数据与控制全部经 linghud（unix socket / JSON lines），不直接碰硬件。
 #include <QApplication>
+#include <QThreadPool>
+#include <QRunnable>
+#include <atomic>
 #include "tokens.h"
 #include <QDialog>
 #include <QFormLayout>
@@ -6073,8 +6076,8 @@ vStatus->setVisible(true);
         g->setExclusive(true);
     };
 
-    auto refresh = [&] {
-        QJsonObject r = callDaemon("state.get");
+    auto applyRefresh = [&](const QJsonObject &d) {
+        const QJsonObject r = d.value("state.get").toObject();
         const bool online = r.value("ok").toBool();
         const QJsonObject res = r.value("result").toObject();
         const QJsonObject s = res.value("sensors").toObject();
@@ -6111,7 +6114,7 @@ vStatus->setVisible(true);
         else
             tdpLabel->setText(T("TDP  不可用"));
         {
-            QJsonObject pr = callDaemon("profiles.get");
+            const QJsonObject pr = d.value("profiles.get").toObject();
             const QJsonObject prr = pr.value("result").toObject();
             auto fmt = [](const QString &name, const QString &src, const QJsonArray &a) -> QString {
                 if (a.size() < 5) return name + QStringLiteral("：—");
@@ -6130,7 +6133,7 @@ vStatus->setVisible(true);
                 : T("无法读取智能模式 profile：") + pr.value("error").toString());
         }
         {
-            QJsonObject cr = callDaemon("calibrate.status");
+            const QJsonObject cr = d.value("calibrate.status").toObject();
             if (cr.value("ok").toBool()) {
                 const QJsonObject crr = cr.value("result").toObject();
                 const bool running = crr.value("running").toBool();
@@ -6184,7 +6187,7 @@ vStatus->setVisible(true);
             }
         }
         {
-            QJsonObject gr = callDaemon("gpu.get");
+            const QJsonObject gr = d.value("gpu.get").toObject();
             if (gr.value("ok").toBool()) {
                 const QJsonObject grr = gr.value("result").toObject();
                 const QJsonArray profs = grr.value("profiles").toArray();
@@ -6273,7 +6276,7 @@ vStatus->setVisible(true);
         }
         if (!online) return;
 
-        QJsonObject hr = callDaemon("hotspot.get");
+        const QJsonObject hr = d.value("hotspot.get").toObject();
         const bool hActive = hr.value("result").toObject().value("active").toBool();
         wifiCurrent->setText(hr.value("ok").toBool()
             ? (hActive ? T("当前状态：热点已开启") : T("当前状态：热点未开启"))
@@ -6282,12 +6285,12 @@ vStatus->setVisible(true);
             QSignalBlocker blk(wifiOn);
             wifiOn->setChecked(hActive);
         }
-        QJsonObject vr = callDaemon("vdisplay.get");
+        const QJsonObject vr = d.value("vdisplay.get").toObject();
         if (vr.value("ok").toBool()) {
             QSignalBlocker blk(vkmsOn);
             vkmsOn->setChecked(vr.value("result").toObject().value("active").toBool());
         }
-        QJsonObject sr = callDaemon("sunshine.get");
+        const QJsonObject sr = d.value("sunshine.get").toObject();
         if (sr.value("ok").toBool()) {
             const QJsonObject srr = sr.value("result").toObject();
             const bool sInst = srr.value("installed").toBool();
@@ -6326,7 +6329,7 @@ vStatus->setVisible(true);
                 .arg(hkLast.value("msg").toString()).arg(hkLast.value("ok").toBool() ? T("成功") : T("失败")));
         fnState[0]->setText(hkLast.value("action").toString() == "window_toggle" ? T("已触发") : "—");
         fnState[1]->setText(hr.value("ok").toBool() ? (hr.value("result").toObject().value("active").toBool() ? T("已开启") : T("关闭")) : "—");
-        QJsonObject br = callDaemon("btkeyboard.get");
+        const QJsonObject br = d.value("btkeyboard.get").toObject();
         QString btState = "—";
         if (br.value("ok").toBool()) {
             const QString st = br.value("result").toObject().value("state").toString();
@@ -6346,7 +6349,7 @@ btModeStatus->setVisible(true);
         fnState[4]->setText(mode == "smart" && style == "quiet" ? T("当前") : "—");
         fnState[5]->setText(mode == "smart" && style == "performance" ? T("当前") : "—");
         fnState[6]->setText(mode == "manual" ? T("当前") : "—");
-        QJsonObject tpr = callDaemon("touchpad.get");
+        const QJsonObject tpr = d.value("touchpad.get").toObject();
         if (tpr.value("ok").toBool()) {
             const bool en = tpr.value("result").toObject().value("enabled").toBool();
             fnState[7]->setText(en ? T("已启用") : T("已禁用"));
@@ -6354,6 +6357,22 @@ btModeStatus->setVisible(true);
             touchpadCb->setChecked(en);
         } else fnState[7]->setText("—");
     };
+
+    std::atomic_bool refreshBusy{false};
+    auto refresh = [&] {
+        if (refreshBusy.exchange(true)) return;  /* 上一轮还没回来就跳过 */
+        QThreadPool::globalInstance()->start(QRunnable::create([&]() {
+            QJsonObject d;
+            const char *ms[] = {"state.get", "profiles.get", "calibrate.status", "gpu.get",
+                                "hotspot.get", "vdisplay.get", "sunshine.get", "btkeyboard.get", "touchpad.get"};
+            for (const char *m : ms) d.insert(QString::fromLatin1(m), callDaemon(QString::fromLatin1(m)));
+            QMetaObject::invokeMethod(&win, [&, d]() {
+                refreshBusy.store(false);
+                applyRefresh(d);
+            }, Qt::QueuedConnection);
+        }));
+    };
+
 
     auto switchMode = [&](const QString &mode) {
         auto r = callDaemon("mode.set", {{"mode", mode}});
