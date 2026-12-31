@@ -2,7 +2,19 @@
 
 玲珑的 **Miracast / Wi-Fi Display 接收端（sink）**：让 Windows 的「投影到此电脑」、安卓的「无线投屏」投到玲珑，画面能在玲珑里监看、录制，并能经 v4l2loopback 转给局域网设备（wireless display → LAN webcam）。
 
-> 状态：**开题**（2026-12-31）。设计见 [docs/design.md](docs/design.md)。尚无实现。
+> 状态：**阶段 0 已通过**（2026-12-31）：iwd `RegisterDisplayService(Sink)` + `RequestDiscovery` 通过（常驻 D-Bus 客户端）。
+> 附近没有 WFD 源，`GetPeers` 返回 0。设计见 [docs/design.md](docs/design.md)。
+
+## 快速开始（开发态）
+
+```sh
+# 玲珑上：临时环境（nixpkgs 的 python3 + dbus-next）
+export PYTHONPATH=<repo>/linghucast/src
+nix shell --impure --expr 'let p = import (builtins.getFlake "nixpkgs") {}; in p.python3.withPackages (ps: [ ps.dbus-next ])' \
+  -c python3 -m linghucast p2p-smoke --duration 8
+```
+
+输出：`connected to system bus` → `registered WFD Display Service (Sink=true…)` → `discovery requested` → `done; N peer(s) seen`。需要 root（system bus 的 `net.connman.iwd`）。
 
 ## 与 miraclecast 的差别
 

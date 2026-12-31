@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linghucast"
+version = "0.1.0"
+description = "Miracast / Wi-Fi Display sink for Linglong (iwd / NetworkManager P2P)"
+requires-python = ">=3.10"
+dependencies = ["dbus-next"]
+
+[project.scripts]
+linghucast = "linghucast.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
