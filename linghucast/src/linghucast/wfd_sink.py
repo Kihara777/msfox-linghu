@@ -63,6 +63,9 @@ class WfdSink:
         self.content_protection = content_protection
         self.sink_params = dict(DEFAULT_SINK_PARAMS)
         self.sink_params["wfd_content_protection"] = content_protection
+        self.sink_params["wfd_client_rtp_ports"] = (
+            f"RTP/AVP/UDP;unicast {local_rtp_port} 0 mode=play"
+        )
         self.trace: list[str] = []
 
     async def connect(self, timeout: float = 10.0) -> None:
