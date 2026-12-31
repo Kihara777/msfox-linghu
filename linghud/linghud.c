@@ -1383,7 +1383,7 @@ static void reply(char *out, size_t outlen, long id, bool ok, const char *payloa
 }
 
 /* ---------- OSD 事件队列（Qt 轮询 events.get 消费）+ press/release 状态机 ---------- */
-struct ev_rec { long long seq; char kind[16]; char key[8]; char action[24]; bool ok; char msg[128]; long long at_ms; };
+struct ev_rec { long long seq; char kind[32]; char key[8]; char action[24]; bool ok; char msg[128]; long long at_ms; };
 static struct ev_rec g_evq[24];
 static int g_evq_head = 0, g_evq_n = 0;
 static long long g_ev_seq = 0;
