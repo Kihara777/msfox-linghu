@@ -125,19 +125,27 @@ int ll_cast_stop(void)
 static FILE *g_rec_fp;
 static char g_rec_path[256];
 static unsigned long long g_rec_bytes;
+static bool g_rec_gst;
 
 int ll_cast_record_start(const char *path, const char *codec)
 {
-  (void)codec; /* TS 流里的编码由对端决定（H.264/HEVC），这里不重编码 */
   if (!g_stream_run) return LL_ERR_INVAL;
   pthread_mutex_lock(&g_lock);
-  if (g_rec_fp) { pthread_mutex_unlock(&g_lock); return LL_ERR_BUSY; }
+  if (g_rec_fp || g_rec_gst) { pthread_mutex_unlock(&g_lock); return LL_ERR_BUSY; }
   char def[128];
   snprintf(def, sizeof def, "/var/lib/linghu/cast/rec-%ld.ts", (long)time(NULL));
   const char *p = (path && *path) ? path : def;
-  FILE *f = fopen(p, "wb");
-  if (!f) { pthread_mutex_unlock(&g_lock); return LL_ERR_IO; }
-  g_rec_fp = f;
+  /* codec 非空（h264/hevc）→ GStreamer 转码录制；空 → 原样 TS 直录（不重编码） */
+  const bool transcode = codec && codec[0] && strcmp(codec, "ts") != 0;
+  if (transcode) {
+    int rc = ll__cast_record_open(p, codec);
+    if (rc != LL_OK) { pthread_mutex_unlock(&g_lock); return rc; }
+    g_rec_gst = true;
+  } else {
+    FILE *f = fopen(p, "wb");
+    if (!f) { pthread_mutex_unlock(&g_lock); return LL_ERR_IO; }
+    g_rec_fp = f;
+  }
   g_rec_bytes = 0;
   snprintf(g_rec_path, sizeof g_rec_path, "%s", p);
   g_st.recording = true;
@@ -153,11 +161,14 @@ int ll_cast_record_stop(char *path, size_t n, unsigned long long *bytes)
     fclose(g_rec_fp);
     g_rec_fp = NULL;
   }
+  bool was_gst = g_rec_gst;
+  g_rec_gst = false;
   g_st.recording = false;
   if (g_st.state == LL_CAST_RECORDING) g_st.state = LL_CAST_STREAMING;
   if (path && n) snprintf(path, n, "%s", g_rec_path);
   if (bytes) *bytes = g_rec_bytes;
   pthread_mutex_unlock(&g_lock);
+  if (was_gst) ll__cast_record_close();
   return LL_OK;
 }
 
@@ -261,7 +272,7 @@ int ll_cast_config_get(struct ll_cast_config *out)
 
 static bool cast_codec_valid(const char *c)
 {
-  return !c[0] || strcmp(c, "h264") == 0 || strcmp(c, "hevc") == 0;
+  return !c[0] || strcmp(c, "h264") == 0 || strcmp(c, "hevc") == 0 || strcmp(c, "ts") == 0;
 }
 
 static bool cast_action_valid(const char *a)
@@ -873,6 +884,9 @@ static void cast_rtp_recv(int fd)
   if (g_rec_fp) {
     fwrite(pkt + 12, 1, pay, g_rec_fp);
     g_rec_bytes += pay;
+  } else if (g_rec_gst) {
+    ll__cast_record_push(pkt + 12, pay);
+    g_rec_bytes += pay;
   }
   ll__cast_video_push(pkt + 12, pay);
 }
@@ -1028,6 +1042,7 @@ static void *cast_stream_main(void *arg)
     }
   }
 
+  if (g_rec_fp || g_rec_gst) ll_cast_record_stop(NULL, 0, NULL);
   ll__cast_hdcp_stop();
   ll__cast_video_stop();
   close(rtp_fd);

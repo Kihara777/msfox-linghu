@@ -1,6 +1,7 @@
 { stdenv, lib, pkg-config, gst_all_1, openssl, ryzenadj, networkmanager, kmod, sunshine, ... }:
 let
   gstPlugins = lib.makeSearchPath "lib/gstreamer-1.0" [
+    gst_all_1.gstreamer.out
     gst_all_1.gst-plugins-base
     gst_all_1.gst-plugins-good
     gst_all_1.gst-plugins-bad
