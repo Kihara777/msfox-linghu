@@ -29,6 +29,7 @@ enum ll_status {
   LL_ERR_NOMEM = -6,
   LL_ERR_INTERNAL = -7,
   LL_ERR_BUSY = -8,
+  LL_ERR_TIMEOUT = -9,
 };
 
 const char *ll_version(void);

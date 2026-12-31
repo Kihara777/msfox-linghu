@@ -5,7 +5,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "linghu.h"
@@ -25,6 +28,7 @@ const char *ll_strerror(int status)
   case LL_ERR_NOMEM: return "out of memory";
   case LL_ERR_INTERNAL: return "internal error";
   case LL_ERR_BUSY: return "resource busy";
+  case LL_ERR_TIMEOUT: return "timed out";
   default: return "unknown error";
   }
 }
@@ -108,18 +112,44 @@ int ll__exec_capture(const char *const argv[], char *out, size_t outlen, int *ex
     _exit(127);
   }
   close(pipefd[1]);
+  /* 外部命令可能卡住（实测 amdgpu SMU 不响应时 ryzenadj 永不返回）——带超时，超时杀子进程。
+   * 默认 8 秒，LINGHU_EXEC_TIMEOUT_MS 可覆盖。 */
+  int timeout_ms = 8000;
+  const char *tv = getenv("LINGHU_EXEC_TIMEOUT_MS");
+  if (tv && atoi(tv) > 0) timeout_ms = atoi(tv);
+  struct timespec t0;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  long long start_ms = (long long)t0.tv_sec * 1000 + t0.tv_nsec / 1000000;
   size_t used = 0;
-  if (out && outlen > 0) {
-    ssize_t r;
-    while ((r = read(pipefd[0], out + used, outlen - 1 - used)) > 0) {
-      used += (size_t)r;
-      if (used + 1 >= outlen) break;
+  bool timed_out = false;
+  struct pollfd pf = { .fd = pipefd[0], .events = POLLIN };
+  for (;;) {
+    struct timespec tsn;
+    clock_gettime(CLOCK_MONOTONIC, &tsn);
+    long long now_ms = (long long)tsn.tv_sec * 1000 + tsn.tv_nsec / 1000000;
+    int rem = (int)(timeout_ms - (now_ms - start_ms));
+    if (rem < 0) rem = 0;
+    int pr = poll(&pf, 1, rem);
+    if (pr < 0) { if (errno == EINTR) continue; break; }
+    if (pr == 0) { timed_out = true; break; }
+    char tmp[256];
+    ssize_t r = read(pipefd[0], tmp, sizeof tmp);
+    if (r <= 0) break;
+    if (out && outlen > 0 && used + 1 < outlen) {
+      size_t take = (size_t)r;
+      if (take > outlen - 1 - used) take = outlen - 1 - used;
+      memcpy(out + used, tmp, take);
+      used += take;
     }
-    out[used] = 0;
   }
-  char tmp[256];
-  while (read(pipefd[0], tmp, sizeof tmp) > 0) { }
+  if (out && outlen > 0) out[used] = 0;
   close(pipefd[0]);
+  if (timed_out) {
+    kill(pid, SIGKILL);
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+    if (exit_code) *exit_code = -1;
+    return LL_ERR_TIMEOUT;
+  }
   int st = 0;
   while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
   if (exit_code) *exit_code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
