@@ -1,0 +1,101 @@
+# LinghuCast 设计（开题稿）
+
+> 2026-12-31 · 状态：设计阶段，未实现
+
+## 1. 目标
+
+玲珑（Linglong Host，NixOS，AMD Ryzen 7 8840U，AX210）作为 **Wi-Fi Display / Miracast sink**：
+
+1. 对端（Windows「投影到此电脑」、安卓「无线投屏」）通过 Wi-Fi Direct 连到玲珑；
+2. 玲珑建立 WFD 会话（RTSP M1–M7），接收 RTP/MPEG-TS 视频；
+3. 玲珑本地监看、录制，并可通过 v4l2loopback + go2rtc 提供给局域网/USB4 设备；
+4. 支持 **HDCP 2.x** 内容保护（sink 侧）；
+5. 后续：**Miracast over Infrastructure（MICE）**，只要求 IP 网络（USB4 host-to-host 也可）。
+
+非目标：Wi-Fi 关联管理、热点管理（归 NetworkManager / linghud）；source 方向。
+
+## 2. 为什么不直接用 miraclecast
+
+- 它自己 spawn `wpa_supplicant` 并直接占用无线接口（需要停 iwd / NM），与玲珑的 NM+iwd 网络栈争用 `wlan0`；
+- 没有 HDCP 实现（源码里没有 HDCP 字样）；
+- 无 MICE / 纯 IP 模式。
+
+2026-12-31 实测：miraclecast 的 `miracle-wifid` / `miracle-sinkctl run wlan0` 能在玲珑上起来（经自建 dbus-daemon 绕开 NixOS 的 `/etc` 只读策略），
+wifid 会 spawn wpa_supplicant、设 WFD subelement、发 P2P_FIND；但尚无真实源设备验证。
+
+LinghuCast 的定位：**保留 miraclecast 的 WFD/RTSP/GStreamer 部分，把 P2P 层换成系统已有的 iwd（或 NM）**，并补上 HDCP。
+
+## 3. 系统事实（2026-12-31，玲珑）
+
+- iwd 3.12（NetworkManager 1.58.1 的 `wifi.backend=iwd`）在 `/net/connman/iwd/0` 上导出：
+  - `net.connman.iwd.p2p.Device`：`GetPeers`、`RequestDiscovery`、`ReleaseDiscovery`；属性 `Enabled`、`Name`、`AvailableConnections`
+  - `net.connman.iwd.p2p.ServiceManager`（`/net/connman/iwd`）：`RegisterDisplayService(dict)`、`UnregisterDisplayService()`
+  - `net.connman.iwd.p2p.Peer`（`/net/connman/iwd/<phy>/p2p_peers/<mac>`）：`Disconnect()`；连接走同一对象上的 `net.connman.iwd.SimpleConfiguration`（`PushButton()` / `StartPin(pin)` / `GeneratePin()`）
+  - `net.connman.iwd.p2p.Display`：对端能力属性 `Source`、`Sink`、`Port`、`HasAudio`、`HasUIBC`、`HasContentProtection`
+- iwd 的 WFD API 是 **Experimental**：它只负责 P2P 连接、WFD 能力广告与对端能力校验；**连接建立后的 TCP、WFD 能力交换、Link Content Protection、会话启动由应用负责**（iwd `doc/p2p-service-api.txt` 原话）。
+- `nmcli device status` 中同时存在 NM 的 `wifi-p2p` 设备（`p2p-dev-wlan0`）。NM 1.36 起 P2P 支持 iwd 后端；备选 P2P 层用 NM 的 `Device.WifiP2P`。
+- 已知上游问题：2026 年 lore 上有 iwd 3.12 + NM 1.58 做 Miracast 时 persistent-group 协商打断 WFD 连接的报告（GO 能建、802.11 认证能过）。**必须先做 P2P smoke 验证。**
+
+## 4. 架构
+
+```
+linghucast/
+  daemon            信令与状态机（D-Bus 客户端：iwd 或 NM）
+  p2p/              后端抽象：iwd WFD 接口 | NetworkManager WifiP2P
+  wfd/              RTSP 服务端（:7236，M1–M7）与 RTP/MPEG-TS 接收
+  media/            GStreamer 解码（VAAPI H.264/HEVC）与三路输出
+  hdcp/             HDCP 2.x sink（AKE / LC / SKE）
+  ip/               （阶段 5）MICE / 纯 IP 传输
+```
+
+### 4.1 P2P / 信令层
+
+- 首选 **iwd 的 WFD API**：应用调用 `RegisterDisplayService`（属性含 `Sink=true`、`HasContentProtection` 等）→ iwd 广告本地 WFD 能力；
+  `RequestDiscovery` → `GetPeers` 发现对端；对端发起后用 peer 对象的 `SimpleConfiguration` 方法完成连接；
+  连接后 peer 对象上会出现 `p2p.Display` 能力，应用据此继续 WFD 会话。
+- 备选 **NW 的 `Device.WifiP2P`**：`StartFind` / `StopFind` / `Connect`；需要 WFD 能力广告时仍要 iwd 的 Display Service（NM 不管 WFD subelement）。
+- 两个后端都藏在 `p2p/` 后面，一个接口两套实现。
+
+### 4.2 WFD 会话（RTSP）
+
+- sink 侧 RTSP 服务监听 7236，处理 M1–M7：
+  `OPTIONS` → `GET_PARAMETER`（`wfd_video_formats`, `wfd_audio_codecs`, `wfd_client_rtp_ports`, `wfd_content_protection` …）→ `SET_PARAMETER`（触发器/UIBC）→ `SETUP` → `PLAY`（RTP over UDP/MPEG-TS）→ `TEARDOWN`。
+- 本地先用脚本/录制的 RTSP 报文对测；再接真实对端。
+
+### 4.3 媒体
+
+- 接收：RTP / MPEG-TS（H.264 / HEVC）
+- 解码：GStreamer + VAAPI（VCN，8840U）
+- 输出分支：
+  - 监看：窗口或 vkms 虚拟屏
+  - 录制：文件
+  - v4l2loopback `/dev/videoN` → go2rtc（WebRTC/RTSP/MJPEG）→ 局域网/USB4 设备看
+
+### 4.4 HDCP 2.x
+
+- WFD 协商里的 `wfd_content_protection` 标明 HDCP 2.x；随后做 HDCP 2.2 的 AKE / LC / SKE 和流加密/解密。
+- 2026-12-10 有 HDCP 2.x 接收端私钥泄露的研究与 PoC（`CberYellowstone/hdcp2-monitor-key-poc`：receiver/transmitter/会话密钥/解密帧）。**密钥材料不入库**：运行时从外部配置读取（如 `/etc/linghucast/hdcp`，0600）。
+- 许可与合规：这只是让自有设备的兼容性成立的研究性用法；不要把泄露密钥提交进仓库或发行包。
+
+### 4.5 后续：MICE / 纯 IP
+
+- MICE = Miracast over Infrastructure：WFD 会话搬到普通 IP（host-to-host 的 169.254.20.0/16 也可），发现用 mDNS/Avahi。
+- 这样对端不必支持 Wi-Fi Direct。
+
+## 5. 里程碑
+
+| 阶段 | 内容 | 判据 |
+|---|---|---|
+| 0 | iwd P2P smoke | `RegisterDisplayService(Sink)` 后能看到 peer；`SimpleConfiguration` 能连上；iw dev 出现组接口 |
+| 1 | RTSP M1–M7 | 用本地脚本/录包完成一次完整的 M1–M7 流程、PLAY 后有 RTP 到达 |
+| 2 | 真实对端 | Windows/安卓能「发现并投屏到玲珑」，画面到达解码器 |
+| 3 | 输出 | vkms 上能看、文件能录、v4l2loopback 有帧 |
+| 4 | HDCP 2.x | 协商 content protection 并成功解出受保护流 |
+| 5 | MICE | 对端只连 IP（USB4/LAN）也能投 |
+
+## 6. 未决问题
+
+- 语言：先 Python 3 原型（dbus + GStreamer GI，快），通过后是否转 Rust？
+- P2P 后端默认：iwd 的 WFD API（需要 NM 的 iwd 后端）还是 NM 的 WifiP2P（兼容 wpa_supplicant 后端）？
+- 与 linghud / linghu-qt 的集成：开关放「实验特性」页？配置进 `/etc/linghu/`？
+- HDCP 密钥的存放/启用方式（默认关闭；启用需用户显式配置）。
