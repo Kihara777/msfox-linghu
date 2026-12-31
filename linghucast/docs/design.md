@@ -82,6 +82,7 @@ linghucast/
   - v4l2loopback `/dev/videoN` → go2rtc（WebRTC/RTSP/MJPEG）→ 局域网/USB4 设备看
     - 玲珑 nixos：`boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ]`、`boot.kernelModules = [ "v4l2loopback" ]`、`boot.extraModprobeConfig = "options v4l2loopback video_nr=10 card_label=\"LinghuCast\" exclusive_caps=1"`（私仓 nixos/system/linghucast.nix）
     - 验证：`linghucast v4l2-play --file <ts> --device /dev/video10`（GStreamer → `v4l2sink`）EOS 正常；`videotestsrc is-live` 持续写入时 ffmpeg 抓到帧（11.5 KB PNG）。
+    - go2rtc 1.10：配置 `streams: linghucast: v4l2:device?video=/dev/video10&input_format=yuyv422&video_size=320x240&framerate=10`；`/api/streams` 列出该流，`/api/stream.mjpeg?src=linghucast` 返回 multipart JPEG；ffmpeg 走 RTSP(:8554) 目前报 `Output file does not contain any stream`（待查）。
 
 ### 4.4 HDCP 2.x
 

@@ -4,7 +4,7 @@
 
 > 状态（2026-12-31）：**阶段 0** iwd `RegisterDisplayService(Sink)` + `RequestDiscovery` 通过（常驻 D-Bus 客户端；附近无 WFD 源，`GetPeers` 返回 0）；
 > **阶段 1** 完成：WFD RTSP M1–M7 + PLAY 后 RTP 接收自测通过（`wfd-selftest` PASS：`sink_state=playing`、`rtp_packets=5`、PT 33 / 188 B TS）。
-> **阶段 2** 解码：GStreamer 离线解 MPEG-TS 通过（`decode-selftest` PASS：`frames=10 320x240`）；RTP→TS→解码整链 `chain-selftest` PASS（186 包 / 34968 B / 10 帧）；玲珑上 VAAPI 硬解 `--decoder vaapi` PASS（`vah264dec`，10 帧 320x240）；`v4l2-play` 写 `/dev/video10`（v4l2loopback）PASS、ffmpeg 抓帧成功；真实对端未验。设计见 [docs/design.md](docs/design.md)。
+> **阶段 2** 解码：GStreamer 离线解 MPEG-TS 通过（`decode-selftest` PASS：`frames=10 320x240`）；RTP→TS→解码整链 `chain-selftest` PASS（186 包 / 34968 B / 10 帧）；玲珑上 VAAPI 硬解 `--decoder vaapi` PASS（`vah264dec`，10 帧 320x240）；`v4l2-play` 写 `/dev/video10`（v4l2loopback）PASS、ffmpeg 抓帧成功；go2rtc 读 v4l2loopback 的 MJPEG HTTP 流 OK（RTSP 待查）；真实对端未验。设计见 [docs/design.md](docs/design.md)。
 
 ## 快速开始（开发态）
 
