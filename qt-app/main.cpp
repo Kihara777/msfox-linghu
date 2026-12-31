@@ -7050,6 +7050,8 @@ btModeStatus->setVisible(true);
         if (!r.value("ok").toBool()) return;
         const QJsonObject res = r.value("result").toObject();
         const qint64 topSeq = res.value("seq").toVariant().toLongLong();
+        // linghud 重启后事件 seq 从 1 重新开始；不重置会把新事件全部当成旧的跳过
+        if (lastEvSeq >= 0 && topSeq < lastEvSeq) lastEvSeq = 0;
         if (lastEvSeq < 0) { lastEvSeq = topSeq; return; }
         const QJsonArray events = res.value("events").toArray();
         for (const QJsonValue &v : events) {
