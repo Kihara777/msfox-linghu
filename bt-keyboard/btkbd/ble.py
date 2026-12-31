@@ -265,7 +265,7 @@ class BleBackend:
         try:
             await self._call(
                 BLUEZ, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent",
-                "os", [AGENT_PATH, "NoInputNoOutput"],
+                "os", [AGENT_PATH, "KeyboardDisplay"],
             )
             try:
                 await self._call(
