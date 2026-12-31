@@ -129,3 +129,45 @@ async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
         and result.get("rtp_packets", 0) == 5
     )
     return ok, result
+
+
+async def run_chain_selftest(ts_file: str) -> tuple[bool, dict]:
+    """把 TS 文件切成 188 字节包经 RTP 发给 RtpReceiver（落盘），再用 GStreamer 解码。"""
+    from pathlib import Path
+
+    from .media import decode_ts
+
+    data = Path(ts_file).read_bytes()
+    packets = [data[i : i + 188] for i in range(0, len(data), 188)]
+    result: dict = {"ts_bytes": len(data), "packets": len(packets)}
+    out = Path(ts_file).with_suffix(".rx.ts")
+    if out.exists():
+        out.unlink()
+
+    rtp = RtpReceiver("127.0.0.1", 0, out_path=str(out))
+    port = await rtp.start()
+    result["rtp_port"] = port
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    for i, pkt in enumerate(packets):
+        s.sendto(
+            build_rtp_packet(33, seq=i & 0xFFFF, timestamp=3600 * i, payload=pkt),
+            ("127.0.0.1", port),
+        )
+    s.close()
+    await asyncio.sleep(0.5)
+    result["rtp_packets"] = rtp.stats.packets
+    result["rtp_payload_bytes"] = rtp.stats.payload_bytes
+    await rtp.stop()
+    result["out_size"] = out.stat().st_size if out.exists() else 0
+    try:
+        d = decode_ts(str(out))
+        result["frames"] = d.frames
+        result["size"] = f"{d.width}x{d.height}"
+    except Exception as e:  # noqa: BLE001
+        result["decode_error"] = repr(e)
+    ok = (
+        result["rtp_packets"] == len(packets)
+        and result["out_size"] == len(data)
+        and result.get("frames", 0) > 0
+    )
+    return ok, result

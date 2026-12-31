@@ -79,6 +79,16 @@ async def cmd_decode_selftest(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+async def cmd_chain_selftest(args: argparse.Namespace) -> int:
+    from .selftest import run_chain_selftest
+
+    ok, result = await run_chain_selftest(args.file)
+    for k, v in result.items():
+        print(f"[chain] {k}: {v}")
+    print("[chain] PASS" if ok else "[chain] FAIL")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -95,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--file", required=True)
     d.add_argument("--max-frames", type=int, default=0)
 
+    ch = sub.add_parser("chain-selftest", help="RTP 包 → RtpReceiver 落盘 → GStreamer 解码")
+    ch.add_argument("--file", required=True)
+
     args = ap.parse_args(argv)
     if args.cmd == "p2p-smoke":
         return asyncio.run(cmd_p2p_smoke(args))
@@ -102,6 +115,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_wfd_selftest(args))
     if args.cmd == "decode-selftest":
         return asyncio.run(cmd_decode_selftest(args))
+    if args.cmd == "chain-selftest":
+        return asyncio.run(cmd_chain_selftest(args))
     return 2
 
 
