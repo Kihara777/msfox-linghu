@@ -733,5 +733,8 @@
   "全屏监看": "Fullscreen preview",
   "等待监看画面…": "Waiting for video…",
   "监看画面（/dev/video10）": "Preview (/dev/video10)",
-  "连接 / 断开虚拟屏幕": "Connect / disconnect virtual display"
+  "连接 / 断开虚拟屏幕": "Connect / disconnect virtual display",
+  "选择目录…": "Choose folder…",
+  "选择保存目录": "Choose save folder",
+  "保存位置：": "Save to: "
 }

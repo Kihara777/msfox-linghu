@@ -3136,7 +3136,23 @@ btModeStatus->setVisible(true);
     il->addLayout(castCodecRow);
     auto *castPath = mkLabel(T("保存位置：/var/lib/linghu/cast/rec-<时间>.ts"), "dim");
     castPath->setWordWrap(true);
-    il->addWidget(castPath);
+    QString castSaveDir;
+    auto updateCastPath = [&]() {
+        if (castSaveDir.isEmpty()) castPath->setText(T("保存位置：/var/lib/linghu/cast/rec-<时间>.ts"));
+        else castPath->setText(T("保存位置：") + castSaveDir + QStringLiteral("/rec-<时间>.ts"));
+    };
+    auto *castDirRow = new QHBoxLayout;
+    castDirRow->addWidget(castPath, 1);
+    auto *castDirBtn = new QPushButton(T("选择目录…"));
+    castDirRow->addWidget(castDirBtn);
+    il->addLayout(castDirRow);
+    QObject::connect(castDirBtn, &QPushButton::clicked, [&]() {
+        const QString d = QFileDialog::getExistingDirectory(vdisp, T("选择保存目录"),
+            castSaveDir.isEmpty() ? QDir::homePath() : castSaveDir);
+        if (d.isEmpty()) return;
+        castSaveDir = d;
+        updateCastPath();
+    });
     il->addWidget(mkLabel(T("蓝牙"), "sub"));
     auto *castAutoBt = new ToggleSwitch(T("配对设备连接后自动切换蓝牙键盘模式"));
     auto *castAutoFs = new ToggleSwitch(T("自动进入全屏监看"));
@@ -3174,7 +3190,12 @@ btModeStatus->setVisible(true);
         }
     });
     QObject::connect(castRecord, &QCheckBox::toggled, [&](bool on) {
-        const QJsonObject r = callDaemon(on ? QStringLiteral("cast.record.start") : QStringLiteral("cast.record.stop"));
+        QJsonObject params;
+        if (on && !castSaveDir.isEmpty()) {
+            params.insert(QStringLiteral("path"), castSaveDir + QStringLiteral("/rec-")
+                + QString::number(QDateTime::currentSecsSinceEpoch()) + QStringLiteral(".ts"));
+        }
+        const QJsonObject r = callDaemon(on ? QStringLiteral("cast.record.start") : QStringLiteral("cast.record.stop"), params);
         if (!r.value("ok").toBool()) {
             QSignalBlocker blk(castRecord);
             castRecord->setChecked(!on);
