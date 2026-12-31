@@ -41,6 +41,11 @@ static struct ll_cast_status g_st;
 static struct ll_cast_config g_cfg = { .codec = "h264" };
 static bool g_cfg_loaded;
 
+static pthread_t g_stream_thread;
+static bool g_stream_started;
+static volatile int g_stream_run;
+static void *cast_stream_main(void *arg);
+
 const char *ll_cast_state_name(enum ll_cast_state s)
 {
   switch (s) {
@@ -110,20 +115,43 @@ int ll_cast_stop(void)
   return LL_OK;
 }
 
+static FILE *g_rec_fp;
+static char g_rec_path[256];
+static unsigned long long g_rec_bytes;
+
 int ll_cast_record_start(const char *path, const char *codec)
 {
-  (void)path;
-  (void)codec;
-  /* M3 接入解码/录制 */
-  return LL_ERR_UNSUPPORTED;
+  (void)codec; /* TS 流里的编码由对端决定（H.264/HEVC），这里不重编码 */
+  if (!g_stream_run) return LL_ERR_INVAL;
+  pthread_mutex_lock(&g_lock);
+  if (g_rec_fp) { pthread_mutex_unlock(&g_lock); return LL_ERR_BUSY; }
+  char def[128];
+  snprintf(def, sizeof def, "/var/lib/linghu/cast/rec-%ld.ts", (long)time(NULL));
+  const char *p = (path && *path) ? path : def;
+  FILE *f = fopen(p, "wb");
+  if (!f) { pthread_mutex_unlock(&g_lock); return LL_ERR_IO; }
+  g_rec_fp = f;
+  g_rec_bytes = 0;
+  snprintf(g_rec_path, sizeof g_rec_path, "%s", p);
+  g_st.recording = true;
+  if (g_st.state == LL_CAST_STREAMING) g_st.state = LL_CAST_RECORDING;
+  pthread_mutex_unlock(&g_lock);
+  return LL_OK;
 }
 
 int ll_cast_record_stop(char *path, size_t n, unsigned long long *bytes)
 {
-  (void)path;
-  (void)n;
-  (void)bytes;
-  return LL_ERR_UNSUPPORTED;
+  pthread_mutex_lock(&g_lock);
+  if (g_rec_fp) {
+    fclose(g_rec_fp);
+    g_rec_fp = NULL;
+  }
+  g_st.recording = false;
+  if (g_st.state == LL_CAST_RECORDING) g_st.state = LL_CAST_STREAMING;
+  if (path && n) snprintf(path, n, "%s", g_rec_path);
+  if (bytes) *bytes = g_rec_bytes;
+  pthread_mutex_unlock(&g_lock);
+  return LL_OK;
 }
 
 /* ---------- 配置（JSON 落盘） ---------- */
@@ -574,7 +602,13 @@ static void cast_handle_line(const char *line)
   } else if (strstr(line, "AP-STA-CONNECTED")) {
     if (g_peer_name[0]) cast_dev_set(g_peer_name, NULL);
     cast_state_set(LL_CAST_CONNECTED);
+    if (!g_stream_started) {
+      g_stream_run = 1;
+      if (pthread_create(&g_stream_thread, NULL, cast_stream_main, NULL) == 0)
+        g_stream_started = true;
+    }
   } else if (strstr(line, "AP-STA-DISCONNECTED")) {
+    g_stream_run = 0;
     if (!g_stop) {
       cast_dev_set("", "");
       cast_state_set(LL_CAST_WAITING);
@@ -672,10 +706,21 @@ static void *cast_worker(void *arg)
   while (!g_stop) {
     if (g_dhcp_fd >= 0) cast_dhcp_poll(g_dhcp_fd);
     cast_poll_log();
+    if (g_stream_started && !g_stream_run) {
+      pthread_join(g_stream_thread, NULL);
+      g_stream_started = false;
+    }
+    if (!g_stream_started && g_st.state == LL_CAST_CONNECTED) {
+      g_stream_run = 1;
+      if (pthread_create(&g_stream_thread, NULL, cast_stream_main, NULL) == 0)
+        g_stream_started = true;
+    }
     usleep(200000);
   }
 
 out_cleanup:
+  g_stream_run = 0;
+  if (g_stream_started) { pthread_join(g_stream_thread, NULL); g_stream_started = false; }
   if (g_log_fp) { fclose(g_log_fp); g_log_fp = NULL; }
   if (g_dhcp_fd >= 0) { close(g_dhcp_fd); g_dhcp_fd = -1; }
   cast_kill_wpa();
@@ -713,4 +758,241 @@ static void cast_thread_stop(void)
     pthread_join(g_thread, NULL);
     g_thread_started = false;
   }
+}
+
+/* ================= M3：RTSP + RTP + 录制 ================= */
+
+#define CAST_STREAM_PORT 7236
+#define CAST_SOURCE_IP "192.168.49.100"
+
+static int cast_send_all(int fd, const void *data, size_t n)
+{
+  const char *p = data;
+  while (n) {
+    ssize_t w = send(fd, p, n, MSG_NOSIGNAL);
+    if (w <= 0) return -1;
+    p += w;
+    n -= (size_t)w;
+  }
+  return 0;
+}
+
+static int cast_rtsp_read(int fd, char *buf, size_t cap, size_t *outlen)
+{
+  size_t n = 0;
+  while (n + 1 < cap) {
+    ssize_t r = recv(fd, buf + n, 1, 0);
+    if (r <= 0) return -1;
+    n++;
+    buf[n] = '\0';
+    if (n >= 4 && memcmp(buf + n - 4, "\r\n\r\n", 4) == 0) break;
+  }
+  int cl = 0;
+  char *p = strcasestr(buf, "\r\nContent-Length:");
+  if (p) cl = atoi(p + 17);
+  while (cl > 0 && n + 1 < cap) {
+    size_t want = (size_t)cl < cap - 1 - n ? (size_t)cl : cap - 1 - n;
+    ssize_t r = recv(fd, buf + n, want, 0);
+    if (r <= 0) return -1;
+    n += (size_t)r;
+    cl -= (int)r;
+  }
+  buf[n] = '\0';
+  *outlen = n;
+  return 0;
+}
+
+static void cast_hdr(const char *msg, const char *name, char *out, size_t n)
+{
+  if (n) out[0] = '\0';
+  char pat[64];
+  snprintf(pat, sizeof pat, "\r\n%s:", name);
+  const char *p = strcasestr(msg, pat);
+  if (!p) return;
+  p += strlen(pat);
+  while (*p == ' ' || *p == '\t') p++;
+  size_t i = 0;
+  while (*p && *p != '\r' && *p != '\n' && i + 1 < n) out[i++] = *p++;
+  out[i] = '\0';
+}
+
+static int cast_rtp_open(int *out_port)
+{
+  int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return -1;
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_ANY);
+  a.sin_port = 0;
+  if (bind(fd, (struct sockaddr *)&a, sizeof a) < 0) { close(fd); return -1; }
+  socklen_t sl = sizeof a;
+  if (getsockname(fd, (struct sockaddr *)&a, &sl) < 0) { close(fd); return -1; }
+  *out_port = ntohs(a.sin_port);
+  return fd;
+}
+
+static void cast_rtp_recv(int fd)
+{
+  unsigned char pkt[2048];
+  ssize_t n = recv(fd, pkt, sizeof pkt, MSG_DONTWAIT);
+  if (n <= 12) return;
+  size_t pay = (size_t)n - 12;
+  pthread_mutex_lock(&g_lock);
+  g_st.rtp_packets++;
+  g_st.rtp_bytes += pay;
+  pthread_mutex_unlock(&g_lock);
+  if (g_rec_fp) {
+    fwrite(pkt + 12, 1, pay, g_rec_fp);
+    g_rec_bytes += pay;
+  }
+}
+
+static void *cast_stream_main(void *arg)
+{
+  (void)arg;
+  int fd = -1;
+  for (int i = 0; i < 30 && g_stream_run && !g_stop; i++) {
+    fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) break;
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(CAST_STREAM_PORT);
+    inet_pton(AF_INET, CAST_SOURCE_IP, &sa.sin_addr);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0) break;
+    close(fd);
+    fd = -1;
+    usleep(500000);
+  }
+  if (fd < 0) return NULL;
+
+  int rtp_port = 0;
+  int rtp_fd = cast_rtp_open(&rtp_port);
+  if (rtp_fd < 0) { close(fd); return NULL; }
+
+  int my_cseq = 0;
+  int setup_cseq = -1, play_cseq = -1;
+  bool playing = false;
+  bool opt_sent = false;
+  char presentation[256] = "";
+  char session[128] = "";
+
+  while (g_stream_run && !g_stop) {
+    struct pollfd pfds[2];
+    int nfds = 1;
+    pfds[0].fd = fd;
+    pfds[0].events = POLLIN;
+    if (playing) {
+      pfds[1].fd = rtp_fd;
+      pfds[1].events = POLLIN;
+      nfds = 2;
+    }
+    int pr = poll(pfds, (nfds_t)nfds, 500);
+    if (pr < 0) { if (errno == EINTR) continue; break; }
+    if (nfds == 2 && (pfds[1].revents & POLLIN)) cast_rtp_recv(rtp_fd);
+    if (!(pfds[0].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+
+    char buf[8192];
+    size_t n = 0;
+    if (cast_rtsp_read(fd, buf, sizeof buf, &n) != 0) break;
+
+    char cseqs[16];
+    cast_hdr(buf, "CSeq", cseqs, sizeof cseqs);
+    int cseq = atoi(cseqs);
+
+    if (strncmp(buf, "RTSP/", 5) == 0) {
+      int code = atoi(buf + 5);
+      if (code == 200 && cseq == setup_cseq && setup_cseq >= 0) {
+        char sess[128], tr[256];
+        cast_hdr(buf, "Session", sess, sizeof sess);
+        cast_hdr(buf, "Transport", tr, sizeof tr);
+        char *semi = strchr(sess, ';');
+        if (semi) *semi = '\0';
+        snprintf(session, sizeof session, "%s", sess);
+        char play[512];
+        if (session[0]) {
+          snprintf(play, sizeof play,
+                   "PLAY %s RTSP/1.0\r\nSession: %s\r\nCSeq: %d\r\n\r\n",
+                   presentation[0] ? presentation : "rtsp://192.168.49.100/wfd1.0/streamid=0",
+                   session, ++my_cseq);
+        } else {
+          snprintf(play, sizeof play,
+                   "PLAY %s RTSP/1.0\r\nCSeq: %d\r\n\r\n",
+                   presentation[0] ? presentation : "rtsp://192.168.49.100/wfd1.0/streamid=0",
+                   ++my_cseq);
+        }
+        play_cseq = my_cseq;
+        cast_send_all(fd, play, strlen(play));
+      } else if (code == 200 && cseq == play_cseq && play_cseq >= 0) {
+        playing = true;
+        cast_state_set(LL_CAST_STREAMING);
+      }
+      continue;
+    }
+
+    if (strncmp(buf, "OPTIONS", 7) == 0) {
+      char reply[512];
+      snprintf(reply, sizeof reply,
+               "RTSP/1.0 200 OK\r\nCSeq: %d\r\nPublic: org.wfa.wfd1.0, "
+               "GET_PARAMETER, SET_PARAMETER, SETUP, PLAY, PAUSE, TEARDOWN\r\n\r\n",
+               cseq);
+      cast_send_all(fd, reply, strlen(reply));
+      if (!opt_sent) {
+        char o[256];
+        snprintf(o, sizeof o,
+                 "OPTIONS * RTSP/1.0\r\nRequire: org.wfa.wfd1.0\r\nCSeq: %d\r\n\r\n",
+                 ++my_cseq);
+        cast_send_all(fd, o, strlen(o));
+        opt_sent = true;
+      }
+    } else if (strncmp(buf, "GET_PARAMETER", 13) == 0) {
+      char body[1024];
+      snprintf(body, sizeof body,
+               "wfd_content_protection: none\r\n"
+               "wfd_video_formats: 00 00 03 10 0001FFFF 1FFFFFFF 00001FFF 00 0000 0000 10 none none\r\n"
+               "wfd_audio_codecs: AAC 00000007 00\r\n"
+               "wfd_client_rtp_ports: RTP/AVP/UDP;unicast %d 0 mode=play\r\n",
+               rtp_port);
+      char reply[2048];
+      snprintf(reply, sizeof reply,
+               "RTSP/1.0 200 OK\r\nCSeq: %d\r\nContent-Length: %zu\r\n"
+               "Content-Type: text/parameters\r\n\r\n%s",
+               cseq, strlen(body), body);
+      cast_send_all(fd, reply, strlen(reply));
+    } else if (strncmp(buf, "SET_PARAMETER", 13) == 0) {
+      char reply[256];
+      snprintf(reply, sizeof reply, "RTSP/1.0 200 OK\r\nCSeq: %d\r\n\r\n", cseq);
+      cast_send_all(fd, reply, strlen(reply));
+      const char *url = strcasestr(buf, "wfd_presentation_URL:");
+      if (url) {
+        url += strlen("wfd_presentation_URL:");
+        while (*url == ' ') url++;
+        size_t i = 0;
+        while (*url && *url != ' ' && *url != '\r' && *url != '\n' && i + 1 < sizeof presentation)
+          presentation[i++] = *url++;
+        presentation[i] = '\0';
+      }
+      if (strstr(buf, "wfd_trigger_method: SETUP")) {
+        char setup[512];
+        snprintf(setup, sizeof setup,
+                 "SETUP %s RTSP/1.0\r\nTransport: RTP/AVP/UDP;unicast;client_port=%d\r\n"
+                 "CSeq: %d\r\n\r\n",
+                 presentation[0] ? presentation : "rtsp://192.168.49.100/wfd1.0/streamid=0",
+                 rtp_port, ++my_cseq);
+        setup_cseq = my_cseq;
+        cast_send_all(fd, setup, strlen(setup));
+      }
+    } else if (strncmp(buf, "TEARDOWN", 8) == 0) {
+      char reply[256];
+      snprintf(reply, sizeof reply, "RTSP/1.0 200 OK\r\nCSeq: %d\r\n\r\n", cseq);
+      cast_send_all(fd, reply, strlen(reply));
+      break;
+    }
+  }
+
+  close(rtp_fd);
+  close(fd);
+  g_stream_run = 0;
+  return NULL;
 }
