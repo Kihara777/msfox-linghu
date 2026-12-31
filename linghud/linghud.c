@@ -1387,6 +1387,9 @@ static int g_custom_pending_scan = 0, g_custom_cancel_scan = 0;
 static struct { unsigned scan; bool down; long long last_ms; } g_keys[24];
 static int g_nkeys = 0;
 static void handle_hotkey(int fn);
+static bool cast_bt_mode_active(void);
+static void cast_action_run(const char *name, const char *action);
+static void cast_tick(void);
 static void hotkey_set(const char *key, const char *action, bool ok, const char *msg);
 
 static void push_ev(const char *kind, const char *key, const char *action, bool ok, const char *msg)
@@ -1507,6 +1510,15 @@ static void process_scan(unsigned scan, long long now)
   const char *name = scan_name(scan);
 
   if (scan_is_custom(scan)) {
+    /* 蓝牙模式下 L1~L4 可由 cast 配置覆盖（优先于默认 L1~L4 自定义） */
+    if (press && cast_bt_mode_active()) {
+      struct ll_cast_config c;
+      if (ll_cast_config_get(&c) == LL_OK) {
+        const char *act = (scan == 0xF1) ? c.l1 : (scan == 0xF2) ? c.l2
+                        : (scan == 0xF4) ? c.l3 : (scan == 0xF5) ? c.l4 : "";
+        if (act[0]) { cast_action_run(name, act); return; }
+      }
+    }
     if (!g_custom_osd) return;
     if (press) {
       g_custom_pending_scan = (int)scan;
@@ -1691,6 +1703,94 @@ static void handle_hotkey(int fn)
     hotkey_set(key, "touchpad", rc == LL_OK, rc == LL_OK ? (!en ? "触摸板已启用" : "触摸板已禁用") : ll_strerror(rc));
     break;
   }
+  }
+}
+
+
+/* ---------- cast：蓝牙模式 L1~L4 覆盖 + 自动切蓝牙/全屏 ---------- */
+
+static bool cast_bt_mode_active(void)
+{
+  char resp[1024];
+  if (btkbd_call("status", resp, sizeof resp) != 0) return false;
+  return strstr(resp, "\"connected\"") != NULL;
+}
+
+static void cast_action_run(const char *name, const char *action)
+{
+  if (!action || !*action) return;
+  if (strcmp(action, "record_toggle") == 0) {
+    struct ll_cast_status st;
+    ll_cast_get(&st);
+    if (st.recording) {
+      char path[256] = { 0 };
+      unsigned long long bytes = 0;
+      int rc = ll_cast_record_stop(path, sizeof path, &bytes);
+      hotkey_set(name, "cast_record", rc == LL_OK,
+                 rc == LL_OK ? "录制已停止" : ll_strerror(rc));
+    } else {
+      struct ll_cast_config c;
+      ll_cast_config_get(&c);
+      int rc = ll_cast_record_start(NULL, c.codec);
+      hotkey_set(name, "cast_record", rc == LL_OK,
+                 rc == LL_OK ? "录制已开始" : ll_strerror(rc));
+    }
+  } else if (strcmp(action, "screen_toggle") == 0) {
+    struct ll_cast_status st;
+    ll_cast_get(&st);
+    if (st.state == LL_CAST_STOPPED || st.state == LL_CAST_ERROR) {
+      int rc = ll_cast_start();
+      hotkey_set(name, "cast_service", rc == LL_OK,
+                 rc == LL_OK ? "采集服务已开启" : ll_strerror(rc));
+    } else {
+      int rc = ll_cast_stop();
+      hotkey_set(name, "cast_service", rc == LL_OK,
+                 rc == LL_OK ? "采集服务已关闭" : ll_strerror(rc));
+    }
+  } else if (strcmp(action, "bt_toggle") == 0) {
+    char resp[1024];
+    if (btkbd_call("status", resp, sizeof resp) != 0) {
+      hotkey_set(name, "bluetooth_keyboard", false, "蓝牙键盘服务未运行");
+      return;
+    }
+    bool connected = strstr(resp, "\"connected\"") != NULL;
+    int cr = btkbd_call(connected ? "stop" : "start", resp, sizeof resp);
+    bool ok = cr == 0 && json_ok_true(resp);
+    hotkey_set(name, "bluetooth_keyboard", ok,
+               ok ? (connected ? "蓝牙键盘已断开" : "蓝牙键盘已开启") : "蓝牙键盘操作失败");
+  } else if (strcmp(action, "fullscreen_toggle") == 0) {
+    push_ev("cast_fullscreen_toggle", name, "", true, "");
+    hotkey_set(name, "cast_fullscreen", true, "切换全屏监看");
+  }
+}
+
+static void cast_tick(void)
+{
+  static bool was_live;
+  static bool auto_bt_done;
+  static bool auto_fs_done;
+  struct ll_cast_status st;
+  if (ll_cast_get(&st) != LL_OK) return;
+  bool live = st.state == LL_CAST_CONNECTED || st.state == LL_CAST_STREAMING ||
+              st.state == LL_CAST_RECORDING;
+  if (!live) {
+    was_live = false;
+    auto_bt_done = false;
+    auto_fs_done = false;
+    return;
+  }
+  if (was_live) return;
+  was_live = true;
+  struct ll_cast_config c;
+  if (ll_cast_config_get(&c) != LL_OK) return;
+  if (c.auto_bt_switch && !auto_bt_done) {
+    char resp[1024];
+    if (btkbd_call("start", resp, sizeof resp) == 0 && json_ok_true(resp))
+      auto_bt_done = true;
+  }
+  if (c.auto_fullscreen && !auto_fs_done) {
+    push_ev("cast_fullscreen_enter", "cast", "", true, "");
+    auto_fs_done = true;
   }
 }
 
@@ -2981,6 +3081,15 @@ int main(void)
     }
 
     process_events_poll();
+
+    {
+      static long long last_cast_tick_ms;
+      long long tnow = now_ms();
+      if (tnow - last_cast_tick_ms >= 500) {
+        last_cast_tick_ms = tnow;
+        cast_tick();
+      }
+    }
 
     /* 状态快照：每秒刷新一次（state.get/sensors.get/gpu.get 读它，不再每次 200ms） */
     if (g_snap_ms == 0 || now_ms() - g_snap_ms >= 1000) snap_refresh();
