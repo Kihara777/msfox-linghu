@@ -1,17 +1,20 @@
-"""WFD RTSP 自测：本进程里起一个假的 source（RTSP server），让 sink 连它走一遍 M1–M7。"""
+"""WFD 自测：假 source + sink 走 RTSP M1–M7，PLAY 后由假 source 向 client_port 发 RTP。"""
 
 from __future__ import annotations
 
 import asyncio
+import socket
 import time
 
+from .rtp import RtpReceiver, build_rtp_packet
 from .rtsp import RtspConnection, build_response
 from .wfd_sink import WFD_PUBLIC, WfdSink
 
 
 async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
     result: dict = {}
-    saw = {"setup": False, "play": False}
+    saw = {"setup": False, "play": False, "rtp_sent": 0}
+    client_port_ref: list[int | None] = [None]
 
     async def handler(reader, writer):
         conn = RtspConnection(reader, writer)
@@ -23,6 +26,12 @@ async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
                 return build_response(200, "OK", {"CSeq": cseq, "Public": WFD_PUBLIC})
             if m == "SETUP":
                 saw["setup"] = True
+                for part in (msg.header("Transport") or "").split(";"):
+                    if part.strip().startswith("client_port="):
+                        try:
+                            client_port_ref[0] = int(part.split("=", 1)[1].split("-")[0])
+                        except ValueError:
+                            pass
                 return build_response(
                     200,
                     "OK",
@@ -35,6 +44,19 @@ async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
             if m == "PLAY":
                 saw["play"] = True
                 result["play_session"] = msg.header("Session")
+                # 模拟 source：PLAY 后向 sink 的 client_port 发 5 个 RTP 包（MPEG-TS，payload type 33）
+                if client_port_ref[0] is not None:
+                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    for i in range(5):
+                        pkt = build_rtp_packet(
+                            33,
+                            seq=100 + i,
+                            timestamp=90000 * i,
+                            payload=b"\x47" + bytes(187),
+                        )
+                        s.sendto(pkt, ("127.0.0.1", client_port_ref[0]))
+                        saw["rtp_sent"] += 1
+                    s.close()
                 return build_response(
                     200, "OK", {"CSeq": cseq, "Session": msg.header("Session") or ""}
                 )
@@ -44,11 +66,9 @@ async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
 
         conn.request_handler = on_request
         try:
-            # source → sink: M1 OPTIONS（Require: org.wfa.wfd1.0）
             r = await conn.request("OPTIONS", "*", {"Require": "org.wfa.wfd1.0"})
             result["options_status"] = r.status
             result["options_public"] = r.header("Public")
-            # source → sink: GET_PARAMETER → 拿 sink 能力
             r = await conn.request(
                 "GET_PARAMETER",
                 "rtsp://127.0.0.1/wfd1.0",
@@ -57,7 +77,6 @@ async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
             )
             result["sink_caps_status"] = r.status
             result["sink_caps"] = r.text()
-            # source → sink: SET_PARAMETER（选 URL + trigger=SETUP）
             body = (
                 f"wfd_presentation_URL: rtsp://127.0.0.1:{port}/wfd1.0/streamid=0 none\r\n"
                 "wfd_trigger_method: SETUP\r\n"
@@ -66,7 +85,6 @@ async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
                 "SET_PARAMETER", "rtsp://127.0.0.1/wfd1.0", {}, body=body.encode()
             )
             result["set_parameter_status"] = r.status
-            # 给 sink 时间发 SETUP / PLAY（避免和关闭抢跑）
             await asyncio.sleep(0.5)
         except Exception as e:  # noqa: BLE001
             result["source_error"] = repr(e)
@@ -75,20 +93,29 @@ async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
 
     server = await asyncio.start_server(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    sink = WfdSink("127.0.0.1", port)
+
+    rtp = RtpReceiver("127.0.0.1", 0)
+    rtp_port = await rtp.start()
+    result["rtp_client_port"] = rtp_port
+    sink = WfdSink("127.0.0.1", port, local_rtp_port=rtp_port)
     try:
         await asyncio.wait_for(sink.connect(), timeout)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline and sink.state != "playing":
             await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)  # 等 RTP 到达
         result["sink_state"] = sink.state
         result["sink_session"] = sink.session_id
         result["sink_server_port"] = sink.server_port
         result["sink_trace"] = list(sink.trace)
+        result["rtp_packets"] = rtp.stats.packets
+        result["rtp_payload_bytes"] = rtp.stats.payload_bytes
+        result["rtp_payload_types"] = rtp.stats.payload_types
     except asyncio.TimeoutError:
         result["sink_error"] = "timeout"
     finally:
         await sink.close()
+        await rtp.stop()
         server.close()
         await server.wait_closed()
 
@@ -99,5 +126,6 @@ async def run_selftest(timeout: float = 8.0) -> tuple[bool, dict]:
         and saw["setup"]
         and saw["play"]
         and result.get("sink_state") == "playing"
+        and result.get("rtp_packets", 0) == 5
     )
     return ok, result

@@ -68,7 +68,8 @@ linghucast/
 4. sink → source `SETUP`（`Transport: RTP/AVP/UDP;unicast;client_port=7236`）→ source `200`（`Session` / `server_port`）
 5. sink → source `PLAY`（`Session`）→ source `200` → `state=playing`
 
-实现：`src/linghucast/rtsp.py`（消息编解码 + 双向连接 / CSeq 配对）、`wfd_sink.py`（会话状态机）、`selftest.py`（假 source）。媒体（RTP over UDP / MPEG-TS）在 PLAY 之后。
+实现：`src/linghucast/rtsp.py`（消息编解码 + 双向连接 / CSeq 配对）、`wfd_sink.py`（会话状态机）、`rtp.py`（RTP/UDP 接收：RtpReceiver 绑 `client_port`、统计、剥 RTP 头、可选落盘）、`selftest.py`（假 source）。
+自测已覆盖 PLAY 后的 RTP：假 source 按 SETUP 的 `client_port` 发 5 个 RTP 包（PT 33 = MPEG-TS，188 B payload），`rtp_packets: 5`、`payload_bytes: 940`。
 
 ### 4.3 媒体
 
