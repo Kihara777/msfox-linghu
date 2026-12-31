@@ -13,7 +13,7 @@
 | 6 | RTP→TS→解码整链 | `chain-selftest --file ts` | ts 34968 B → 186 个 RTP 包 → 落盘 34968 B（逐字节一致）→ 10 帧 320x240 |
 | 7 | connect 入口整链 | `connect-selftest --file ts` | `connect_state=playing`、`connect_rtp_packets=186`、`out_size=34968`、`frames=10` |
 | 8 | 虚拟摄像头 | `v4l2-play` + `videotestsrc` 持续写 + ffmpeg 读 | `v4l2sink` EOS 正常；ffmpeg 从 `/dev/video10` 抓到帧 PNG 11533 B（v4l2loopback 0.15.x，`exclusive_caps=1`） |
-| 9 | go2rtc（1.10） | `curl /api/streams`、`/api/stream.mjpeg?src=linghucast` | `/api/streams` 列出 v4l2 源；本机与主机经 USB4 `169.254.20.3:1984` 都拿到 `--frame Content-Type: image/jpeg` |
+| 9 | go2rtc（1.10） | `/api/streams`、`/api/stream.mjpeg?src=linghucast`；`ffmpeg:/dev/video10#video=h264` 源 + `ffprobe rtsp://…:8554/linghucast` | v4l2 源：`/api/streams` 列出、MJPEG 本机/USB4 跨机 OK；ffmpeg 源：RTSP 出 H.264 320x240 |
 | 10 | 窗口监看 | `view --file ts` + KWin ScreenShot2 截全屏 | 玲珑 Wayland 会话里开窗显示彩条（`00:00:09.900`），截图 1920x1080 PNG 147261 B |
 | 11 | HDCP 2.x（外部 PoC） | `hdcp-selftest`（外部 `hdcp2-monitor-key-poc`，不入库） | `27 checks, 0 failures` |
 | 12 | MICE 骨架 | `mice-selftest`（主机 & 玲珑） | mDNS `_display._tcp`（端口一致、TXT `container_id` 一致）+ 7250 连接到达（收到 `hello mice`） |
@@ -25,6 +25,6 @@
 - iwd `SimpleConfiguration`（PushButton/StartPin）与**真实 peer** 的连接——只做了负向测试。
 - **HDCP 2.x AKE/LC/SKE 与 WFD RTSP 会话的衔接**——只做了 PoC 自检（27/27）与 `wfd_content_protection` 参数位（none/HDCP2），未接会话流。
 - **MICE 的 7250 控制通道协议**——未实现（只有 mDNS 广告 + 7250 监听骨架）。
-- go2rtc 的 **RTSP 出口**——ffmpeg 报 `Output file does not contain any stream`；`?video=h264` → 404 + 日志 `streams: codecs not matched: video:RAW => video:H264`（不自动转码）；`/api/stream.h264` 不存在（404 page not found）；源上加 `#video=h264` → 404 + `streams: invalid argument`。MJPEG 端点可用。
+- go2rtc 的 RTSP 出口：用 `v4l2:` 源时 RAW 不匹配（`codecs not matched: video:RAW => video:H264`）；**改用 `ffmpeg:/dev/video10#video=h264` 后成功**（ffprobe 拿到 `codec_name=h264, 320x240`）。MJPEG 端点也可用（配 `v4l2:` 源时已验证）。
 - vkms 虚拟屏——未验（窗口监看已验）。
 - 蓝牙/Wi-Fi 共存、功耗、长时间运行——未测。

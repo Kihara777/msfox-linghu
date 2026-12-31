@@ -87,13 +87,19 @@ options v4l2loopback video_nr=10 card_label="LinghuCast" exclusive_caps=1
 go2rtc（LAN webcam）：
 
 ```yaml
+# MJPEG 路径可用（v4l2 源）
 streams:
   linghucast: v4l2:device?video=/dev/video10&input_format=yuyv422&video_size=320x240&framerate=10
 ```
+`/api/stream.mjpeg?src=linghucast` 已验证（含经 USB4 跨机）。RTSP/H.264 需要让 ffmpeg 采集+转码：
 
-`/api/stream.mjpeg?src=linghucast` 已验证可用（含经 USB4 的跨机访问）；RTSP 出口未通。
+```yaml
+streams:
+  linghucast: ffmpeg:/dev/video10#video=h264
+```
+`ffprobe rtsp://<host>:8554/linghucast` → `codec_name=h264, 320x240`（已验证）。
 
 ## 现状（2026-12-31）
 
 - 已验证：iwd 注册 WFD Display Service + 发现；WFD RTSP M1–M7 自测；RTP 接收；H.264/HEVC 软解 + VAAPI；RTP→TS→解码整链；v4l2loopback；go2rtc MJPEG（USB4 跨机）；Wayland 窗口监看（KWin 截图确认）；HDCP 2.x PoC 自检（27/27）。
-- 未验证 / 未做：真实 Miracast 源（没有设备）；iwd `SimpleConfiguration` 真连 peer（只做了负向测试）；HDCP AKE/LC/SKE 与 WFD RTSP 会话的衔接（只适配 + 参数位）；MICE 的 7250 控制通道协议（mDNS 广告 + 7250 监听骨架已通过 `mice-selftest`）；go2rtc RTSP 出口；vkms 虚拟屏。
+- 未验证 / 未做：真实 Miracast 源（没有设备）；iwd `SimpleConfiguration` 真连 peer（只做了负向测试）；HDCP AKE/LC/SKE 与 WFD RTSP 会话的衔接（只适配 + 参数位）；MICE 的 7250 控制通道协议（mDNS 广告 + 7250 监听骨架已通过 `mice-selftest`）；vkms 虚拟屏。
