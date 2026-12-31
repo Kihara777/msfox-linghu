@@ -16,6 +16,12 @@ nix shell --impure --expr 'let p = import (builtins.getFlake "nixpkgs") {}; in p
 
 # 阶段 1 自测（不需要 iwd/对端；普通 python3 就能跑）
 PYTHONPATH=<repo>/linghucast/src python3 -m linghucast wfd-selftest --timeout 8
+
+# 连接一个 WFD source 的 RTSP 并收流（可选落盘 TS）
+PYTHONPATH=<repo>/linghucast/src python3 -m linghucast connect --host <source-ip> --port 7236 --record /tmp/out.ts
+
+# 整链自测（假 source → connect → RTP 落盘 → GStreamer 解码）
+PYTHONPATH=<repo>/linghucast/src python3 -m linghucast connect-selftest --file /tmp/lc-test.ts
 ```
 
 输出：`connected to system bus` → `registered WFD Display Service (Sink=true…)` → `discovery requested` → `done; N peer(s) seen`。需要 root（system bus 的 `net.connman.iwd`）。

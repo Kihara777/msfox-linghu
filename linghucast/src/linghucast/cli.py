@@ -109,6 +109,35 @@ async def cmd_hdcp_selftest(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+async def cmd_connect(args: argparse.Namespace) -> int:
+    from .pipeline import run_connect
+
+    r = await run_connect(
+        args.host,
+        args.port,
+        record_path=args.record,
+        local_rtp_port=args.local_rtp_port,
+        content_protection=args.content_protection,
+        wait_playing=args.wait,
+        collect=args.collect,
+    )
+    for k, v in r.items():
+        print(f"[connect] {k}: {v}")
+    ok = r.get("state") == "playing" and r.get("rtp_packets", 0) > 0
+    print("[connect] PASS" if ok else "[connect] FAIL")
+    return 0 if ok else 1
+
+
+async def cmd_connect_selftest(args: argparse.Namespace) -> int:
+    from .selftest import run_connect_selftest
+
+    ok, result = await run_connect_selftest(args.file)
+    for k, v in result.items():
+        print(f"[cselftest] {k}: {v}")
+    print("[cselftest] PASS" if ok else "[cselftest] FAIL")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -138,6 +167,18 @@ def main(argv: list[str] | None = None) -> int:
     h = sub.add_parser("hdcp-selftest", help="外部 HDCP 2.x PoC 的自检（密钥不入库）")
     h.add_argument("--poc", default=None, help="指向 HDCP PoC 的 poc/ 目录")
 
+    co = sub.add_parser("connect", help="连接 WFD source 的 RTSP 并收 RTP（可选落盘）")
+    co.add_argument("--host", required=True)
+    co.add_argument("--port", type=int, default=7236)
+    co.add_argument("--record", default=None)
+    co.add_argument("--local-rtp-port", type=int, default=0)
+    co.add_argument("--content-protection", default="none")
+    co.add_argument("--wait", type=float, default=15.0)
+    co.add_argument("--collect", type=float, default=2.0)
+
+    cs = sub.add_parser("connect-selftest", help="pipeline 整链自测（假 source → connect → 落盘 → 解码）")
+    cs.add_argument("--file", required=True)
+
     args = ap.parse_args(argv)
     if args.cmd == "p2p-smoke":
         return asyncio.run(cmd_p2p_smoke(args))
@@ -151,6 +192,10 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_v4l2_play(args))
     if args.cmd == "hdcp-selftest":
         return asyncio.run(cmd_hdcp_selftest(args))
+    if args.cmd == "connect":
+        return asyncio.run(cmd_connect(args))
+    if args.cmd == "connect-selftest":
+        return asyncio.run(cmd_connect_selftest(args))
     return 2
 
 
