@@ -607,7 +607,8 @@ export function apply(ctx) {
   // ---- 安装说明 ----
   const NIXOS_SNIPPET = [
     'nixpkgs.lib.nixosSystem {',
-    '  specialArgs = { hostUser = "<user>"; };  // 本机登录名（模块参数，不是 NixOS 选项）',
+    '  system = "x86_64-linux";',
+    '  specialArgs = { hostUser = "<user>"; };  # 本机登录名（模块参数，不是 NixOS 选项）',
     '  modules = [',
     '    inputs.linghu.nixosModules.linghu',
     '    {',

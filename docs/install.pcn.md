@@ -9,6 +9,7 @@
 
 ```nix
 nixpkgs.lib.nixosSystem {
+  system = "x86_64-linux";
   specialArgs = { hostUser = "alice"; };  # 本機登録名（模組引数、非 NixOS 選択肢）
   modules = [
     inputs.linghu.nixosModules.linghu

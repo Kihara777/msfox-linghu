@@ -9,6 +9,7 @@
 
 ```nix
 nixpkgs.lib.nixosSystem {
+  system = "x86_64-linux";
   specialArgs = { hostUser = "alice"; };  # local login name (module arg, not a NixOS option)
   modules = [
     inputs.linghu.nixosModules.linghu

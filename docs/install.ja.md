@@ -9,6 +9,7 @@
 
 ```nix
 nixpkgs.lib.nixosSystem {
+  system = "x86_64-linux";
   specialArgs = { hostUser = "alice"; };  # ローカルログイン名（モジュール引数、NixOS オプションではない）
   modules = [
     inputs.linghu.nixosModules.linghu
