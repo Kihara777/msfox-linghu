@@ -8,6 +8,7 @@ let
   qtApp = pkgs.callPackage ../../qt-app { inherit liblinghu; };
   btKeyboard = pkgs.callPackage ../../bt-keyboard { };
   hostlink = pkgs.callPackage ../../hostlink { };
+  wpaCast = pkgs.callPackage ../../linghucast/nix/wpa-supplicant-cast.nix { };
   nixosSkills = pkgs.callPackage ../../assistant/nixos-skills { };
   assistantModelPaths = lib.mapAttrs (_: m: pkgs.fetchurl {
     name = m.fileName;
@@ -298,7 +299,8 @@ in
         ExecStart = "${linghud}/libexec/linghud";
         # socket 属组用专用组 linghu（上面 users.users.${hostUser}.extraGroups 已加入）；
         # 旧写法 LINGHUD_GROUP=users 会让 users 组成员都能访问 socket（多用户机上范围过大）
-        Environment = [ "LINGHUD_GROUP=linghu" ] ++ lib.optional (cfg.testTcp != "") ("LINGHUD_TCP=" + cfg.testTcp);
+        Environment = [ "LINGHUD_GROUP=linghu" "LINGHU_CAST_WPA=${wpaCast}/bin/wpa_supplicant" "LINGHU_CAST_HDCP_DIR=/var/lib/linghu/cast/hdcp" ]
+          ++ lib.optional (cfg.testTcp != "") ("LINGHUD_TCP=" + cfg.testTcp);
         StateDirectory = "linghud";
         Restart = "on-failure";
         RestartSec = 2;

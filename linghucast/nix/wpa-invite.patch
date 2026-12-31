@@ -1,0 +1,18 @@
+--- a/wpa_supplicant/p2p_supplicant.c
++++ b/wpa_supplicant/p2p_supplicant.c
+@@ -3737,6 +3737,15 @@
+ 		wpa_printf(MSG_DEBUG, "P2P: Invitation from " MACSTR
+ 			   " to join an active group (SSID: %s)",
+ 			   MAC2STR(sa), wpa_ssid_txt(ssid, ssid_len));
++		grp = wpas_get_p2p_group(wpa_s, ssid, ssid_len, go);
++		if (grp) {
++			wpa_printf(MSG_DEBUG, "P2P: Accept invitation to already "
++				   "running group " MACSTR,
++				   MAC2STR(grp->own_addr));
++			if (*go)
++				os_memcpy(group_bssid, grp->own_addr, ETH_ALEN);
++			goto accept_inv;
++		}
+ 		if (!is_zero_ether_addr(wpa_s->p2p_auth_invite) &&
+ 		    (ether_addr_equal(go_dev_addr, wpa_s->p2p_auth_invite) ||
+ 		     ether_addr_equal(sa, wpa_s->p2p_auth_invite))) {
