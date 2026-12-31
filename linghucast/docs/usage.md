@@ -111,7 +111,7 @@ streams:
 |---|---|
 | `cast.get` | 状态（`stopped`/`starting`/`waiting`/`connected`/`streaming`/`recording`/`error`）、设备、IP、`rtp_packets`/`rtp_bytes`、`recording`、`hdcp_authenticated`、`error` |
 | `cast.start` / `cast.stop` | 开/关接收：停 NetworkManager/iwd → wpa_supplicant P2P GO（WFD IE、持久组、WPS PBC）+ 内置 DHCP → `waiting` |
-| `cast.record.start` / `cast.record.stop` | TS 落盘，默认 `/var/lib/linghu/cast/rec-<时间>.ts` |
+| `cast.record.start` / `cast.record.stop` | 参数 `{path?, codec?}`；默认 `/var/lib/linghu/cast/rec-<时间>.ts`。`codec=h264/hevc` → GStreamer 转码录制（x264enc / x265enc → mpegtsmux）；`codec=ts` 或省略 → 原样 TS 直录（不重编码） |
 | `cast.config.get` / `cast.config.set` | `auto_bt_switch`、`auto_fullscreen`、`codec`、`l1..l4`；落盘 `/var/lib/linghu/cast/config.json`（`LINGHU_CAST_CONFIG` 可覆盖） |
 
 环境变量（NixOS 的 `linghud` 服务模块已设前两项）：
@@ -126,8 +126,11 @@ Qt 前端「虚拟屏幕」页分 **输入** / **输出** 两标签：输入页�
 监看画面读 `/dev/video10`（YUYV / UYVY / NV12 / NV21 / I420），全屏监看窗由
 `cast_fullscreen_enter` / `cast_fullscreen_toggle` 事件控制，Esc 退出。
 
+「编码」下拉三项对应 `cast.record.start` 的 `codec`：H.264 / HEVC（转码录制）与「原始 TS（不转码）」（直录）。
+「保存位置」旁的「选择目录…」选定目录后，录制以 `<目录>/rec-<时间戳>.ts` 的绝对路径传给 `cast.record.start`。
+
 蓝牙模式下的 L1~L4：`cast.l1..l4` 非空且 btkbd 为 connected 时走
-`record_toggle` / `screen_toggle` / `bt_toggle` / `fullscreen_toggle`，**优先于**默认的 L1~L4 自定义；
+`record_toggle` / `screen_toggle` / `bt_toggle` / `fullscreen_toggle` / `vdisplay_toggle`，**优先于**默认的 L1~L4 自定义；
 cast 连上且对端设备在本机 BlueZ 已配对（`Name=` 匹配）时自动 `btkbd start`，`auto_fullscreen` 时推全屏事件。
 
 ## 现状（2026-12-31）
