@@ -22,6 +22,9 @@
 | 15 | C 版 `cast.*` 与配置（临时 linghud，`LINGHUD_SOCKET=/tmp/lc-linghud-test.sock`） | socket 调 `cast.get` / `cast.start` / `cast.stop` / `cast.config.get` / `cast.config.set` / `cast.record.start` | 配置可回读；`cast.start` → `starting` → **`waiting`**（玲珑上实跑） |
 | 16 | C 版 M2 无线（wpa_supplicant P2P GO） | `cast.start` 后查 `iw dev` / `ip addr` / `/run/linghucast/wpa.log` | `p2p-wlan0-0` GO `ssid DIRECT-A3`、`192.168.49.1/24`、`WPS-PBC-ACTIVE`、持久组 `P2P-GROUP-STARTED … [PERSISTENT]` |
 | 17 | C 版 HDCP 2.x 线协议（假 transmitter，Python 驱动 `ll__cast_hdcp_start`） | `HDCP2.1`（pd=0）与 `HDCP2.0`（pd=1）各跑一遍 AKE/LC/SKE | 两版本都过：`H ok True`、`L ok True`、`hdcp flag True` |
+| 18 | C 版流线程（RTSP 客户端 / RTP / TS 录制）假 source 自测 | `ll__cast_stream_test_start`（测试入口，绕过 P2P）连本机假 WFD source：OPTIONS → SET_PARAMETER(wfd_trigger_method: SETUP) → SETUP → PLAY → RTP(PT=33, `lc-test.ts` 34968 B) | 消息顺序 `RTSP/1.0:1 → OPTIONS:1 → RTSP/1.0:3 → SETUP:2 → PLAY:3`；`state` 4(streaming) → 5(recording)；`rtp_packets=27`、`rtp_bytes=34968`；录制文件 34968 B、首字节 `0x47`（TS 同步字节） |
+
+18 顺带抓到一个真 bug：`cast_stream_main` 的 RTSP 响应解析写成了 `atoi(buf + 5)`，对 `"RTSP/1.0 200 OK"` 读到的是版本号 `1` 而不是状态码 200 —— SETUP 之后永远不发 PLAY、`streaming` 进不去。已改为取空格后的状态码；假 source 自测通过后才确认修好。
 
 （15–17 是 2026-12-31 晚 C 实现的验证；16 的 GO 起来但**对端没连上过**，见下。）
 
