@@ -3132,6 +3132,7 @@ btModeStatus->setVisible(true);
     auto *castCodec = new QComboBox;
     castCodec->addItem(QStringLiteral("H.264"), QStringLiteral("h264"));
     castCodec->addItem(QStringLiteral("HEVC"), QStringLiteral("hevc"));
+    castCodec->addItem(T("原始 TS（不转码）"), QStringLiteral("ts"));
     castCodecRow->addWidget(castCodec, 1);
     il->addLayout(castCodecRow);
     auto *castPath = mkLabel(T("保存位置：/var/lib/linghu/cast/rec-<时间>.ts"), "dim");
@@ -3191,6 +3192,7 @@ btModeStatus->setVisible(true);
     });
     QObject::connect(castRecord, &QCheckBox::toggled, [&](bool on) {
         QJsonObject params;
+        if (on) params.insert(QStringLiteral("codec"), castCodec->currentData().toString());
         if (on && !castSaveDir.isEmpty()) {
             params.insert(QStringLiteral("path"), castSaveDir + QStringLiteral("/rec-")
                 + QString::number(QDateTime::currentSecsSinceEpoch()) + QStringLiteral(".ts"));
