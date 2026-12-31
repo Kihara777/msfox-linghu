@@ -138,6 +138,17 @@ async def cmd_connect_selftest(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+async def cmd_view(args: argparse.Namespace) -> int:
+    from .outputs import view_ts
+
+    r = view_ts(args.file, decoder=args.decoder, timeout=args.timeout)
+    for k, v in r.items():
+        print(f"[view] {k}: {v}")
+    ok = r.get("error") == "" and r.get("event") != "timeout"
+    print("[view] PASS" if ok else "[view] FAIL")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -164,6 +175,11 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--device", default="/dev/video10")
     v.add_argument("--decoder", choices=["sw", "vaapi"], default="sw")
     v.add_argument("--timeout", type=float, default=15.0)
+
+    vw = sub.add_parser("view", help="GStreamer 窗口播放 TS（监看）")
+    vw.add_argument("--file", required=True)
+    vw.add_argument("--decoder", choices=["sw", "vaapi"], default="sw")
+    vw.add_argument("--timeout", type=float, default=30.0)
 
     h = sub.add_parser("hdcp-selftest", help="外部 HDCP 2.x PoC 的自检（密钥不入库）")
     h.add_argument("--poc", default=None, help="指向 HDCP PoC 的 poc/ 目录")
@@ -197,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_connect(args))
     if args.cmd == "connect-selftest":
         return asyncio.run(cmd_connect_selftest(args))
+    if args.cmd == "view":
+        return asyncio.run(cmd_view(args))
     return 2
 
 

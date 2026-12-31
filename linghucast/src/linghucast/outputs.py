@@ -40,3 +40,30 @@ def v4l2_play(
         result["error"] = f"{err.message} ({dbg})"
     pipeline.set_state(Gst.State.NULL)
     return result
+
+
+def view_ts(ts_path: str, decoder: str = "sw", timeout: float = 30.0) -> dict:
+    """用 GStreamer 窗口播放 TS（监看）。需要图形会话（Wayland/X11）。"""
+    from .media import _gst
+
+    Gst = _gst()
+    if decoder == "vaapi":
+        desc = (
+            f'filesrc location="{ts_path}" ! tsdemux ! h264parse ! vah264dec ! '
+            "vapostproc ! videoconvert ! autovideosink sync=false"
+        )
+    else:
+        desc = (
+            f'filesrc location="{ts_path}" ! tsdemux ! decodebin ! videoconvert ! '
+            "autovideosink sync=false"
+        )
+    pipeline = Gst.parse_launch(desc)
+    pipeline.set_state(Gst.State.PLAYING)
+    bus = pipeline.get_bus()
+    msg = bus.timed_pop_filtered(int(timeout * Gst.SECOND), Gst.MessageType.EOS | Gst.MessageType.ERROR)
+    result = {"event": str(msg.type) if msg is not None else "timeout", "error": ""}
+    if msg is not None and msg.type == Gst.MessageType.ERROR:
+        err, dbg = msg.parse_error()
+        result["error"] = f"{err.message} ({dbg})"
+    pipeline.set_state(Gst.State.NULL)
+    return result

@@ -78,7 +78,7 @@ linghucast/
 - 解码：`media.py` 的 `decode_ts(decoder="sw"|"vaapi", codec="auto"|"h264"|"h265")` —— 软件用 `tsdemux → decodebin`；VAAPI 用 `h264parse/vah264dec` 或 `h265parse/vah265dec`（+ `vapostproc`）；auto 先试 h264 再 h265。玲珑上 VAAPI PASS：H.264（`frames=10 320x240 codec=h264`）、HEVC（`codec=h265`）；HEVC 软解 `codec=auto` 也 PASS；`/dev/dri/renderD128`。离线验证（ffmpeg 生成的 320x240 H.264 TS）：`frames=10 320x240` PASS。运行需 nix shell 提供的 GStreamer 插件与 `GI_TYPELIB_PATH` / `GST_PLUGIN_SYSTEM_PATH_1_0` / `GST_PLUGIN_SCANNER`（gst-python 的 `Gst` typelib 在 gstreamer 的 lib 输出里，symlinkJoin 不一定并得全；拼各插件包的 `lib/gstreamer-1.0` 得到 257 个插件）。
 - 串联验证：`chain-selftest --file <ts>` —— TS 切 188B 包 → RTP 发给 `RtpReceiver`（落盘）→ `decode_ts` 解码；结果 34968 B / 186 包 / 34968 B out / `frames=10 320x240` PASS。
 - 输出分支：
-  - 监看：窗口或 vkms 虚拟屏
+  - 监看：`outputs.view_ts()`（GStreamer `autovideosink`，CLI `view --file`）——玲珑 Wayland 会话里开窗播放 10s TS，KWin ScreenShot2 截全屏 PNG 确认彩条窗口在桌面上（1920x1080，RGBA8888 raw → ffmpeg 转 PNG）。可作以后的窗口 sink 基础；vkms 虚拟屏未验。
   - 录制：文件
   - v4l2loopback `/dev/videoN` → go2rtc（WebRTC/RTSP/MJPEG）→ 局域网/USB4 设备看
     - 玲珑 nixos：`boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ]`、`boot.kernelModules = [ "v4l2loopback" ]`、`boot.extraModprobeConfig = "options v4l2loopback video_nr=10 card_label=\"LinghuCast\" exclusive_caps=1"`（私仓 nixos/system/linghucast.nix）
