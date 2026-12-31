@@ -259,9 +259,26 @@ int ll_cast_config_get(struct ll_cast_config *out)
   return LL_OK;
 }
 
+static bool cast_codec_valid(const char *c)
+{
+  return !c[0] || strcmp(c, "h264") == 0 || strcmp(c, "hevc") == 0;
+}
+
+static bool cast_action_valid(const char *a)
+{
+  if (!a[0]) return true;
+  return strcmp(a, "record_toggle") == 0 || strcmp(a, "screen_toggle") == 0 ||
+         strcmp(a, "bt_toggle") == 0 || strcmp(a, "fullscreen_toggle") == 0 ||
+         strcmp(a, "vdisplay_toggle") == 0;
+}
+
 int ll_cast_config_set(const struct ll_cast_config *cfg)
 {
   if (!cfg) return LL_ERR_INVAL;
+  if (!cast_codec_valid(cfg->codec)) return LL_ERR_INVAL;
+  if (!cast_action_valid(cfg->l1) || !cast_action_valid(cfg->l2) ||
+      !cast_action_valid(cfg->l3) || !cast_action_valid(cfg->l4))
+    return LL_ERR_INVAL;
   pthread_mutex_lock(&g_lock);
   cfg_load_locked();
   g_cfg = *cfg;
