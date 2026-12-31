@@ -6996,6 +6996,7 @@ btModeStatus->setVisible(true);
     QObject::connect(fsEsc, &QShortcut::activated, [fsWin] { fsWin->hide(); });
     auto *castV4lTimer = new QTimer(&win);
     QObject::connect(castV4lTimer, &QTimer::timeout, [&]() {
+        if (!castLive && fsWin->isVisible()) fsWin->hide();
         const bool need = castLive || fsWin->isVisible();
         if (!need) {
             if (castPrev->isOpen()) castPrev->close();
@@ -7038,8 +7039,14 @@ btModeStatus->setVisible(true);
             const QString action = e.value("action").toString();
             if (kind == "cast_fullscreen_enter") {
                 fsWin->showFullScreen();
+                fsWin->raise();
+                fsWin->activateWindow();
             } else if (kind == "cast_fullscreen_toggle") {
-                if (fsWin->isVisible()) fsWin->hide(); else fsWin->showFullScreen();
+                if (fsWin->isVisible()) fsWin->hide(); else {
+                    fsWin->showFullScreen();
+                    fsWin->raise();
+                    fsWin->activateWindow();
+                }
             } else if (kind == "osd_big_open") {
                 bigOsd.open(T("Fn 快捷键总览"), bigItems, 4, T("按住 Meta：按 Fn 键（松开触发）；松开 Meta 取消"));
             } else if (kind == "osd_big_close") {

@@ -467,10 +467,8 @@ static int apply_policy(void)
   struct profile *p = NULL;
   if (strcmp(g_mode, "manual") == 0) p = &g_profile_manual;
   else {
-    struct ll_sensors ss;
-    memset(&ss, 0, sizeof ss);
-    ll_sensors_read(&ss);
-    const bool ac = ss.ac_online;
+    /* 用后台线程维护的快照（g_snap）；这里不再现场读 sysfs（amdgpu SMU 卡住时 read 不返回） */
+    const bool ac = g_snap.ac_online;
     if (strcmp(g_style, "performance") == 0) p = ac ? &g_profile_perf : &g_profile_perf_dc;
     else if (strcmp(g_style, "battery") == 0) p = ac ? &g_profile_batt : &g_profile_batt_dc;
     else p = ac ? &g_profile_quiet : &g_profile_quiet_dc;
