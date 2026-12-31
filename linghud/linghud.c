@@ -1819,6 +1819,127 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     return;
   }
 
+  if (strcmp(method, "cast.get") == 0) {
+    struct ll_cast_status st;
+    if (ll_cast_get(&st) != LL_OK) {
+      reply(out, outlen, id, false, "\"cast get failed\"");
+      return;
+    }
+    char dev[160], ip[128], err[320], buf[1024];
+    json_escape_str(dev, sizeof dev, st.device);
+    json_escape_str(ip, sizeof ip, st.ip);
+    json_escape_str(err, sizeof err, st.error);
+    snprintf(buf, sizeof buf,
+             "{\"state\":\"%s\",\"device\":\"%s\",\"ip\":\"%s\","
+             "\"rtp_packets\":%llu,\"rtp_bytes\":%llu,\"recording\":%s,"
+             "\"hdcp_authenticated\":%s,\"error\":\"%s\"}",
+             ll_cast_state_name(st.state), dev, ip,
+             (unsigned long long)st.rtp_packets,
+             (unsigned long long)st.rtp_bytes,
+             st.recording ? "true" : "false",
+             st.hdcp_authenticated ? "true" : "false", err);
+    reply(out, outlen, id, true, buf);
+    return;
+  }
+
+  if (strcmp(method, "cast.start") == 0) {
+    int rc = ll_cast_start();
+    if (rc != LL_OK) {
+      char e[96];
+      snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc));
+      reply(out, outlen, id, false, e);
+      return;
+    }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
+  if (strcmp(method, "cast.stop") == 0) {
+    int rc = ll_cast_stop();
+    if (rc != LL_OK) {
+      char e[96];
+      snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc));
+      reply(out, outlen, id, false, e);
+      return;
+    }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
+  if (strcmp(method, "cast.record.start") == 0) {
+    char path[256] = { 0 }, codec[16] = { 0 };
+    get_str(line, "path", path, sizeof path);
+    get_str(line, "codec", codec, sizeof codec);
+    int rc = ll_cast_record_start(path[0] ? path : NULL, codec[0] ? codec : NULL);
+    if (rc != LL_OK) {
+      char e[96];
+      snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc));
+      reply(out, outlen, id, false, e);
+      return;
+    }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
+  if (strcmp(method, "cast.record.stop") == 0) {
+    char path[256] = { 0 };
+    unsigned long long bytes = 0;
+    int rc = ll_cast_record_stop(path, sizeof path, &bytes);
+    if (rc != LL_OK) {
+      char e[96];
+      snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc));
+      reply(out, outlen, id, false, e);
+      return;
+    }
+    char p[320], buf[640];
+    json_escape_str(p, sizeof p, path);
+    snprintf(buf, sizeof buf, "{\"ok\":true,\"path\":\"%s\",\"bytes\":%llu}", p, bytes);
+    reply(out, outlen, id, true, buf);
+    return;
+  }
+
+  if (strcmp(method, "cast.config.get") == 0) {
+    struct ll_cast_config c;
+    if (ll_cast_config_get(&c) != LL_OK) {
+      reply(out, outlen, id, false, "\"cast config get failed\"");
+      return;
+    }
+    char b1[64], b2[64], b3[64], b4[64], buf[1024];
+    json_escape_str(b1, sizeof b1, c.l1);
+    json_escape_str(b2, sizeof b2, c.l2);
+    json_escape_str(b3, sizeof b3, c.l3);
+    json_escape_str(b4, sizeof b4, c.l4);
+    snprintf(buf, sizeof buf,
+             "{\"auto_bt_switch\":%s,\"auto_fullscreen\":%s,\"codec\":\"%s\","
+             "\"l1\":\"%s\",\"l2\":\"%s\",\"l3\":\"%s\",\"l4\":\"%s\"}",
+             c.auto_bt_switch ? "true" : "false",
+             c.auto_fullscreen ? "true" : "false", c.codec, b1, b2, b3, b4);
+    reply(out, outlen, id, true, buf);
+    return;
+  }
+
+  if (strcmp(method, "cast.config.set") == 0) {
+    struct ll_cast_config c;
+    ll_cast_config_get(&c);
+    bool b;
+    if (get_bool(line, "auto_bt_switch", &b)) c.auto_bt_switch = b;
+    if (get_bool(line, "auto_fullscreen", &b)) c.auto_fullscreen = b;
+    get_str(line, "codec", c.codec, sizeof c.codec);
+    get_str(line, "l1", c.l1, sizeof c.l1);
+    get_str(line, "l2", c.l2, sizeof c.l2);
+    get_str(line, "l3", c.l3, sizeof c.l3);
+    get_str(line, "l4", c.l4, sizeof c.l4);
+    int rc = ll_cast_config_set(&c);
+    if (rc != LL_OK) {
+      char e[96];
+      snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc));
+      reply(out, outlen, id, false, e);
+      return;
+    }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
   if (strcmp(method, "deps.get") == 0) {
     size_t n = 0;
     const struct ll_dependency_info *d = ll_dependencies(&n);

@@ -94,6 +94,54 @@ struct ll_input_event { unsigned type; unsigned code; int value; };
 int ll_events_read_raw(int fd, struct ll_input_event *out, int max, int timeout_ms); /* MSC_SCAN + EV_KEY 原始事件 */
 void ll_events_close(int fd);
 
+/* ---------- cast（LinghuCast：Wi-Fi Display sink） ---------- */
+enum ll_cast_state {
+  LL_CAST_STOPPED = 0,
+  LL_CAST_STARTING,
+  LL_CAST_WAITING,
+  LL_CAST_CONNECTED,
+  LL_CAST_STREAMING,
+  LL_CAST_RECORDING,
+  LL_CAST_ERROR,
+};
+
+#define LL_CAST_DEVICE_MAX 64
+#define LL_CAST_IP_MAX 48
+#define LL_CAST_ERROR_MAX 128
+#define LL_CAST_ACTION_MAX 24
+
+struct ll_cast_status {
+  enum ll_cast_state state;
+  char device[LL_CAST_DEVICE_MAX];
+  char ip[LL_CAST_IP_MAX];
+  unsigned long long rtp_packets;
+  unsigned long long rtp_bytes;
+  bool recording;
+  bool hdcp_authenticated;
+  char error[LL_CAST_ERROR_MAX];
+};
+
+struct ll_cast_config {
+  bool auto_bt_switch;         /* 蓝牙键盘/触摸板配对设备连上后自动切蓝牙模式 + 全屏 */
+  bool auto_fullscreen;
+  char codec[16];              /* "h264" / "hevc" */
+  /* 蓝牙模式下 L1~L4 的动作；空 = 用默认 L1~L4 自定义。
+   * 动作名：record_toggle / screen_toggle / bt_toggle / fullscreen_toggle */
+  char l1[LL_CAST_ACTION_MAX];
+  char l2[LL_CAST_ACTION_MAX];
+  char l3[LL_CAST_ACTION_MAX];
+  char l4[LL_CAST_ACTION_MAX];
+};
+
+const char *ll_cast_state_name(enum ll_cast_state s);
+int ll_cast_get(struct ll_cast_status *out);
+int ll_cast_start(void);
+int ll_cast_stop(void);
+int ll_cast_record_start(const char *path, const char *codec);
+int ll_cast_record_stop(char *path, size_t n, unsigned long long *bytes);
+int ll_cast_config_get(struct ll_cast_config *out);
+int ll_cast_config_set(const struct ll_cast_config *cfg);
+
 /* ---------- 依赖自述：本库运行时需要什么 ---------- */
 enum ll_dep_kind {
   LL_DEP_LIBC = 0,       /* ELF DT_NEEDED */
