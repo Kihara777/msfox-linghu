@@ -325,6 +325,8 @@ static void cast_state_set(enum ll_cast_state s)
   g_st.state = s;
   if (s != LL_CAST_ERROR) g_st.error[0] = '\0';
   pthread_mutex_unlock(&g_lock);
+  fprintf(stderr, "[cast] state -> %s\n", ll_cast_state_name(s));
+  fflush(stderr);
 }
 
 static void cast_error_set(const char *msg)
@@ -341,6 +343,8 @@ static void cast_dev_set(const char *dev, const char *ip)
   if (dev) snprintf(g_st.device, sizeof g_st.device, "%s", dev);
   if (ip) snprintf(g_st.ip, sizeof g_st.ip, "%s", ip);
   pthread_mutex_unlock(&g_lock);
+  if (dev && *dev) { fprintf(stderr, "[cast] peer %s\n", dev); fflush(stderr); }
+  if (ip && *ip) { fprintf(stderr, "[cast] peer ip %s\n", ip); fflush(stderr); }
 }
 
 static void cast_exec(const char *const argv[])
@@ -555,7 +559,7 @@ static void cast_dhcp_handle(int fd, const unsigned char *frame, size_t len)
   out[12] = 0x08; out[13] = 0x00;
   unsigned char *oip = out + 14;
   oip[0] = 0x45;
-  size_t dhcplen = 240 + 3 + 6 + 6 + 6 + 1; /* options: 53+54+51+1+3+6 */
+  size_t dhcplen = 240 + 3 + 6 + 6 + 6 + 6 + 6 + 1; /* options: 53,54,51,1,3,6,end */
   size_t total = 20 + 8 + dhcplen;
   oip[2] = (unsigned char)(total >> 8);
   oip[3] = (unsigned char)(total & 0xff);
@@ -642,6 +646,10 @@ static void cast_handle_line(const char *line)
       if (pthread_create(&g_stream_thread, NULL, cast_stream_main, NULL) == 0)
         g_stream_started = true;
     }
+  } else if (strstr(line, "WPS-TIMEOUT")) {
+    if (!g_stop) cast_wpa_cmd(g_go_if, "WPS_PBC", NULL, 0);
+  } else if (strstr(line, "P2P-PROV-DISC-PBC-REQ")) {
+    if (!g_stop) cast_wpa_cmd(g_go_if, "WPS_PBC", NULL, 0);
   } else if (strstr(line, "AP-STA-DISCONNECTED")) {
     g_stream_run = 0;
     if (!g_stop) {
@@ -657,6 +665,8 @@ static void cast_poll_log(void)
   if (!g_log_fp) {
     g_log_fp = fopen(CAST_WPA_LOG, "r");
     if (!g_log_fp) return;
+    /* 从末尾开始：旧日志里的 AP-STA-CONNECTED/DISCONNECTED 不能被重放 */
+    fseek(g_log_fp, 0, SEEK_END);
   }
   char line[1024];
   while (fgets(line, sizeof line, g_log_fp)) cast_handle_line(line);
