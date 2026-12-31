@@ -412,8 +412,10 @@ export function apply(ctx) {
         target: describeTarget(t),
         targetSource: t.source,
         reachable: state.ok === true,
-        error: state.ok ? undefined : state.error,
       };
+      // 不要给成功路径留 error: undefined —— DSH 的 tool 输出要求 lossless JSON，
+      // 含 undefined 的值会被判 invalid output（2026-12-31 实测）
+      if (!state.ok) out.error = state.error;
       if (state.ok) {
         out.state = state.result;
         const si = await callDaemon('sysinfo.get');
