@@ -58,9 +58,17 @@ linghucast/
 
 ### 4.2 WFD 会话（RTSP）
 
-- sink 侧 RTSP 服务监听 7236，处理 M1–M7：
-  `OPTIONS` → `GET_PARAMETER`（`wfd_video_formats`, `wfd_audio_codecs`, `wfd_client_rtp_ports`, `wfd_content_protection` …）→ `SET_PARAMETER`（触发器/UIBC）→ `SETUP` → `PLAY`（RTP over UDP/MPEG-TS）→ `TEARDOWN`。
-- 本地先用脚本/录制的 RTSP 报文对测；再接真实对端。
+**方向（2026-12-31 修正）**：sink 是 **RTSP 客户端**——sink 主动连接 source 的 7236 端口（见 miraclecast `ctl-sink.c`）。同一条 TCP 连接是双向的：source 也会向 sink 发 `OPTIONS` / `GET_PARAMETER` / `SET_PARAMETER`。
+
+自测序列（`wfd-selftest`，假 source 驱动，已 PASS）：
+
+1. source → sink `OPTIONS`（`Require: org.wfa.wfd1.0`）→ sink `200` + `Public`（并回发 `OPTIONS`）
+2. source → sink `GET_PARAMETER`（`wfd_video_formats` / `wfd_audio_codecs` / `wfd_client_rtp_ports`）→ sink `200` + 能力参数
+3. source → sink `SET_PARAMETER`（`wfd_presentation_URL` + `wfd_trigger_method: SETUP`）→ sink `200`
+4. sink → source `SETUP`（`Transport: RTP/AVP/UDP;unicast;client_port=7236`）→ source `200`（`Session` / `server_port`）
+5. sink → source `PLAY`（`Session`）→ source `200` → `state=playing`
+
+实现：`src/linghucast/rtsp.py`（消息编解码 + 双向连接 / CSeq 配对）、`wfd_sink.py`（会话状态机）、`selftest.py`（假 source）。媒体（RTP over UDP / MPEG-TS）在 PLAY 之后。
 
 ### 4.3 媒体
 

@@ -1,4 +1,4 @@
-"""linghucast 命令行入口（阶段 0：iwd WFD P2P 冒烟）。"""
+"""linghucast 命令行入口（阶段 0：iwd WFD P2P 冒烟；阶段 1：WFD RTSP 自测）。"""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ import asyncio
 import sys
 import time
 
-from .iwd_wfd import IwdDbusError, IwdWfd, system_bus
-
 
 async def cmd_p2p_smoke(args: argparse.Namespace) -> int:
+    from .iwd_wfd import IwdDbusError, IwdWfd, system_bus
+
     bus = await system_bus()
     wfd = IwdWfd(bus, args.device)
     print("[linghucast] connected to system bus")
@@ -59,6 +59,16 @@ async def cmd_p2p_smoke(args: argparse.Namespace) -> int:
         bus.disconnect()
 
 
+async def cmd_wfd_selftest(args: argparse.Namespace) -> int:
+    from .selftest import run_selftest
+
+    ok, result = await run_selftest(timeout=args.timeout)
+    for k, v in result.items():
+        print(f"[selftest] {k}: {v}")
+    print("[selftest] PASS" if ok else "[selftest] FAIL")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -68,9 +78,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--device", default="/net/connman/iwd/0")
     p.add_argument("--content-protection", action="store_true")
 
+    s = sub.add_parser("wfd-selftest", help="假 source + sink 的 M1–M7 自测")
+    s.add_argument("--timeout", type=float, default=8.0)
+
     args = ap.parse_args(argv)
     if args.cmd == "p2p-smoke":
         return asyncio.run(cmd_p2p_smoke(args))
+    if args.cmd == "wfd-selftest":
+        return asyncio.run(cmd_wfd_selftest(args))
     return 2
 
 
