@@ -69,6 +69,16 @@ async def cmd_wfd_selftest(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+async def cmd_decode_selftest(args: argparse.Namespace) -> int:
+    from .media import decode_ts
+
+    stats = decode_ts(args.file, max_frames=args.max_frames)
+    print(f"[linghucast] frames={stats.frames} {stats.width}x{stats.height}")
+    ok = stats.frames > 0
+    print("[linghucast] decode-selftest PASS" if ok else "[linghucast] decode-selftest FAIL")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -81,11 +91,17 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("wfd-selftest", help="假 source + sink 的 M1–M7 自测")
     s.add_argument("--timeout", type=float, default=8.0)
 
+    d = sub.add_parser("decode-selftest", help="离线解码 MPEG-TS 并统计帧数")
+    d.add_argument("--file", required=True)
+    d.add_argument("--max-frames", type=int, default=0)
+
     args = ap.parse_args(argv)
     if args.cmd == "p2p-smoke":
         return asyncio.run(cmd_p2p_smoke(args))
     if args.cmd == "wfd-selftest":
         return asyncio.run(cmd_wfd_selftest(args))
+    if args.cmd == "decode-selftest":
+        return asyncio.run(cmd_decode_selftest(args))
     return 2
 
 

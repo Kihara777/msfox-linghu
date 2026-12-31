@@ -3,7 +3,8 @@
 玲珑的 **Miracast / Wi-Fi Display 接收端（sink）**：让 Windows 的「投影到此电脑」、安卓的「无线投屏」投到玲珑，画面能在玲珑里监看、录制，并能经 v4l2loopback 转给局域网设备（wireless display → LAN webcam）。
 
 > 状态（2026-12-31）：**阶段 0** iwd `RegisterDisplayService(Sink)` + `RequestDiscovery` 通过（常驻 D-Bus 客户端；附近无 WFD 源，`GetPeers` 返回 0）；
-> **阶段 1** 完成：WFD RTSP M1–M7 + PLAY 后 RTP 接收自测通过（`wfd-selftest` PASS：`sink_state=playing`、`rtp_packets=5`、PT 33 / 188 B TS）。设计见 [docs/design.md](docs/design.md)。
+> **阶段 1** 完成：WFD RTSP M1–M7 + PLAY 后 RTP 接收自测通过（`wfd-selftest` PASS：`sink_state=playing`、`rtp_packets=5`、PT 33 / 188 B TS）。
+> **阶段 2** 解码：GStreamer 离线解 MPEG-TS 通过（`decode-selftest` PASS：`frames=10 320x240`）；真实对端未验。设计见 [docs/design.md](docs/design.md)。
 
 ## 快速开始（开发态）
 
