@@ -772,6 +772,10 @@ static void cast_thread_stop(void)
 #define CAST_STREAM_PORT 7236
 #define CAST_SOURCE_IP "192.168.49.100"
 
+/* 默认连 DHCP 发给对端的地址；测试入口可改（见 ll__cast_stream_test_start）。 */
+static char g_rtsp_host[64] = CAST_SOURCE_IP;
+static int g_rtsp_port = CAST_STREAM_PORT;
+
 static int cast_send_all(int fd, const void *data, size_t n)
 {
   const char *p = data;
@@ -866,8 +870,8 @@ static void *cast_stream_main(void *arg)
     struct sockaddr_in sa;
     memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
-    sa.sin_port = htons(CAST_STREAM_PORT);
-    inet_pton(AF_INET, CAST_SOURCE_IP, &sa.sin_addr);
+    sa.sin_port = htons(g_rtsp_port);
+    inet_pton(AF_INET, g_rtsp_host, &sa.sin_addr);
     if (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0) break;
     close(fd);
     fd = -1;
@@ -910,7 +914,9 @@ static void *cast_stream_main(void *arg)
     int cseq = atoi(cseqs);
 
     if (strncmp(buf, "RTSP/", 5) == 0) {
-      int code = atoi(buf + 5);
+      /* 状态行形如 "RTSP/1.0 200 OK"：取版本号后面的状态码（buf+5 是 "1.0 …"） */
+      const char *sp = strchr(buf, ' ');
+      int code = sp ? atoi(sp + 1) : 0;
       if (code == 200 && cseq == setup_cseq && setup_cseq >= 0) {
         char sess[128], tr[256];
         cast_hdr(buf, "Session", sess, sizeof sess);
@@ -1011,4 +1017,32 @@ static void *cast_stream_main(void *arg)
   close(fd);
   g_stream_run = 0;
   return NULL;
+}
+
+/* 测试/调试入口：绕过 P2P 与 wpa_supplicant，让 RTSP/RTP 流线程直连一个假 source。
+ * 只在验证脚本里用；产品路径仍然是 cast_worker 在 connected 后起流线程。 */
+int ll__cast_stream_test_start(const char *host, int port)
+{
+  if (!host || !*host || port <= 0) return LL_ERR_INVAL;
+  if (g_stream_started) return LL_ERR_BUSY;
+  snprintf(g_rtsp_host, sizeof g_rtsp_host, "%s", host);
+  g_rtsp_port = port;
+  g_stream_run = 1;
+  if (pthread_create(&g_stream_thread, NULL, cast_stream_main, NULL) != 0) {
+    g_stream_run = 0;
+    return LL_ERR_INTERNAL;
+  }
+  g_stream_started = true;
+  return LL_OK;
+}
+
+void ll__cast_stream_test_stop(void)
+{
+  g_stream_run = 0;
+  if (g_stream_started) {
+    pthread_join(g_stream_thread, NULL);
+    g_stream_started = false;
+  }
+  snprintf(g_rtsp_host, sizeof g_rtsp_host, "%s", CAST_SOURCE_IP);
+  g_rtsp_port = CAST_STREAM_PORT;
 }
