@@ -41,8 +41,9 @@
 
 ## 未做 / 未验
 
-- **性能**：linghud 侧已加状态快照（`d69a80c`：主循环每秒采一次；`state.get`/`sensors.get`/`gpu.get` 读快照并输出 `snapshot_age_ms`，实测 state.get 10–14 ms）；**Qt 端异步收取未做**（仍同步 RPC）。
-- **字段允许列表**：已修（`2d3c4f2`：PC 助手与 device_state 工具只用白名单字段）。
-- **助手独立低权限账户**：未做——需要先确认模型目录对低权限用户的读权限，并在设备上验证。
-- **真机验证**：EC 回读、GPU、蓝牙、USB4 与完整 NixOS/Qt 构建均未在本轮复跑；验证限于：`linghud/tests/test.sh`（PROTOCOL: OK，含 3 秒校准等待调整）、`hostlink/tests/test_hostlinkd.py`（7 项通过）、手工分帧脚本、代码路径核对。
+- **性能**：已修 — linghud 状态快照（`d69a80c`，实测 `state.get` 10–14 ms）+ Qt 异步收取（`ea6d5b6`：QThreadPool 后台取 9 个 RPC，主线程 `applyRefresh`，busy 防重入；`nix build #linghu-qt` 通过）。
+- **字段允许列表**：已修（`2d3c4f2`）。
+- **Nix 求值测试**：已做（`e10e78a`：`tests/nix-eval-examples.py` 对 README / docs/install.md / dsh-plugin 的 NIXOS_SNIPPET 三份示例求值，3/3；install 与 DSH 示例补 `system` 行、DSH 注释 `//` → `#`）。
+- **助手独立低权限账户**：按狐莉指示不做（无视）。
+- **真机验证**：2026-12-31 09:26 设备不可达（LAN ping 无响应、`thunderbolt0` 不存在），EC 回读 / GPU / 蓝牙 / USB4 未复跑。
 - 评审原文提到的 `linghu-review-checks.py` 未随报告提供，本轮没有运行该脚本。
