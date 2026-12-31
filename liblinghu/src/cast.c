@@ -751,6 +751,20 @@ static void *cast_worker(void *arg)
   while (!g_stop) {
     if (g_dhcp_fd >= 0) cast_dhcp_poll(g_dhcp_fd);
     cast_poll_log();
+    /* GO 接口被别的管理进程（NetworkManager/iwd）抢走或 wpa 死掉：
+     * 不能再假装还在 waiting —— 手机这时候根本搜不到 Linghu Cast */
+    if (g_go_if[0] && if_nametoindex(g_go_if) == 0) {
+      cast_error_set("P2P group interface disappeared (wireless taken over)");
+      break;
+    }
+    if (g_wpa_pid > 0) {
+      int wst = 0;
+      if (waitpid(g_wpa_pid, &wst, WNOHANG) == g_wpa_pid) {
+        g_wpa_pid = -1;
+        cast_error_set("wpa_supplicant exited");
+        break;
+      }
+    }
     if (g_stream_started && !g_stream_run) {
       pthread_join(g_stream_thread, NULL);
       g_stream_started = false;
