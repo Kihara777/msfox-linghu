@@ -357,6 +357,13 @@ class KeyboardForwarder:
             for rep in self._tp_state.feed(typ, code, value):
                 if self._queue is not None:
                     self._queue.put_nowait(rep)
+                if rep[:1] == bytes([hid.MOUSE_REPORT_ID]) and len(rep) == 5:
+                    import time as _t
+                    now = _t.time()
+                    if now - getattr(self, "_dbg_t", 0) > 0.5:
+                        self._dbg_t = now
+                        self.log.info("鼠标报告 %s（x=%s y=%s）", rep.hex(),
+                                      self._tp_state.x, self._tp_state.y)
 
     async def _sender(self):
         try:

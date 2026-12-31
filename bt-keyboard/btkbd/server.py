@@ -249,6 +249,14 @@ class BtkbdDaemon:
             await self.backend.send_report(hid.keyboard_report(mods, usages))
             return {"sent": True, "report": hid.keyboard_report(mods, usages).hex()}
 
+        if method == "send_mouse":
+            self._require_connected()
+            dx = int(params.get("dx", 0)); dy = int(params.get("dy", 0))
+            buttons = int(params.get("buttons", 0)); wheel = int(params.get("wheel", 0))
+            rep = hid.mouse_report(buttons, dx, dy, wheel)
+            await self.backend.send_report(rep)
+            return {"sent": True, "report": rep.hex()}
+
         if method == "simulate_connect" and self.fake:
             self._backend_connected(params.get("device", "AA:BB:CC:DD:EE:FF"))
             return self.state.status()
