@@ -12,7 +12,7 @@ from __future__ import annotations
 # 报告 ID：1 = 键盘（8 字节 payload），2 = 触摸板（Digitizer/Touch Pad，绝对多点触控）。
 KEYBOARD_REPORT_ID = 1
 TOUCH_REPORT_ID = 2
-TOUCH_SLOTS = 5
+TOUCH_SLOTS = 3
 TOUCH_MAX_X = 32767
 TOUCH_MAX_Y = 32767
 
@@ -31,13 +31,13 @@ REPORT_DESCRIPTOR = bytes.fromhex(
     # Touch Pad / Digitizer (Report ID 2): Contact Count + 5 × Finger{tip+contact id, X16, Y16}
     "050D0905A1018502"
     "095415002505750895018102"
-    + "050D0922A10209421500250175019501810209511500257F75079501810205010930093116000026FF7F751095028102C0" * 5
+    + "050D0922A10209421500250175019501810209511500257F75079501810205010930093116000026FF7F751095028102C0" * 3
     + "C0"
 )
 
 REPORT_LEN = 8            # 键盘报告 payload（不含 Report ID）
 KEYBOARD_REPORT_LEN = 9   # Report ID + 8
-TOUCH_REPORT_LEN = 27     # Report ID + count + 5 × (tip/id + X16 + Y16)
+TOUCH_REPORT_LEN = 17     # Report ID + count + 3 × (tip/id + X16 + Y16)，<= 20 以免超过 ATT MTU 23
 OUTPUT_REPORT_LEN = 1
 
 MODIFIERS = {

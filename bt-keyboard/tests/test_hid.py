@@ -46,7 +46,7 @@ class HidTest(unittest.TestCase):
         self.assertEqual(hid.boot_keyboard_report(0x02, [0x04]),
                          bytes([0x02, 0x00, 0x04, 0, 0, 0, 0, 0]))
         r = hid.touch_report([(1, 0, 100, 200)])
-        self.assertEqual(len(r), 27)  # id + count + 5×5
+        self.assertEqual(len(r), 17)  # id + count + 3×5（≤ ATT MTU 默认 20）
         self.assertEqual(r[0], 2)
         self.assertEqual(r[1], 1)
         self.assertEqual(r[2], 1)          # tip=1 | cid 0
