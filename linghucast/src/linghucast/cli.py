@@ -149,6 +149,24 @@ async def cmd_view(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+async def cmd_p2p_connect(args: argparse.Namespace) -> int:
+    from .iwd_wfd import IwdDbusError, IwdWfd, Peer, system_bus
+
+    bus = await system_bus()
+    wfd = IwdWfd(bus, args.device)
+    peer = Peer(path=args.peer_path, name=args.peer_path.rsplit("/", 1)[-1])
+    try:
+        await wfd.connect_peer(peer, pin=args.pin)
+        print("[p2p-connect] connected")
+        print("[p2p-connect] connection:", await wfd.peer_connection(peer))
+        return 0
+    except IwdDbusError as e:
+        print(f"[p2p-connect] error: {e}")
+        return 1
+    finally:
+        bus.disconnect()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="linghucast")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -196,6 +214,11 @@ def main(argv: list[str] | None = None) -> int:
     cs = sub.add_parser("connect-selftest", help="pipeline 整链自测（假 source → connect → 落盘 → 解码）")
     cs.add_argument("--file", required=True)
 
+    pc = sub.add_parser("p2p-connect", help="用 iwd SimpleConfiguration 连接一个 P2P peer")
+    pc.add_argument("--peer-path", required=True)
+    pc.add_argument("--pin", default=None)
+    pc.add_argument("--device", default="/net/connman/iwd/0")
+
     args = ap.parse_args(argv)
     if args.cmd == "p2p-smoke":
         return asyncio.run(cmd_p2p_smoke(args))
@@ -215,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_connect_selftest(args))
     if args.cmd == "view":
         return asyncio.run(cmd_view(args))
+    if args.cmd == "p2p-connect":
+        return asyncio.run(cmd_p2p_connect(args))
     return 2
 
 

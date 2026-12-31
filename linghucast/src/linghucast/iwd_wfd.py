@@ -145,6 +145,26 @@ class IwdWfd:
         value = body[0]
         return value.value if isinstance(value, Variant) else value
 
+    async def connect_peer(self, peer: Peer, pin: str | None = None) -> None:
+        """用 peer 对象上的 SimpleConfiguration 连接（默认 PushButton；给 pin 则 StartPin）。"""
+        if pin:
+            await _call(self.bus, peer.path, SIMPLE_CONFIG_IFACE, "StartPin", "s", [pin])
+        else:
+            await _call(self.bus, peer.path, SIMPLE_CONFIG_IFACE, "PushButton")
+
+    async def disconnect_peer(self, peer: Peer) -> None:
+        await _call(self.bus, peer.path, P2P_PEER_IFACE, "Disconnect")
+
+    async def peer_connection(self, peer: Peer) -> dict[str, Any]:
+        """读 peer 的连接状态（Connected / ConnectedInterface / ConnectedIP）。"""
+        out: dict[str, Any] = {}
+        for name in ("Connected", "ConnectedInterface", "ConnectedIP"):
+            try:
+                out[name] = await self.get_property(peer.path, P2P_PEER_IFACE, name)
+            except IwdDbusError:
+                pass
+        return out
+
     async def peer_display(self, peer: Peer) -> dict[str, Any] | None:
         """读 peer 的 WFD 能力（p2p.Display 接口）；不是 WFD 对端则返回 None。"""
         try:

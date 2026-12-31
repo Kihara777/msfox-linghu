@@ -53,6 +53,7 @@ linghucast/
 - 首选 **iwd 的 WFD API**：应用调用 `RegisterDisplayService`（属性含 `Sink=true`、`HasContentProtection` 等）→ iwd 广告本地 WFD 能力；
   `RequestDiscovery` → `GetPeers` 发现对端；对端发起后用 peer 对象的 `SimpleConfiguration` 方法完成连接；
   连接后 peer 对象上会出现 `p2p.Display` 能力，应用据此继续 WFD 会话。
+- **连接（已写，未用真实对端验证）**：`iwd_wfd.IwdWfd.connect_peer(peer, pin=None)` → peer 对象上 `net.connman.iwd.SimpleConfiguration.PushButton()` 或 `StartPin(pin)`；`disconnect_peer()` → `p2p.Peer.Disconnect()`；`peer_connection()` 读 `Connected` / `ConnectedInterface` / `ConnectedIP`（拿到对端 IP 后交给 `pipeline.run_connect`）。CLI：`p2p-connect --peer-path /net/connman/iwd/0/p2p_peers/<mac> [--pin]`。负向验证（不存在的 peer 路径）：iwd 回 `org.freedesktop.DBus.Error.NotFound: No matching method found`，脚本优雅报错 rc=1。
 - 备选 **NW 的 `Device.WifiP2P`**：`StartFind` / `StopFind` / `Connect`；需要 WFD 能力广告时仍要 iwd 的 Display Service（NM 不管 WFD subelement）。
 - 两个后端都藏在 `p2p/` 后面，一个接口两套实现。
 
