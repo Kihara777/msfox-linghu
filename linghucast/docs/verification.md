@@ -1,0 +1,30 @@
+# LinghuCast 验证记录（2026-12-31）
+
+环境：玲珑 Linglong Host（NixOS，AMD 8840U，iptable AX210，kernel 6.18.66，Wayland/Plasma）；
+另有主机 HarukaX。命令细节见 [usage.md](usage.md)。
+
+| # | 项 | 方法 | 结果 |
+|---|---|---|---|
+| 1 | iwd WFD Display Service + 发现 | `p2p-smoke`（玲珑，root，dbus-next） | `registered WFD Display Service (Sink=true, ContentProtection=False)` → `discovery requested` → `0 peer(s) seen`（附近无 WFD 源）→ rc=0 |
+| 2 | WFD RTSP M1–M7 | `wfd-selftest`（同进程假 source） | `OPTIONS 200 → GET_PARAMETER 200 → SET_PARAMETER 200（trigger=SETUP）→ SETUP 200 → PLAY 200`；`sink_state=playing`、session `12345678`、server_port 5000 |
+| 3 | RTP 接收 | `wfd-selftest` 后半 | `rtp_packets=5`、`payload_bytes=940`、payload type `{33: 5}`（MPEG-TS） |
+| 4 | 软件解码 | `decode-selftest --file` | H.264：`frames=10 320x240`；HEVC：`frames=10 320x240` |
+| 5 | VAAPI（玲珑，`/dev/dri/renderD128`） | `decode-selftest --decoder vaapi [--codec h265]` | H.264（vah264dec）：10 帧 320x240；HEVC（vah265dec）：`codec=h265` 10 帧 320x240 |
+| 6 | RTP→TS→解码整链 | `chain-selftest --file ts` | ts 34968 B → 186 个 RTP 包 → 落盘 34968 B（逐字节一致）→ 10 帧 320x240 |
+| 7 | connect 入口整链 | `connect-selftest --file ts` | `connect_state=playing`、`connect_rtp_packets=186`、`out_size=34968`、`frames=10` |
+| 8 | 虚拟摄像头 | `v4l2-play` + `videotestsrc` 持续写 + ffmpeg 读 | `v4l2sink` EOS 正常；ffmpeg 从 `/dev/video10` 抓到帧 PNG 11533 B（v4l2loopback 0.15.x，`exclusive_caps=1`） |
+| 9 | go2rtc（1.10） | `curl /api/streams`、`/api/stream.mjpeg?src=linghucast` | `/api/streams` 列出 v4l2 源；本机与主机经 USB4 `169.254.20.3:1984` 都拿到 `--frame Content-Type: image/jpeg` |
+| 10 | 窗口监看 | `view --file ts` + KWin ScreenShot2 截全屏 | 玲珑 Wayland 会话里开窗显示彩条（`00:00:09.900`），截图 1920x1080 PNG 147261 B |
+| 11 | HDCP 2.x（外部 PoC） | `hdcp-selftest`（外部 `hdcp2-monitor-key-poc`，不入库） | `27 checks, 0 failures` |
+| 12 | MICE 骨架 | `mice-selftest`（主机 & 玲珑） | mDNS `_display._tcp`（端口一致、TXT `container_id` 一致）+ 7250 连接到达（收到 `hello mice`） |
+| 13 | P2P 连接负向 | `p2p-connect --peer-path <不存在>`（玲珑，root） | iwd 回 `org.freedesktop.DBus.Error.NotFound: No matching method found`，脚本报错 rc=1 不崩 |
+
+## 未验证 / 已知限制
+
+- **真实 Miracast 源**（Windows「投影到此电脑」/ 安卓）——手里没有设备，**未验证**。
+- iwd `SimpleConfiguration`（PushButton/StartPin）与**真实 peer** 的连接——只做了负向测试。
+- **HDCP 2.x AKE/LC/SKE 与 WFD RTSP 会话的衔接**——只做了 PoC 自检（27/27）与 `wfd_content_protection` 参数位（none/HDCP2），未接会话流。
+- **MICE 的 7250 控制通道协议**——未实现（只有 mDNS 广告 + 7250 监听骨架）。
+- go2rtc 的 **RTSP 出口**——ffmpeg 报 `Output file does not contain any stream`；`#video=h264` 报 404（`streams: invalid argument`）。
+- vkms 虚拟屏——未验（窗口监看已验）。
+- 蓝牙/Wi-Fi 共存、功耗、长时间运行——未测。
