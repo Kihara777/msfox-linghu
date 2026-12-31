@@ -3598,17 +3598,25 @@ vStatus->setVisible(true);
         v->addWidget(mkLabel(T("主机互联 · 文件传输"), "title"));
         v->addWidget(mkLabel(T("服务状态：%1").arg(running ? T("运行中") : T("未运行")), "dim"));
         const QString localUrl = tok.isEmpty() ? QString() : QStringLiteral("http://127.0.0.1:%1/?token=%2").arg(port).arg(tok);
-        const QString usb4Url = tok.isEmpty() ? QString()
-            : (!usb4v4.isEmpty()
-                ? QStringLiteral("http://%1:%2/?token=%3").arg(usb4v4).arg(port).arg(tok)
-                : (!usb4v6.isEmpty() ? QStringLiteral("http://[%1%25thunderbolt0]:%2/?token=%3").arg(usb4v6).arg(port).arg(tok)
-                                     : QString()));
-        // 只展示「对面设备」能访问的地址（USB4）；玲珑本机的 127.0.0.1 链接不展示
-        if (!usb4Url.isEmpty()) {
-            auto *u = mkLabel(T("另一台设备用这个地址访问玲珑（USB4）：") + QStringLiteral("\n") + usb4Url);
-            u->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            u->setWordWrap(true);
-            v->addWidget(u);
+        const QString usb4Url4 = (tok.isEmpty() || usb4v4.isEmpty()) ? QString()
+            : QStringLiteral("http://%1:%2/?token=%3").arg(usb4v4).arg(port).arg(tok);
+        const QString usb4Url6 = (tok.isEmpty() || usb4v6.isEmpty()) ? QString()
+            : QStringLiteral("http://[%1%25thunderbolt0]:%2/?token=%3").arg(usb4v6).arg(port).arg(tok);
+        // 只展示「对面设备」能访问的地址（USB4）：IPv4 与 IPv6 link-local 都列，有哪条显示哪条
+        if (!usb4Url4.isEmpty() || !usb4Url6.isEmpty()) {
+            v->addWidget(mkLabel(T("另一台设备访问玲珑的地址（USB4）：")));
+            if (!usb4Url4.isEmpty()) {
+                auto *u4 = mkLabel(QStringLiteral("IPv4：") + usb4Url4);
+                u4->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                u4->setWordWrap(true);
+                v->addWidget(u4);
+            }
+            if (!usb4Url6.isEmpty()) {
+                auto *u6 = mkLabel(QStringLiteral("IPv6：") + usb4Url6);
+                u6->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                u6->setWordWrap(true);
+                v->addWidget(u6);
+            }
         } else if (tok.isEmpty()) {
             v->addWidget(mkLabel(T("访问令牌尚未生成（服务未启动过）"), "dim"));
         } else {
@@ -3620,11 +3628,17 @@ vStatus->setVisible(true);
         v->addWidget(note);
         auto *row = new QHBoxLayout;
         row->addStretch(1);
-        if (!usb4Url.isEmpty()) {
-            auto *copyPeerBtn = new QPushButton(T("复制地址"));
-            copyPeerBtn->setAutoDefault(false);
-            QObject::connect(copyPeerBtn, &QPushButton::clicked, &dlg, [usb4Url]() { QGuiApplication::clipboard()->setText(usb4Url); });
-            row->addWidget(copyPeerBtn);
+        if (!usb4Url4.isEmpty()) {
+            auto *copy4 = new QPushButton(T("复制 IPv4 地址"));
+            copy4->setAutoDefault(false);
+            QObject::connect(copy4, &QPushButton::clicked, &dlg, [usb4Url4]() { QGuiApplication::clipboard()->setText(usb4Url4); });
+            row->addWidget(copy4);
+        }
+        if (!usb4Url6.isEmpty()) {
+            auto *copy6 = new QPushButton(T("复制 IPv6 地址"));
+            copy6->setAutoDefault(false);
+            QObject::connect(copy6, &QPushButton::clicked, &dlg, [usb4Url6]() { QGuiApplication::clipboard()->setText(usb4Url6); });
+            row->addWidget(copy6);
         }
         if (!localUrl.isEmpty()) {
             auto *openBtn = new QPushButton(T("打开本机页面"));
