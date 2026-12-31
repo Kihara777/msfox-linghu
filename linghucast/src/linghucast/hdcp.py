@@ -21,9 +21,11 @@ def poc_dir(explicit: str | None = None) -> Path:
     return Path(explicit or os.environ.get("LINGHUCAST_HDCP_POC") or DEFAULT_POC)
 
 
-def wfd_content_protection_value(enabled: bool) -> str:
-    """WFD RTSP 的 wfd_content_protection 取值：'HDCP2' 或 'none'。"""
-    return "HDCP2" if enabled else "none"
+def wfd_content_protection_value(
+    enabled: bool, port: int = 0, version: str = "HDCP2.1"
+) -> str:
+    """WFD RTSP 的 wfd_content_protection 取值：'none' 或 'HDCP2.1 port=<N>'。"""
+    return f"{version} port={port}" if enabled else "none"
 
 
 def selftest(explicit: str | None = None) -> tuple[bool, str]:

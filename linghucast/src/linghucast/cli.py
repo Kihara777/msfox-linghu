@@ -128,6 +128,16 @@ async def cmd_connect(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+async def cmd_hdcp2_selftest(args: argparse.Namespace) -> int:
+    from .selftest import run_hdcp2_selftest
+
+    ok, r = await run_hdcp2_selftest(args.version)
+    for k, v in r.items():
+        print(f"[hdcp2] {k}: {v}")
+    print("[hdcp2] PASS" if ok else "[hdcp2] FAIL")
+    return 0 if ok else 1
+
+
 async def cmd_connect_selftest(args: argparse.Namespace) -> int:
     from .selftest import run_connect_selftest
 
@@ -211,6 +221,10 @@ def main(argv: list[str] | None = None) -> int:
 
     h = sub.add_parser("hdcp-selftest", help="外部 HDCP 2.x PoC 的自检（密钥不入库）")
     h.add_argument("--poc", default=None, help="指向 HDCP PoC 的 poc/ 目录")
+    hs = sub.add_parser(
+        "hdcp2-selftest", help="假 source 走 RTSP + HDCP2 认证（AKE/LC/SKE）"
+    )
+    hs.add_argument("--version", default="HDCP2.1")
 
     co = sub.add_parser("connect", help="连接 WFD source 的 RTSP 并收 RTP（可选落盘）")
     co.add_argument("--host", required=True)
@@ -245,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_v4l2_play(args))
     if args.cmd == "hdcp-selftest":
         return asyncio.run(cmd_hdcp_selftest(args))
+    if args.cmd == "hdcp2-selftest":
+        return asyncio.run(cmd_hdcp2_selftest(args))
     if args.cmd == "connect":
         return asyncio.run(cmd_connect(args))
     if args.cmd == "connect-selftest":

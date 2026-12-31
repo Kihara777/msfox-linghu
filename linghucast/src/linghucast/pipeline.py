@@ -37,6 +37,10 @@ async def run_connect(
         result["server_port"] = sink.server_port
         result["content_protection"] = sink.content_protection
         result["trace"] = list(sink.trace)
+        if sink.hdcp is not None:
+            result["hdcp_state"] = sink.hdcp.state
+            result["hdcp_port"] = sink.hdcp.port
+            result["hdcp_trace"] = list(sink.hdcp.trace)
         result["rtp_packets"] = rtp.stats.packets
         result["rtp_payload_bytes"] = rtp.stats.payload_bytes
         if record_path:

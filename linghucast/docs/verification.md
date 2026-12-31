@@ -18,6 +18,7 @@
 | 11 | HDCP 2.x（外部 PoC） | `hdcp-selftest`（外部 `hdcp2-monitor-key-poc`，不入库） | `27 checks, 0 failures` |
 | 12 | MICE 骨架 | `mice-selftest`（主机 & 玲珑） | mDNS `_display._tcp`（端口一致、TXT `container_id` 一致）+ 7250 连接到达（收到 `hello mice`） |
 | 13 | P2P 连接负向 | `p2p-connect --peer-path <不存在>`（玲珑，root） | iwd 回 `org.freedesktop.DBus.Error.NotFound: No matching method found`，脚本报错 rc=1 不崩 |
+| 14 | HDCP 2.x 与 WFD 会话衔接（自测） | `hdcp2-selftest --version HDCP2.1` / `HDCP2.0`（假 source + WFD RTSP + HDCP2 线上的 AKE/LC/SKE；主机 & 玲珑） | 两个版本都 `PASS`：sink 在 GET_PARAMETER 回包里声明 `wfd_content_protection: HDCP2.1 port=<N>`（或 HDCP2.0），假 source 连该端口走 AKE_Init→AKE_Send_Cert→AKE_No_Stored_km→AKE_Send_rrx/H_prime/Pairing_Info→LC_Init→LC_Send_L_prime→SKE_Send_Eks，`h_prime_ok=True`、`l_prime_ok=True`、`hdcp_state=authenticated`，随后 SETUP/PLAY 200 |
 
 ## 重跑（2026-12-31 收尾）
 
@@ -30,6 +31,8 @@ decode-selftest --file lc-test-h265.ts PASS（HEVC，frames=10 320x240）
 chain-selftest --file lc-test.ts PASS
 connect-selftest --file lc-test.ts PASS
 hdcp-selftest PASS（27 checks, 0 failures）
+hdcp2-selftest --version HDCP2.1 PASS（hdcp_state=authenticated）
+hdcp2-selftest --version HDCP2.0 PASS（hdcp_state=authenticated）
 mice-selftest PASS
 ```
 
@@ -37,7 +40,7 @@ mice-selftest PASS
 
 - **真实 Miracast 源**（Windows「投影到此电脑」/ 安卓）——手里没有设备，**未验证**。
 - iwd `SimpleConfiguration`（PushButton/StartPin）与**真实 peer** 的连接——只做了负向测试。
-- **HDCP 2.x AKE/LC/SKE 与 WFD RTSP 会话的衔接**——只做了 PoC 自检（27/27）与 `wfd_content_protection` 参数位（none/HDCP2），未接会话流。
+- **真机 HDCP**：vivo X Fold6（Android 17，`stagefright/1.2`）的「画面ミラーリング」GET_PARAMETER 请求体里**没有 `wfd_content_protection`**（AOSP source 会问），我们声明 HDCP2.1/HDCP2.0 后它也没回该字段、没连 HDCP 端口。sink 侧 AKE/LC/SKE 已用 `hdcp2-selftest` 走通（假 source，走线上消息），**真机 HDCP 会话未验**。
 - **MICE 的 7250 控制通道协议**——未实现（只有 mDNS 广告 + 7250 监听骨架）。
 - go2rtc 的 RTSP 出口：用 `v4l2:` 源时 RAW 不匹配（`codecs not matched: video:RAW => video:H264`）；**改用 `ffmpeg:/dev/video10#video=h264` 后成功**（ffprobe 拿到 `codec_name=h264, 320x240`）。MJPEG 端点也可用（配 `v4l2:` 源时已验证）。
 - vkms 虚拟屏——未验（窗口监看已验）。

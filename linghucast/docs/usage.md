@@ -17,6 +17,7 @@
 | `v4l2-play --file ts --device /dev/video10` | 解码写入 v4l2loopback | v4l2loopback |
 | `view --file ts` | GStreamer 窗口播放（监看） | Wayland/X11 会话 |
 | `hdcp-selftest` | 外部 HDCP 2.x PoC 自检（密钥不入库） | PoC 目录 + cryptography |
+| `hdcp2-selftest --version HDCP2.1` | 假 source 走 RTSP + HDCP2 线上认证（AKE/LC/SKE） | PoC 目录 + cryptography |
 | `mice-selftest` | MICE 骨架自测（mDNS `_display._tcp` + 7250 监听） | python zeroconf |
 
 ## 运行环境
@@ -47,6 +48,7 @@ PYTHONPATH=src python3 -m linghucast wfd-selftest --timeout 8
 PYTHONPATH=src python3 -m linghucast decode-selftest --file test.ts --decoder vaapi --codec h265
 PYTHONPATH=src python3 -m linghucast connect-selftest --file test.ts
 PYTHONPATH=src python3 -m linghucast hdcp-selftest
+PYTHONPATH=src python3 -m linghucast hdcp2-selftest --version HDCP2.1
 ```
 
 测试 TS 可自己生成：

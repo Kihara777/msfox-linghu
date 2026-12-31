@@ -61,6 +61,7 @@ class WfdSink:
         self.session_id = ""
         self.server_port: int | None = None
         self.content_protection = content_protection
+        self.hdcp = None
         self.sink_params = dict(DEFAULT_SINK_PARAMS)
         self.sink_params["wfd_content_protection"] = content_protection
         self.sink_params["wfd_client_rtp_ports"] = (
@@ -69,6 +70,14 @@ class WfdSink:
         self.trace: list[str] = []
 
     async def connect(self, timeout: float = 10.0) -> None:
+        cp = (self.content_protection or "none").strip()
+        if cp.upper().startswith("HDCP"):
+            ver = "HDCP2.0" if cp.upper().startswith("HDCP2.0") else "HDCP2.1"
+            from .hdcp2 import Hdcp2Sink
+
+            self.hdcp = Hdcp2Sink(ver)
+            port = await self.hdcp.start()
+            self.sink_params["wfd_content_protection"] = f"{ver} port={port}"
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(self.host, self.port), timeout
         )
@@ -151,5 +160,8 @@ class WfdSink:
         if self.conn is not None:
             await self.conn.close()
             self.conn = None
+        if self.hdcp is not None:
+            await self.hdcp.close()
+            self.hdcp = None
         if self.state not in ("playing", "teardown"):
             self.state = "closed"
