@@ -766,7 +766,14 @@ out_restore:
     cast_exec(start_iwd);
     cast_exec(start_nm);
   }
-  if (!g_stop) cast_state_set(LL_CAST_STOPPED);
+  if (!g_stop) {
+    /* 出错时保留 error 状态：原来无条件设 STOPPED 会把 error 原因一起抹掉 */
+    bool was_error = false;
+    pthread_mutex_lock(&g_lock);
+    was_error = (g_st.state == LL_CAST_ERROR);
+    pthread_mutex_unlock(&g_lock);
+    if (!was_error) cast_state_set(LL_CAST_STOPPED);
+  }
   return NULL;
 }
 

@@ -294,7 +294,8 @@ in
       description = "Linglong Host shared daemon";
       wantedBy = [ "multi-user.target" ];
       after = [ "systemd-udevd.service" ];
-      path = [ pkgs.ryzenadj pkgs.kmod pkgs.networkmanager pkgs.aria2 pkgs.systemd ];
+      # cast 的无线接管要用 iw / ip（wlan0 不存在时 iw phy 建接口、ip addr 配 GO）
+      path = [ pkgs.ryzenadj pkgs.kmod pkgs.networkmanager pkgs.aria2 pkgs.systemd pkgs.iproute2 pkgs.iw ];
       serviceConfig = {
         ExecStart = "${linghud}/libexec/linghud";
         # socket 属组用专用组 linghu（上面 users.users.${hostUser}.extraGroups 已加入）；
