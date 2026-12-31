@@ -732,5 +732,6 @@
   "录制中：": "Recording: ",
   "全屏监看": "Fullscreen preview",
   "等待监看画面…": "Waiting for video…",
-  "监看画面（/dev/video10）": "Preview (/dev/video10)"
+  "监看画面（/dev/video10）": "Preview (/dev/video10)",
+  "连接 / 断开虚拟屏幕": "Connect / disconnect virtual display"
 }

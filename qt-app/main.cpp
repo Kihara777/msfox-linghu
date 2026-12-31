@@ -3152,6 +3152,7 @@ btModeStatus->setVisible(true);
         cb->addItem(T("连接 / 断开屏幕"), QStringLiteral("screen_toggle"));
         cb->addItem(T("连接 / 断开蓝牙"), QStringLiteral("bt_toggle"));
         cb->addItem(T("切换全屏监看"), QStringLiteral("fullscreen_toggle"));
+        cb->addItem(T("连接 / 断开虚拟屏幕"), QStringLiteral("vdisplay_toggle"));
         row->addWidget(cb, 1);
         il->addLayout(row);
         return cb;

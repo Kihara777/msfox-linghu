@@ -1758,6 +1758,16 @@ static void cast_action_run(const char *name, const char *action)
     bool ok = cr == 0 && json_ok_true(resp);
     hotkey_set(name, "bluetooth_keyboard", ok,
                ok ? (connected ? "蓝牙键盘已断开" : "蓝牙键盘已开启") : "蓝牙键盘操作失败");
+  } else if (strcmp(action, "vdisplay_toggle") == 0) {
+    bool active = false;
+    int rc = ll_vdisplay_get_state(&active);
+    if (rc != LL_OK) {
+      hotkey_set(name, "vdisplay", false, ll_strerror(rc));
+    } else {
+      rc = hw_vdisplay_set(!active);
+      hotkey_set(name, "vdisplay", rc == LL_OK,
+                 rc == LL_OK ? (active ? "虚拟显示器已关闭" : "虚拟显示器已开启") : ll_strerror(rc));
+    }
   } else if (strcmp(action, "fullscreen_toggle") == 0) {
     push_ev("cast_fullscreen_toggle", name, "", true, "");
     hotkey_set(name, "cast_fullscreen", true, "切换全屏监看");
@@ -1808,6 +1818,7 @@ static void cast_tick(void)
   static bool was_live;
   static bool auto_bt_done;
   static bool auto_fs_done;
+  static long long last_probe_ms;
   struct ll_cast_status st;
   if (ll_cast_get(&st) != LL_OK) return;
   bool live = st.state == LL_CAST_CONNECTED || st.state == LL_CAST_STREAMING ||
@@ -1818,14 +1829,24 @@ static void cast_tick(void)
     auto_fs_done = false;
     return;
   }
-  if (was_live) return;
-  was_live = true;
+  if (!was_live) {
+    was_live = true;
+    auto_bt_done = false;
+    auto_fs_done = false;
+  }
   struct ll_cast_config c;
   if (ll_cast_config_get(&c) != LL_OK) return;
-  if (c.auto_bt_switch && !auto_bt_done && bt_device_paired(st.device)) {
-    char resp[1024];
-    if (btkbd_call("start", resp, sizeof resp) == 0 && json_ok_true(resp))
-      auto_bt_done = true;
+  if (c.auto_bt_switch && !auto_bt_done) {
+    /* BlueZ 的配对信息可能晚于 cast 连接就绪，2 秒重探一次 */
+    long long now = now_ms();
+    if (now - last_probe_ms >= 2000) {
+      last_probe_ms = now;
+      if (bt_device_paired(st.device)) {
+        char resp[1024];
+        if (btkbd_call("start", resp, sizeof resp) == 0 && json_ok_true(resp))
+          auto_bt_done = true;
+      }
+    }
   }
   if (c.auto_fullscreen && !auto_fs_done) {
     push_ev("cast_fullscreen_enter", "cast", "", true, "");
