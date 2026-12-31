@@ -19,6 +19,20 @@
 | 12 | MICE 骨架 | `mice-selftest`（主机 & 玲珑） | mDNS `_display._tcp`（端口一致、TXT `container_id` 一致）+ 7250 连接到达（收到 `hello mice`） |
 | 13 | P2P 连接负向 | `p2p-connect --peer-path <不存在>`（玲珑，root） | iwd 回 `org.freedesktop.DBus.Error.NotFound: No matching method found`，脚本报错 rc=1 不崩 |
 
+## 重跑（2026-12-31 收尾）
+
+主机上按 docs/usage.md 的环境把自测全跑了一遍，全 PASS：
+
+```
+wfd-selftest PASS
+decode-selftest --file lc-test.ts PASS（H.264，frames=10 320x240）
+decode-selftest --file lc-test-h265.ts PASS（HEVC，frames=10 320x240）
+chain-selftest --file lc-test.ts PASS
+connect-selftest --file lc-test.ts PASS
+hdcp-selftest PASS（27 checks, 0 failures）
+mice-selftest PASS
+```
+
 ## 未验证 / 已知限制
 
 - **真实 Miracast 源**（Windows「投影到此电脑」/ 安卓）——手里没有设备，**未验证**。
