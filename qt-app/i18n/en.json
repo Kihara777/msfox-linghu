@@ -788,5 +788,9 @@
   "DSH 插件连接时": "When the DSH plugin connects",
   "DSH 插件操作时": "When the DSH plugin performs an action",
   "保存更改": "Save changes",
-  "当前没有其它显示输出：桌面不允许关掉最后一个屏幕。请先接上显示器再关闭。": "There is no other active display: the desktop refuses to close the last screen. Connect a display first."
+  "当前没有其它显示输出：桌面不允许关掉最后一个屏幕。请先接上显示器再关闭。": "There is no other active display: the desktop refuses to close the last screen. Connect a display first.",
+  "显示器插拔后同步状态": "Sync state after display hotplug",
+  "接入或拔出显示器时，按「虚拟屏幕 → 输出」中的开关设置，自动开启或关闭虚拟显示器。": "When a display is plugged in or out, turn the virtual display on or off according to the switch in “Virtual screen → Output”.",
+  "启动时无屏自动开启": "Auto-enable with no display at startup",
+  "玲狐启动时，如果未检测到物理显示器，自动开启虚拟显示器，以便远程访问桌面。": "When Linghu starts with no physical display detected, enable the virtual display automatically for remote desktop access."
 }

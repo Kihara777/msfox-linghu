@@ -3929,6 +3929,17 @@ vStatus->setVisible(true);
     };
     auto *connState = mkLabel(QString(), "dim");
     secConn->addWidget(connState);
+    auto *secVdisp = mkSection(T("虚拟显示器"), QString());
+    auto *vdSync = new ToggleSwitch(T("显示器插拔后同步状态"));
+    auto *vdSyncHint = mkLabel(T("接入或拔出显示器时，按「虚拟屏幕 → 输出」中的开关设置，自动开启或关闭虚拟显示器。"), "dim");
+    vdSyncHint->setWordWrap(true);
+    secVdisp->addWidget(vdSync);
+    secVdisp->addWidget(vdSyncHint);
+    auto *vdHeadless = new ToggleSwitch(T("启动时无屏自动开启"));
+    auto *vdHeadlessHint = mkLabel(T("玲狐启动时，如果未检测到物理显示器，自动开启虚拟显示器，以便远程访问桌面。"), "dim");
+    vdHeadlessHint->setWordWrap(true);
+    secVdisp->addWidget(vdHeadless);
+    secVdisp->addWidget(vdHeadlessHint);
     auto *secStart = mkSection(T("启动"), QString());
     auto *autoOn = new ToggleSwitch(T("登录时自动启动玲狐"));
     secStart->addWidget(autoOn);
@@ -3960,13 +3971,15 @@ vStatus->setVisible(true);
     };
     bool hsLoaded = false;
     bool snapTcp = true, snapAuto = true, snapNc = true, snapNa = true;
+    bool snapVdSync = false, snapVdHeadless = false;
     int snapPort = 1053, snapScope = 2;
     auto updateDirty = [&] {
         if (!hsLoaded) { hsSave->setEnabled(false); return; }
         const int scope = scopeGroup->checkedId() < 0 ? 2 : scopeGroup->checkedId();
         hsSave->setEnabled(tcpOn->isChecked() != snapTcp || portSpin->value() != snapPort
             || scope != snapScope || autoOn->isChecked() != snapAuto
-            || notifyConn->isChecked() != snapNc || notifyAct->isChecked() != snapNa);
+            || notifyConn->isChecked() != snapNc || notifyAct->isChecked() != snapNa
+            || vdSync->isChecked() != snapVdSync || vdHeadless->isChecked() != snapVdHeadless);
     };
     QObject::connect(tcpOn, &QCheckBox::toggled, [&](bool on) {
         portSpin->setEnabled(on);
@@ -3980,6 +3993,8 @@ vStatus->setVisible(true);
     QObject::connect(autoOn, &QCheckBox::toggled, [&](bool) { updateDirty(); });
     QObject::connect(notifyConn, &QCheckBox::toggled, [&](bool) { updateDirty(); });
     QObject::connect(notifyAct, &QCheckBox::toggled, [&](bool) { updateDirty(); });
+    QObject::connect(vdSync, &QCheckBox::toggled, [&](bool) { updateDirty(); });
+    QObject::connect(vdHeadless, &QCheckBox::toggled, [&](bool) { updateDirty(); });
 
     auto hsLoad = [&] {
         const QJsonObject r = callDaemon(QStringLiteral("settings.get"));
@@ -4001,6 +4016,9 @@ vStatus->setVisible(true);
         updateScopeHint();
         notifyConn->setChecked(nt.value("connect").toBool());
         notifyAct->setChecked(nt.value("action").toBool());
+        const QJsonObject vd = res.value("vdisplay").toObject();
+        vdSync->setChecked(vd.value("sync_hotplug").toBool());
+        vdHeadless->setChecked(vd.value("auto_headless").toBool());
         autoOn->setChecked(autostartEnabled());
         connState->setText(tcp.value("listening").toBool()
             ? T("正在监听：") + tcp.value("bound").toString() : T("未监听"));
@@ -4009,6 +4027,8 @@ vStatus->setVisible(true);
         snapScope = scopeGroup->checkedId();
         snapNc = notifyConn->isChecked();
         snapNa = notifyAct->isChecked();
+        snapVdSync = vdSync->isChecked();
+        snapVdHeadless = vdHeadless->isChecked();
         snapAuto = autoOn->isChecked();
         hsLoaded = true;
         hsStatus->setText(QString());
@@ -4022,6 +4042,8 @@ vStatus->setVisible(true);
         p.insert(QStringLiteral("tcp_scope"), sid == 0 ? QStringLiteral("loopback") : (sid == 1 ? QStringLiteral("usb4") : QStringLiteral("lan")));
         p.insert(QStringLiteral("notify_connect"), notifyConn->isChecked());
         p.insert(QStringLiteral("notify_action"), notifyAct->isChecked());
+        p.insert(QStringLiteral("vdisplay_sync_hotplug"), vdSync->isChecked());
+        p.insert(QStringLiteral("vdisplay_auto_headless"), vdHeadless->isChecked());
         const QJsonObject r = callDaemon(QStringLiteral("settings.set"), p);
         if (!r.value("ok").toBool()) {
             hsStatus->setText(T("保存失败：") + r.value("error").toString());

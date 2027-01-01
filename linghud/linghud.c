@@ -117,6 +117,18 @@ static bool tcp_scope_valid(const char *v)
   return v && (strcmp(v, "lan") == 0 || strcmp(v, "loopback") == 0 || strcmp(v, "usb4") == 0);
 }
 
+/* 虚拟显示器自动化（设置项；默认关）：
+   - g_vd_sync_hotplug: 显示器插拔后按 g_vd_desired 同步虚拟屏
+   - g_vd_auto_headless: 启动时无物理显示器则自动开虚拟屏（不改 g_vd_desired）
+   g_vd_desired 是用户的「期望开关」；实际 active 是 KDE 输出是否启用。 */
+static bool g_vd_sync_hotplug = false;
+static bool g_vd_auto_headless = false;
+static bool g_vd_desired = false;
+static bool g_vd_auto_reason = false;      /* 目前虚拟屏是「无屏启动」自动开的 */
+static bool g_vd_headless_checked = false; /* 本次启动的无屏判定已完成 */
+static bool g_vd_tick_first = true;
+static char g_vd_phys_sig[512] = "";
+
 static int tcp_bind_one(int family, const char *host, unsigned port, bool dualstack)
 {
   struct addrinfo hints = { .ai_family = family, .ai_socktype = SOCK_STREAM, .ai_flags = AI_PASSIVE };
@@ -497,6 +509,9 @@ static void load_state(void)
     else if (strcmp(key, "tcp_scope") == 0) { if (tcp_scope_valid(val)) snprintf(g_tcp_scope, sizeof g_tcp_scope, "%s", val); }
     else if (strcmp(key, "notify_connect") == 0) g_notify_connect = atoi(val) != 0;
     else if (strcmp(key, "notify_action") == 0) g_notify_action = atoi(val) != 0;
+    else if (strcmp(key, "vd_sync_hotplug") == 0) g_vd_sync_hotplug = atoi(val) != 0;
+    else if (strcmp(key, "vd_auto_headless") == 0) g_vd_auto_headless = atoi(val) != 0;
+    else if (strcmp(key, "vd_desired") == 0) g_vd_desired = atoi(val) != 0;
     else if (strncmp(key, "gpu_", 4) == 0) {
       struct gpu_conf *gc = gpu_conf_by_name(key + 4);
       if (gc) sscanf(val, "%d,%u,%d,%d", &gc->pl, &gc->gtt_pages, &gc->auto_apply, &gc->verified);
@@ -524,6 +539,8 @@ static void save_state(void)
     g_pcap_min[1], g_pcap_max[1], g_pcap_probed[1]);
   fprintf(f, "tcp_enabled=%d\ntcp_port=%u\ntcp_scope=%s\nnotify_connect=%d\nnotify_action=%d\n",
     g_tcp_enabled ? 1 : 0, g_tcp_port, g_tcp_scope, g_notify_connect ? 1 : 0, g_notify_action ? 1 : 0);
+  fprintf(f, "vd_sync_hotplug=%d\nvd_auto_headless=%d\nvd_desired=%d\n",
+    g_vd_sync_hotplug ? 1 : 0, g_vd_auto_headless ? 1 : 0, g_vd_desired ? 1 : 0);
   fprintf(f, "gpu_perf=%d,%u,%d,%d\ngpu_battery=%d,%u,%d,%d\ngpu_quiet=%d,%u,%d,%d\n",
     g_gpu_perf.pl, g_gpu_perf.gtt_pages, g_gpu_perf.auto_apply, g_gpu_perf.verified,
     g_gpu_batt.pl, g_gpu_batt.gtt_pages, g_gpu_batt.auto_apply, g_gpu_batt.verified,
@@ -1940,6 +1957,116 @@ static bool bt_device_paired(const char *name)
   return found;
 }
 
+/* ---- 虚拟显示器：热插拔 / 无屏启动（设计稿：期望状态 vs 实际状态分离）---- */
+
+/* 物理输出快照（不含 Virtual-*）：sig 里记 name=status(,enabled)；返回 connected 的个数，
+   any_enabled 表示有没有「已启用的非虚拟输出」。 */
+static void vdisplay_read_text(const char *path, char *out, size_t n)
+{
+  out[0] = 0;
+  FILE *f = fopen(path, "re");
+  if (!f) return;
+  if (!fgets(out, (int)n, f)) out[0] = 0;
+  fclose(f);
+  char *nl = strchr(out, '\n');
+  if (nl) *nl = 0;
+  char *cr = strchr(out, '\r');
+  if (cr) *cr = 0;
+}
+
+static int vdisplay_phys_snapshot(char *sig, size_t siglen, bool *any_enabled)
+{
+  if (any_enabled) *any_enabled = false;
+  int connected = 0;
+  if (sig && siglen) sig[0] = 0;
+  DIR *d = opendir("/sys/class/drm");
+  if (!d) return 0;
+  size_t used = 0;
+  struct dirent *de;
+  while ((de = readdir(d)) != NULL) {
+    if (strncmp(de->d_name, "card", 4) != 0) continue;
+    if (strchr(de->d_name, '-') == NULL) continue;
+    if (strstr(de->d_name, "Virtual-") != NULL) continue;
+    char p[256], st[32] = "", en[32] = "";
+    snprintf(p, sizeof p, "/sys/class/drm/%s/status", de->d_name);
+    vdisplay_read_text(p, st, sizeof st);
+    snprintf(p, sizeof p, "/sys/class/drm/%s/enabled", de->d_name);
+    vdisplay_read_text(p, en, sizeof en);
+    if (strcmp(st, "connected") == 0) connected++;
+    if (any_enabled && strcmp(en, "enabled") == 0) *any_enabled = true;
+    if (sig && used + 96 < siglen)
+      used += (size_t)snprintf(sig + used, siglen - used, "%s=%s/%s;", de->d_name, st, en);
+  }
+  closedir(d);
+  return connected;
+}
+
+/* 图形会话是否起来了（/run/user/<uid>/wayland-*）：没起来之前不判「无屏」 */
+static bool vdisplay_wayland_ready(void)
+{
+  DIR *rd = opendir("/run/user");
+  if (!rd) return false;
+  bool found = false;
+  struct dirent *de;
+  while (!found && (de = readdir(rd)) != NULL) {
+    if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+    char base[64];
+    snprintf(base, sizeof base, "/run/user/%s", de->d_name);
+    DIR *ud = opendir(base);
+    if (!ud) continue;
+    struct dirent *ue;
+    while ((ue = readdir(ud)) != NULL) {
+      if (strncmp(ue->d_name, "wayland-", 8) == 0 && !strstr(ue->d_name, ".lock")) { found = true; break; }
+    }
+    closedir(ud);
+  }
+  closedir(rd);
+  return found;
+}
+
+static void vdisplay_tick(void)
+{
+  /* (1) 启动时无屏自动开：每次启动判定一次，等图形会话起来后；不改用户期望开关 */
+  if (!g_vd_headless_checked && vdisplay_wayland_ready()) {
+    static long long first_ready_ms;
+    if (!first_ready_ms) first_ready_ms = now_ms();
+    if (now_ms() - first_ready_ms > 3000) {
+      g_vd_headless_checked = true;
+      if (g_vd_auto_headless) {
+        bool active = false;
+        ll_vdisplay_get_state(&active);
+        bool other_en = false;
+        int phys = vdisplay_phys_snapshot(NULL, 0, &other_en);
+        if (!active && phys == 0) {
+          if (ll_vdisplay_set(true) == LL_OK) g_vd_auto_reason = true;
+        }
+      }
+    }
+  }
+
+  /* (2) 热插拔：物理输出快照变化 → 按用户期望同步 */
+  char sig[512];
+  vdisplay_phys_snapshot(sig, sizeof sig, NULL);
+  if (g_vd_tick_first) {
+    g_vd_tick_first = false;
+    snprintf(g_vd_phys_sig, sizeof g_vd_phys_sig, "%s", sig);
+    return;
+  }
+  if (strcmp(sig, g_vd_phys_sig) == 0) return;
+  snprintf(g_vd_phys_sig, sizeof g_vd_phys_sig, "%s", sig);
+  if (!g_vd_sync_hotplug) return;
+  bool active = false;
+  ll_vdisplay_get_state(&active);
+  if (g_vd_desired) {
+    if (!active) {
+      if (ll_vdisplay_set(true) == LL_OK) g_vd_auto_reason = false;
+    }
+  } else if (active) {
+    /* 期望关：有别的可用输出就会真的关；没有则 blocked，等下一次事件再试 */
+    if (ll_vdisplay_set(false) == LL_OK) g_vd_auto_reason = false;
+  }
+}
+
 static void cast_tick(void)
 {
   static bool was_live;
@@ -2289,10 +2416,12 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     char b[512];
     snprintf(b, sizeof b,
       "{\"tcp\":{\"enabled\":%s,\"port\":%u,\"scope\":\"%s\",\"listening\":%s,\"bound\":\"%s\"},"
-      "\"notify\":{\"connect\":%s,\"action\":%s}}",
+      "\"notify\":{\"connect\":%s,\"action\":%s},"
+      "\"vdisplay\":{\"sync_hotplug\":%s,\"auto_headless\":%s}}",
       g_tcp_enabled ? "true" : "false", g_tcp_port, g_tcp_scope,
       g_tcp_srv >= 0 ? "true" : "false", g_tcp_bound,
-      g_notify_connect ? "true" : "false", g_notify_action ? "true" : "false");
+      g_notify_connect ? "true" : "false", g_notify_action ? "true" : "false",
+      g_vd_sync_hotplug ? "true" : "false", g_vd_auto_headless ? "true" : "false");
     reply(out, outlen, id, true, b);
     return;
   }
@@ -2313,6 +2442,8 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     }
     if (get_bool(line, "notify_connect", &b)) g_notify_connect = b;
     if (get_bool(line, "notify_action", &b)) g_notify_action = b;
+    if (get_bool(line, "vdisplay_sync_hotplug", &b)) g_vd_sync_hotplug = b;
+    if (get_bool(line, "vdisplay_auto_headless", &b)) g_vd_auto_headless = b;
     save_state();
     if (tcp_changed) g_tcp_rebind = true;
     reply(out, outlen, id, true, "{\"ok\":true}");
@@ -2944,8 +3075,16 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     bool active = false;
     int rc = ll_vdisplay_get_state(&active);
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
-    char b[64];
-    snprintf(b, sizeof b, "{\"active\":%s}", active ? "true" : "false");
+    bool other_en = false;
+    int phys = vdisplay_phys_snapshot(NULL, 0, &other_en);
+    char b[256];
+    snprintf(b, sizeof b,
+      "{\"active\":%s,\"desired\":%s,\"auto\":%s,\"phys_connected\":%d,\"other_enabled\":%s,"
+      "\"sync_hotplug\":%s,\"auto_headless\":%s,\"headless_checked\":%s}",
+      active ? "true" : "false", g_vd_desired ? "true" : "false",
+      g_vd_auto_reason ? "true" : "false", phys, other_en ? "true" : "false",
+      g_vd_sync_hotplug ? "true" : "false", g_vd_auto_headless ? "true" : "false",
+      g_vd_headless_checked ? "true" : "false");
     reply(out, outlen, id, true, b);
     return;
   }
@@ -2953,8 +3092,12 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   if (strcmp(method, "vdisplay.set") == 0) {
     bool enable = false;
     if (!get_bool(line, "enable", &enable)) { reply(out, outlen, id, false, "\"missing enable\""); return; }
+    /* 用户的期望开关先记下（blocked 时也保留：开关显示关、实际仍在运行；下次热插拔再同步） */
+    g_vd_desired = enable;
+    if (enable) g_vd_auto_reason = false;
+    save_state();
     int rc = hw_vdisplay_set(enable);
-    if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
+    if (rc != LL_OK) { char e[96]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
   }
@@ -3351,6 +3494,14 @@ int main(void)
       if (tnow - last_cast_tick_ms >= 500) {
         last_cast_tick_ms = tnow;
         cast_tick();
+      }
+    }
+    {
+      static long long last_vd_tick_ms;
+      long long tnow = now_ms();
+      if (tnow - last_vd_tick_ms >= 1000) {
+        last_vd_tick_ms = tnow;
+        vdisplay_tick();
       }
     }
 
