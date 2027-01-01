@@ -14,17 +14,19 @@ description: 使用玲狐（Linghu）插件控制口袋玲珑（Linglong Host）
    - 返回 `local.isLinglong`（DMI `product_name`/`board_name` 为 `ARB33P`）、当前 `target`（`unix:…` / `tcp:host:port` / `ssh:user@host:22 → /run/linghud.sock` / `usb4:user@host:22 → /run/linghud.sock`）、
      `reachable`、以及连接成功时的 `state` 与 `sysinfo`（`remoteIsLinglong`）。
    - `reachable=false` 时**不要**猜硬件状态；按返回的 `hint` 处理。
-2. **本机不是玲珑**（`local.isLinglong=false`）或本机没有 linghud：
-   配置远程连接，**三选一**：
-   - 端口（TCP）：`linghu_connect action="set" transport="tcp" host=<设备IP> port=7777`
-     （对端 linghud 须开 TCP：NixOS `services.linghu.testTcp = "0.0.0.0:7777"`，或环境 `LINGHUD_TCP=…`；默认不开）。
-   - ssh 隧道（开发调试常用）：`linghu_connect action="set" transport="ssh" host=<设备IP> user=<user> identityFile=<key>`
-     （可选 `port`=22、`remoteSocket`=/run/linghud.sock）。插件每次调用会起 `ssh -N -L <本地socket>:<远端socket>`，
-     走远端 unix socket，不需要对端开 TCP。
-   - USB4 host-to-host（thunderbolt0）：`linghu_connect action="set" transport="usb4" [user=<user>] [identityFile=<key>]`
-     （对端地址默认 169.254.20.3；本机是玲珑时用 169.254.20.2。同样走 ssh 隧道，不需要对端开 TCP）。
+2. **连接由用户发起**：只有用户明确要求连接（或询问连接）时才调用 `linghu_connect`。**不要**自行 `set`、切换连接方式或自动开 ssh；用户没发话就不动连接。
+   流程：`linghu_connect action="set"`（需要时）→ `linghu_connect action="test"` 测试建立连接 → 成功（`confirmed: true`）后其他玲珑管理工具才放行。
+   在此之前它们返回 `connection not confirmed`——不要用别的办法绕过（不要自己 ssh、不要绕过插件直连）。
+   本机不是玲珑（`local.isLinglong=false`）或本机没有 linghud：
+   - **正式方式：端口（TCP）** —— `linghu_connect action="set" transport="tcp" host=<设备IP> port=7777`
+     （对端 linghud 开 TCP：NixOS `services.linghu.tcp = "0.0.0.0:7777"`，或环境 `LINGHUD_TCP=…`；只应在受信接口上开放）。
      `linghu_connect action="status"` 会报 `usb4`（thunderbolt 接口 / carrier / IPv4）与 `usb4Peer`。
-   - 连接配置写到 `~/.config/linghu/connection.json`（0600）。`action="clear"` 删除。
+   - **USB4 host-to-host（thunderbolt0）** —— `linghu_connect action="set" transport="usb4" [host=<ip>] [port=7777]`
+     （对端地址默认 169.254.20.3；本机是玲珑时 169.254.20.2；走 linghud TCP）。
+   - **ssh 隧道：仅开发/调试用的快捷方式，必须用户明确要求（如「用 ssh」）才可用** ——
+     `linghu_connect action="set" transport="ssh" host=<设备IP> user=<user> identityFile=<key>`
+     （可选 `port`=22、`remoteSocket`=/run/linghud.sock；每次调用起 `ssh -N -L` 走远端 unix socket）。
+   - 连接配置写到 `~/.config/linghu/connection.json`（0600）。`action="clear"` 删除（同时回到未确认）。
    - 环境变量 `LINGHUD_ADDR` / `LINGHUD_TCP` 优先级最高（形如 `host:port` 或 `/path`），可临时覆盖。
 3. **缺依赖时**（工具返回 `{ok:false, error:"missing dependencies", missing:[...]}`）：把缺失项如实报给用户，
    按 `linghu_install`（target `nixos` / `appimage` / `generic`）给安装/修复指引；不要静默重试或假装成功。

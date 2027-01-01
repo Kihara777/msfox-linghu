@@ -9,7 +9,7 @@
 | `linghu_config` | 改：mode.set / style.set / profile.set / tdp.set / fan.set / led.set / touchpad.set / vdisplay.set / hotspot.start|stop / btkeyboard.set / gpu.set|apply / policy.apply / events.set |
 | `linghu_test` | 测：doctor / calibrate.* / gpu.verify* / power.probe* / events.simulate |
 | `linghu_assistant` | 玲狐小姐：本地 llama-server（OpenAI 兼容）：health / models / chat |
-| `linghu_connect` | 玲珑检测 + 连接：本机 unix socket / 远程 TCP / 远程 ssh 隧道 / USB4 host-to-host（写 `~/.config/linghu/connection.json`） |
+| `linghu_connect` | 玲珑检测 + 连接：本机 unix socket / 远程 TCP（正式）/ USB4 host-to-host（TCP）/ ssh 隧道（仅开发调试、需用户显式要求）；连接由用户发起，`action="test"` 成功后才放行其他工具 |
 | `linghu_install` | 安装说明（nixos / appimage / generic；不改系统） |
 | `linghu` | 底层通用方法调用（向下兼容） |
 
@@ -23,9 +23,10 @@
 ## 连接
 
 - 本机：linghud 的 unix socket（`/run/linghud.sock`，或 `LINGHUD_SOCKET`）。
-- 远程 TCP：`LINGHUD_ADDR=host:port`（对端 `LINGHUD_TCP=host:port`，NixOS：`services.linghu.testTcp`）。
-- 远程 ssh：`linghu_connect action="set" transport="ssh" host=… user=… [identityFile=…]` —— 插件起 `ssh -N -L <本地 socket>:/run/linghud.sock`。
-- USB4 host-to-host：`linghu_connect action="set" transport="usb4" [user=…] [identityFile=…]` —— 默认对端 169.254.20.3（本机是玲珑时 169.254.20.2），同样经 ssh 隧道。
+- 远程 TCP（正式）：`LINGHUD_ADDR=host:port`（对端 `LINGHUD_TCP=host:port`，NixOS：`services.linghu.tcp`）。
+- 远程 ssh（仅开发调试，需用户显式要求）：`linghu_connect action="set" transport="ssh" host=… user=… [identityFile=…]` —— 插件起 `ssh -N -L <本地 socket>:/run/linghud.sock`。
+- USB4 host-to-host：`linghu_connect action="set" transport="usb4" [host=…] [port=7777]` —— 默认对端 169.254.20.3（本机是玲珑时 169.254.20.2），走 linghud TCP。
+- 连接由用户发起：`linghu_connect action="test"` 成功（`confirmed: true`）后其他 linghu 工具才会放行；在此之前返回 `connection not confirmed`。
 
 ## 测试
 

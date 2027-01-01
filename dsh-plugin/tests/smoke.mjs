@@ -66,8 +66,14 @@ try {
   for (const w of want) ok(!!tools[w], `tool not registered: ${w}`);
   ok(!!provider, 'skill provider not registered');
 
-  // info（经 mock 的 state.get）
+  // 用户发起连接：未确认前其他工具必须拒绝；action="test" 成功后才放行
   process.env.LINGHUD_SOCKET = sockPath;
+  const blocked = await tools.linghu_info.execute({ query: 'state' }, {});
+  ok(blocked.ok === false && /connection not confirmed/.test(String(blocked.error)), 'unconfirmed connection should be blocked: ' + JSON.stringify(blocked).slice(0, 200));
+  const initc = await tools.linghu_connect.execute({ action: 'test' }, {});
+  ok(initc.ok === true && initc.confirmed === true, 'connect action=test failed: ' + JSON.stringify(initc).slice(0, 200));
+
+  // info（经 mock 的 state.get）
   const st = await tools.linghu_info.execute({ query: 'state' }, {});
   ok(st.ok === true && st.result?.sensors?.cpu_temp_c === 42.5, 'linghu_info state failed: ' + JSON.stringify(st).slice(0, 200));
 
@@ -93,17 +99,21 @@ try {
   ok(setr.ok === true && setr.target === 'tcp:10.1.2.3:7777', 'connect set tcp failed');
   const cfg = JSON.parse(readFileSync(join(work, '.config/linghu/connection.json'), 'utf8'));
   ok(cfg.transport === 'tcp' && cfg.host === '10.1.2.3' && cfg.port === 7777, 'connection.json content wrong: ' + JSON.stringify(cfg));
+  const unreach = await tools.linghu_connect.execute({ action: 'test' }, {});
+  ok(unreach.ok === false && unreach.confirmed === false, 'connect action=test to unreachable should fail: ' + JSON.stringify(unreach).slice(0, 200));
   // tcp 连接路径（连 mock 的 TCP 端口）
   const settcp = await tools.linghu_connect.execute({ action: 'set', transport: 'tcp', host: '127.0.0.1', port: tcpPort }, {});
   ok(settcp.ok === true, 'connect set tcp(mock) failed');
+  const badtest = await tools.linghu_connect.execute({ action: 'test' }, {});
+  ok(badtest.ok === true, 'connect action=test tcp(mock) failed');
   const tcpInfo = await tools.linghu_info.execute({ query: 'state' }, {});
   ok(tcpInfo.ok === true && tcpInfo.result?.sensors?.cpu_temp_c === 42.5, 'tcp path failed: ' + JSON.stringify(tcpInfo).slice(0, 200));
   const setssh = await tools.linghu_connect.execute({ action: 'set', transport: 'ssh', host: 'dev.lan', user: 'kix', identityFile: '/tmp/key' }, {});
   ok(setssh.ok === true && setssh.target.startsWith('ssh:kix@dev.lan'), 'connect set ssh failed');
-  const setusb4 = await tools.linghu_connect.execute({ action: 'set', transport: 'usb4', user: 'kix', identityFile: '/tmp/key' }, {});
-  ok(setusb4.ok === true && setusb4.target.startsWith('usb4:kix@'), 'connect set usb4 failed: ' + JSON.stringify(setusb4).slice(0, 200));
+  const setusb4 = await tools.linghu_connect.execute({ action: 'set', transport: 'usb4' }, {});
+  ok(setusb4.ok === true && setusb4.target.startsWith('usb4:') && setusb4.target.endsWith(':7777'), 'connect set usb4 failed: ' + JSON.stringify(setusb4).slice(0, 200));
   const cfg4 = JSON.parse(readFileSync(join(work, '.config/linghu/connection.json'), 'utf8'));
-  ok(cfg4.transport === 'usb4' && cfg4.port === 22 && cfg4.user === 'kix', 'usb4 cfg wrong: ' + JSON.stringify(cfg4));
+  ok(cfg4.transport === 'usb4' && cfg4.port === 7777, 'usb4 cfg wrong: ' + JSON.stringify(cfg4));
   const cleared = await tools.linghu_connect.execute({ action: 'clear' }, {});
   ok(cleared.ok === true && !existsSync(join(work, '.config/linghu/connection.json')), 'connect clear failed');
 

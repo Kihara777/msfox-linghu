@@ -124,10 +124,7 @@ function readConfigFile() {
         if (o.transport === 'usb4') {
           return {
             transport: 'usb4', host: o.host ? String(o.host) : undefined,
-            user: o.user ? String(o.user) : undefined,
-            port: o.port ?? o.sshPort ?? 22, identityFile: o.identityFile ? String(o.identityFile) : undefined,
-            remoteSocket: o.remoteSocket ? String(o.remoteSocket) : '/run/linghud.sock',
-            sshOptions: Array.isArray(o.sshOptions) ? o.sshOptions.map(String) : undefined, source: p,
+            port: Number(o.port ?? USB4_PORT), source: p,
           };
         }
       }
@@ -153,12 +150,11 @@ function describeTarget(t) {
   if (t.transport === 'socket') return `unix:${t.socket}`;
   if (t.transport === 'tcp') return `tcp:${t.host}:${t.port}`;
   if (t.transport === 'ssh') return `ssh:${t.user ? t.user + '@' : ''}${t.host}:${t.port} → ${t.remoteSocket}`;
-  if (t.transport === 'usb4') {
-    return `usb4:${t.user ? t.user + '@' : ''}${t.host || usb4DefaultPeer()}:${t.port ?? 22} → ${t.remoteSocket || '/run/linghud.sock'}`;
-  }
+  if (t.transport === 'usb4') return `usb4:${t.host || usb4DefaultPeer()}:${t.port ?? USB4_PORT}`;
   return JSON.stringify(t);
 }
 
+const USB4_PORT = 7777;                        // linghud TCP 默认端口（NixOS services.linghu.tcp）
 const USB4_PEER_FROM_HOST = '169.254.20.3';   // 主机侧看到的玲珑（设备侧 udev 固定这个地址）
 const USB4_PEER_FROM_DEVICE = '169.254.20.2'; // 玲珑侧看到的主机
 
@@ -260,12 +256,28 @@ async function callViaSsh(t, method, params, timeoutMs) {
   }
 }
 
-async function callDaemon(method, params = {}, timeoutMs = 5000) {
+async function callDaemon(method, params = {}, timeoutMs = 5000, opts = {}) {
+  if (!opts.unconfirmed && !connected) return connectionGate();
   const t = target();
   if (t.transport === 'ssh') return callViaSsh(t, method, params, timeoutMs);
-  if (t.transport === 'usb4') return callViaSsh({ ...t, host: t.host || usb4DefaultPeer() }, method, params, timeoutMs);
+  if (t.transport === 'usb4') {
+    const host = t.host || usb4DefaultPeer();
+    const port = t.port ?? USB4_PORT;
+    return rawCall({ host, port, label: `usb4:${host}:${port}` }, method, params, timeoutMs);
+  }
   if (t.transport === 'tcp') return rawCall({ host: t.host, port: t.port, label: `tcp:${t.host}:${t.port}` }, method, params, timeoutMs);
   return rawCall({ path: t.socket, label: `unix:${t.socket}` }, method, params, timeoutMs);
+}
+
+// 连接状态：由用户发起 → linghu_connect action="test" 成功 → 其他工具才放行。
+// 进程内状态；set/clear 后回到未确认，必须重新 test。
+let connected = false;
+
+function connectionGate() {
+  return {
+    ok: false,
+    error: 'connection not confirmed: the connection must be initiated by the user — call linghu_connect action="test" (after action="set" if needed) and let it succeed before using other linghu tools',
+  };
 }
 
 function featureMissing(depsResult, features) {
@@ -398,13 +410,17 @@ export function apply(ctx) {
     host: 'independent',
     description:
       'Inspect or configure the connection to linghud (the Linghu daemon): local hardware check (Linglong DMI ARB33P), ' +
-      'the effective target (unix socket / tcp host:port / ssh tunnel), reachability and a device sysinfo probe. ' +
-      'If this machine is not a Linglong Host, configure a remote target with action="set" ' +
-      '(transport "tcp" host+port, transport "ssh" host [+user, port, identityFile, remoteSocket], ' +
-      'or transport "usb4" for the USB4 host-to-host link — thunderbolt0 peer, default 169.254.20.3 / .2 when this is the Linglong). ' +
-      'Writes ~/.config/linghu/connection.json. action="clear" removes it.',
+      'the effective target (unix socket / tcp host:port / ssh tunnel / usb4), reachability and a device sysinfo probe. ' +
+      'THE CONNECTION IS INITIATED BY THE USER: only call this tool when the user asks to connect (or asks about the connection); ' +
+      'never switch or create a connection on your own. action="set" writes ~/.config/linghu/connection.json; ' +
+      'action="test" probes the target and, on success, unlocks the other linghu tools; ' +
+      'other linghu tools refuse to run until such a test has succeeded. ' +
+      'The normal remote transport is transport "tcp" (enable services.linghu.tcp on the host, e.g. host 169.254.20.3 port 7777 over USB4). ' +
+      'transport "ssh" is a development/debug shortcut ONLY and must be used only when the user explicitly asks for ssh. ' +
+      'transport "usb4" talks to the USB4 host-to-host peer (thunderbolt0, default 169.254.20.3 / .2 when this is the Linglong) over linghud TCP (default port 7777). ' +
+      'action="clear" removes the config.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['status', 'set', 'clear'], description: 'status: probe and report; set: write connection config; clear: delete connection config.' },
+      action: { type: 'string', required: true, enum: ['status', 'set', 'clear', 'test'], description: 'status: probe and report (no lock); set: write connection config; test: confirm the connection and unlock other tools; clear: delete connection config.' },
       transport: { type: 'string', enum: ['socket', 'tcp', 'ssh', 'usb4'], description: 'transport for set.' },
       socket: { type: 'string', description: 'unix socket path (transport=socket).' },
       host: { type: 'string', description: 'remote host (transport=tcp|ssh|usb4; usb4 defaults to the USB4 peer).' },
@@ -418,6 +434,7 @@ export function apply(ctx) {
     async execute(args) {
       const cfgPath = configFile();
       if (args.action === 'set') {
+        connected = false;
         let cfg;
         if (args.transport === 'socket') {
           if (!args.socket) return { ok: false, error: 'transport=socket requires socket' };
@@ -434,30 +451,38 @@ export function apply(ctx) {
             sshOptions: Array.isArray(args.sshOptions) ? args.sshOptions.map(String) : undefined,
           };
         } else if (args.transport === 'usb4') {
-          cfg = {
-            transport: 'usb4', host: args.host, user: args.user,
-            port: Number(args.port ?? 22), identityFile: args.identityFile,
-            remoteSocket: args.remoteSocket || '/run/linghud.sock',
-            sshOptions: Array.isArray(args.sshOptions) ? args.sshOptions.map(String) : undefined,
-          };
+          cfg = { transport: 'usb4', host: args.host, port: Number(args.port ?? USB4_PORT) };
         } else {
           return { ok: false, error: 'transport must be socket, tcp, ssh or usb4' };
         }
         mkdirSync(dirname(cfgPath), { recursive: true });
         writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
-        return { ok: true, path: cfgPath, target: describeTarget(cfg), note: 'written; call linghu_connect action=status to verify' };
+        return { ok: true, path: cfgPath, target: describeTarget(cfg), note: 'written; call linghu_connect action="test" to confirm the connection before using other tools' };
       }
       if (args.action === 'clear') {
+        connected = false;
         try { unlinkSync(cfgPath); return { ok: true, removed: cfgPath }; }
         catch { return { ok: true, removed: false, note: 'no connection config file' }; }
+      }
+      if (args.action === 'test') {
+        const t = target();
+        const st = await callDaemon('state.get', {}, 5000, { unconfirmed: true });
+        if (st.ok === true) {
+          connected = true;
+          return { ok: true, reachable: true, confirmed: true, target: describeTarget(t), targetSource: t.source,
+                   note: 'connection confirmed; other linghu tools are now available' };
+        }
+        connected = false;
+        return { ok: false, reachable: false, confirmed: false, target: describeTarget(t), targetSource: t.source, error: st.error };
       }
       // status
       const t = target();
       const local = detectLocal();
-      const state = await callDaemon('state.get');
+      const state = await callDaemon('state.get', {}, 5000, { unconfirmed: true });
       const out = {
         ok: state.ok === true,
         local,
+        connected,
         usb4: detectUsb4(),
         usb4Peer: usb4DefaultPeer(),
         target: describeTarget(t),
@@ -469,7 +494,7 @@ export function apply(ctx) {
       if (!state.ok) out.error = state.error;
       if (state.ok) {
         out.state = state.result;
-        const si = await callDaemon('sysinfo.get');
+        const si = await callDaemon('sysinfo.get', {}, 5000, { unconfirmed: true });
         if (si.ok) {
           out.sysinfo = si.result;
           out.remoteIsLinglong = /ARB33P/i.test(String(si.result?.product ?? '')) || /^SU$/i.test(String(si.result?.vendor ?? ''));
