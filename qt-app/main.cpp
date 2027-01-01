@@ -5984,7 +5984,7 @@ vStatus->setVisible(true);
                         if (pendingRow) pendingRow->setText(content);
                     }
                 }
-                if (!toolCalls.isEmpty() && depth < 8) {
+                if (!toolCalls.isEmpty() && depth < 24) {
                     if (rs->promptTokens >= 0) turnPromptTokens += rs->promptTokens;
                     if (rs->completionTokens >= 0) turnCompletionTokens += rs->completionTokens;
                     if (rs->cachedTokens >= 0) turnCachedTokens += rs->cachedTokens;
@@ -6024,7 +6024,7 @@ vStatus->setVisible(true);
                 }
                 if (content.isEmpty() && !think.isEmpty() && toolCalls.isEmpty()) content = think;
                 if (content.isEmpty()) {
-                    if (!toolCalls.isEmpty()) failNow(T("工具调用超过 8 步仍未得到最终回复"));
+                    if (!toolCalls.isEmpty()) failNow(T("工具调用超过 24 步仍未得到最终回复"));
                     else failNow(T("未收到有效回复"));
                     return;
                 }
