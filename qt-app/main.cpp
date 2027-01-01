@@ -3800,48 +3800,64 @@ vStatus->setVisible(true);
     hCardL->addWidget(mkLabel(T("系统状态"), "sub"));
     auto *hMetrics = new QHBoxLayout;
     hMetrics->setSpacing(24);
-    auto metric = [&](const QString &cap) -> QLabel * {
+    struct HomeMetric { QLabel *val; QLabel *sub; };
+    auto metric = [&](const QString &cap) -> HomeMetric {
         auto *col = new QVBoxLayout;
-        col->setSpacing(2);
+        col->setSpacing(1);
         auto *val = mkLabel("—");
         val->setStyleSheet("font-size: 15pt; font-weight: 600;");
+        auto *sub = mkLabel("", "dim");
         col->addWidget(val);
+        col->addWidget(sub);
         col->addWidget(mkLabel(cap, "dim"));
         hMetrics->addLayout(col, 1);
-        return val;
+        return HomeMetric{val, sub};
     };
-    auto *homeCpu = metric(T("CPU 温度"));
-    auto *homeGpu = metric(T("GPU 温度"));
-    auto *homePwr = metric(T("功耗"));
-    auto *homeFan = metric(T("风扇"));
+    auto homeCpu = metric(T("CPU"));
+    auto homeGpu = metric(T("GPU"));
+    auto homePwr = metric(T("功耗"));
+    auto homeFan = metric(T("风扇"));
     hCardL->addLayout(hMetrics);
+    // 电压 / 电流（有读数才显示这一行）
+    auto *homeElec = mkLabel("", "dim");
+    homeElec->setVisible(false);
+    hCardL->addWidget(homeElec);
     QProgressBar *homeMemBar = nullptr, *homeGttBar = nullptr;
-    QLabel *homeMemText = nullptr, *homeGttText = nullptr;
-    auto mkBarRow = [&](const QString &name, const QString &color, QProgressBar **barOut, QLabel **textOut) -> QWidget * {
+    QLabel *homeMemText = nullptr;
+    {
+        // 内存与 GTT 共用一条槽：底槽 = 总内存，青 = 内存已用，紫 = 其中的 GTT 占用
         auto *w = new QWidget;
         auto *bl = new QHBoxLayout(w);
         bl->setContentsMargins(0, 0, 0, 0);
         bl->setSpacing(8);
-        auto *nl = new QLabel(name);
+        auto *nl = new QLabel(T("内存"));
         nl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
         nl->setMinimumWidth(96);
         bl->addWidget(nl);
-        auto *bar = new QProgressBar;
-        bar->setTextVisible(false);
-        bar->setFixedHeight(8);
-        bar->setRange(0, 1000);
-        bar->setValue(0);
-        bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 4px; } QProgressBar::chunk { background: %2; border-radius: 4px; }").arg(Tok::qs(Tok::Bg2), color));
-        bl->addWidget(bar, 1);
+        auto *overlay = new QWidget;
+        auto *ol = new QGridLayout(overlay);
+        ol->setContentsMargins(0, 0, 0, 0);
+        ol->setSpacing(0);
+        auto mkBar = [&](const QString &background, const QString &chunk) {
+            auto *bar = new QProgressBar;
+            bar->setTextVisible(false);
+            bar->setFixedHeight(8);
+            bar->setRange(0, 1000);
+            bar->setValue(0);
+            bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 4px; } QProgressBar::chunk { background: %2; border-radius: 4px; }").arg(background, chunk));
+            ol->addWidget(bar, 0, 0);
+            return bar;
+        };
+        homeMemBar = mkBar(Tok::qs(Tok::Bg2), Tok::qs(Tok::Cyan));
+        homeGttBar = mkBar(QStringLiteral("transparent"), Tok::qs(Tok::Violet));
+        homeGttBar->setAttribute(Qt::WA_TransparentForMouseEvents);
+        bl->addWidget(overlay, 1);
         auto *tl = new QLabel(T("暂无读数"));
         tl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
         bl->addWidget(tl);
-        *barOut = bar;
-        *textOut = tl;
-        return w;
-    };
-    hCardL->addWidget(mkBarRow(T("内存"), Tok::qs(Tok::Cyan), &homeMemBar, &homeMemText));
-    hCardL->addWidget(mkBarRow(T("共享显存 GTT"), Tok::qs(Tok::Violet), &homeGttBar, &homeGttText));
+        homeMemText = tl;
+        hCardL->addWidget(w);
+    }
     auto *hSep = new QFrame;
     hSep->setFrameShape(QFrame::HLine);
     hSep->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::BorderSubtle)));
@@ -6597,19 +6613,53 @@ vStatus->setVisible(true);
             auto fmt = [](QJsonValue v, const QString &unit, int prec) -> QString {
                 return v.isDouble() ? QString::number(v.toDouble(), 'f', prec) + " " + unit : QStringLiteral("—");
             };
-            homeCpu->setText(fmt(s.value("cpu_temp_c"), "℃", 1));
-            homeGpu->setText(fmt(s.value("gpu_temp_c"), "℃", 1));
-            homePwr->setText(online ? fmt(s.value("cpu_power_w"), "W", 1) : QStringLiteral("—"));
-            const QJsonValue fanV = s.value("fan_rpm");
-            homeFan->setText(fanV.isDouble() && fanV.toInt() >= 0 ? QString::number(fanV.toInt()) + " RPM" : QStringLiteral("—"));
-            auto setHomeBar = [&](QProgressBar *bar, QLabel *txt, const QJsonValue &uv, const QJsonValue &tv) {
-                const double used = uv.toDouble(-1), total = tv.toDouble(-1);
-                if (used < 0 || total <= 0) { bar->setValue(0); txt->setText(T("暂无读数")); return; }
-                bar->setValue(qBound(0, int(1000.0 * used / total), 1000));
-                txt->setText(T("%1 / %2 GiB").arg(used / 1073741824.0, 0, 'f', 1).arg(total / 1073741824.0, 0, 'f', 1));
+            auto freqText = [](QJsonValue v) -> QString {
+                if (!v.isDouble()) return QStringLiteral("—");
+                const double mhz = v.toDouble();
+                return mhz >= 1000.0 ? QString::number(mhz / 1000.0, 'f', 2) + " GHz"
+                                     : QString::number(mhz, 'f', 0) + " MHz";
             };
-            setHomeBar(homeMemBar, homeMemText, s.value("mem_used_bytes"), s.value("mem_total_bytes"));
-            setHomeBar(homeGttBar, homeGttText, s.value("gtt_used_bytes"), s.value("gtt_total_bytes"));
+            homeCpu.val->setText(fmt(s.value("cpu_temp_c"), "℃", 1));
+            homeCpu.sub->setText(freqText(s.value("cpu_freq_mhz")));
+            homeGpu.val->setText(fmt(s.value("gpu_temp_c"), "℃", 1));
+            homeGpu.sub->setText(freqText(s.value("gpu_freq_mhz")));
+            // 功耗分项：标注口径（CPU = RAPL 封装，GPU = amdgpu power1）
+            homePwr.val->setText(online && s.value("cpu_power_w").isDouble()
+                ? T("CPU 封装") + " " + fmt(s.value("cpu_power_w"), "W", 1) : QStringLiteral("—"));
+            homePwr.sub->setText(online && s.value("gpu_power_w").isDouble()
+                ? T("GPU") + " " + fmt(s.value("gpu_power_w"), "W", 1) : QStringLiteral("—"));
+            homePwr.sub->setVisible(online && s.value("gpu_power_w").isDouble());
+            const QJsonValue fanV = s.value("fan_rpm");
+            homeFan.val->setText(fanV.isDouble() && fanV.toInt() >= 0 ? QString::number(fanV.toInt()) + " RPM" : QStringLiteral("—"));
+            // 电压 / 电流：只显示读得到的值（读不到就不显示，不拿功耗反推）
+            {
+                QStringList el;
+                if (s.value("gpu_voltage_v").isDouble() || s.value("gpu_current_a").isDouble())
+                    el << T("GPU") + " " + fmt(s.value("gpu_voltage_v"), "V", 2) + " · " + fmt(s.value("gpu_current_a"), "A", 2);
+                if (s.value("cpu_voltage_v").isDouble() || s.value("cpu_current_a").isDouble())
+                    el << T("CPU") + " " + fmt(s.value("cpu_voltage_v"), "V", 2) + " · " + fmt(s.value("cpu_current_a"), "A", 2);
+                if (s.value("battery_voltage_v").isDouble() || s.value("battery_current_a").isDouble())
+                    el << T("电池") + " " + fmt(s.value("battery_voltage_v"), "V", 2) + " · " + fmt(s.value("battery_current_a"), "A", 2);
+                homeElec->setVisible(online && !el.isEmpty());
+                homeElec->setText(T("电压 / 电流") + "　" + el.join(QStringLiteral("　　")));
+            }
+            {
+                // 内存与 GTT 一条槽：底 = 总内存，青 = 已用，紫 = 其中的 GTT 占用
+                const double memU = s.value("mem_used_bytes").toDouble(-1), memT = s.value("mem_total_bytes").toDouble(-1);
+                const double gttU = s.value("gtt_used_bytes").toDouble(-1), gttT = s.value("gtt_total_bytes").toDouble(-1);
+                if (memU < 0 || memT <= 0) {
+                    homeMemBar->setValue(0);
+                    homeGttBar->setValue(0);
+                    homeMemText->setText(T("暂无读数"));
+                } else {
+                    homeMemBar->setValue(qBound(0, int(1000.0 * memU / memT), 1000));
+                    homeGttBar->setValue(gttU >= 0 ? qBound(0, int(1000.0 * gttU / memT), 1000) : 0);
+                    const QString gttText = (gttU >= 0 && gttT > 0)
+                        ? T(" · GTT %1 / %2 GiB").arg(gttU / 1073741824.0, 0, 'f', 1).arg(gttT / 1073741824.0, 0, 'f', 1)
+                        : QString();
+                    homeMemText->setText(T("%1 / %2 GiB").arg(memU / 1073741824.0, 0, 'f', 1).arg(memT / 1073741824.0, 0, 'f', 1) + gttText);
+                }
+            }
             const QString m = res.value("mode").toString();
             QString modeText;
             if (m == "smart") {

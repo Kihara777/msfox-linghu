@@ -737,5 +737,11 @@
   "选择目录…": "Choose folder…",
   "选择保存目录": "Choose save folder",
   "保存位置：": "Save to: ",
-  "原始 TS（不转码）": "Raw TS (no transcode)"
+  "原始 TS（不转码）": "Raw TS (no transcode)",
+  "CPU": "CPU",
+  "GPU": "GPU",
+  "CPU 封装": "CPU package",
+  "电压 / 电流": "Voltage / Current",
+  "电池": "Battery",
+  " · GTT %1 / %2 GiB": " · GTT %1 / %2 GiB"
 }
