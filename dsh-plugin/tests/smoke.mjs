@@ -111,9 +111,9 @@ try {
   const setssh = await tools.linghu_connect.execute({ action: 'set', transport: 'ssh', host: 'dev.lan', user: 'kix', identityFile: '/tmp/key' }, {});
   ok(setssh.ok === true && setssh.target.startsWith('ssh:kix@dev.lan'), 'connect set ssh failed');
   const setusb4 = await tools.linghu_connect.execute({ action: 'set', transport: 'usb4' }, {});
-  ok(setusb4.ok === true && setusb4.target.startsWith('usb4:') && setusb4.target.endsWith(':7777'), 'connect set usb4 failed: ' + JSON.stringify(setusb4).slice(0, 200));
+  ok(setusb4.ok === true && setusb4.target.startsWith('usb4:') && setusb4.target.endsWith(':1053'), 'connect set usb4 failed: ' + JSON.stringify(setusb4).slice(0, 200));
   const cfg4 = JSON.parse(readFileSync(join(work, '.config/linghu/connection.json'), 'utf8'));
-  ok(cfg4.transport === 'usb4' && cfg4.port === 7777, 'usb4 cfg wrong: ' + JSON.stringify(cfg4));
+  ok(cfg4.transport === 'usb4' && cfg4.port === 1053, 'usb4 cfg wrong: ' + JSON.stringify(cfg4));
   const cleared = await tools.linghu_connect.execute({ action: 'clear' }, {});
   ok(cleared.ok === true && !existsSync(join(work, '.config/linghu/connection.json')), 'connect clear failed');
 
