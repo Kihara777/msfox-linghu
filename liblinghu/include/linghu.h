@@ -157,6 +157,7 @@ enum ll_castout_state {
   LL_CASTOUT_CONNECTING,
   LL_CASTOUT_NEGOTIATING,
   LL_CASTOUT_STREAMING,
+  LL_CASTOUT_READY,      /* RTSP 协商完成，尚未推流 */
   LL_CASTOUT_ERROR,
 };
 #define LL_CASTOUT_PEER_MAX 16
@@ -178,6 +179,9 @@ int ll_castout_scan_stop(void);
 int ll_castout_peers_get(struct ll_castout_peer *out, int max, int *count);
 /* RTSP client 握手（M1–M7）到 host:port 的 WFD sink；测试/内部入口，不发 RTP */
 int ll_castout_rtsp_negotiate(const char *host, int port);
+/* 连接：P2P_CONNECT（异步）→ DHCP → RTSP；需在 SCANNING/PEERS 状态调用 */
+int ll_castout_connect(const char *mac);
+int ll_castout_disconnect(void);
 
 const char *ll_cast_state_name(enum ll_cast_state s);
 int ll_cast_get(struct ll_cast_status *out);

@@ -13,6 +13,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
+#include <sys/ioctl.h>
 #include <string.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -243,6 +245,7 @@ const char *ll_castout_state_name(enum ll_castout_state s)
   case LL_CASTOUT_CONNECTING: return "connecting";
   case LL_CASTOUT_NEGOTIATING: return "negotiating";
   case LL_CASTOUT_STREAMING: return "streaming";
+  case LL_CASTOUT_READY: return "ready";
   case LL_CASTOUT_ERROR: return "error";
   }
   return "unknown";
@@ -496,4 +499,303 @@ int ll_castout_rtsp_negotiate(const char *host, int port)
   close(fd);
   if (playing) return LL_OK;
   return rc;
+}
+
+
+/* ================= 连接：P2P_CONNECT → P2P-GROUP-STARTED → DHCP → RTSP ================= */
+
+#define CASTOUT_RTSP_PORT 7236
+
+static pthread_t g_conn_thread;
+static bool g_conn_started;
+static volatile int g_conn_stop;
+static char g_conn_mac[32];
+static char g_conn_iface[IFNAMSIZ];
+static char g_conn_ip[64];
+
+static long castout_log_size(void)
+{
+  struct stat st;
+  if (stat(CASTOUT_WPA_LOG, &st) != 0) return 0;
+  return (long)st.st_size;
+}
+
+/* 从 log 的 from 位置起找 needle（每 200ms 一次），超时返回 false */
+static bool castout_log_wait(long from, const char *needle, char *line, size_t linelen, int timeout_ms)
+{
+  long long deadline = castout_now_ms() + timeout_ms;
+  while (castout_now_ms() < deadline && !g_conn_stop) {
+    FILE *f = fopen(CASTOUT_WPA_LOG, "r");
+    if (f) {
+      if (fseek(f, from, SEEK_SET) == 0) {
+        char buf[1024];
+        while (fgets(buf, sizeof buf, f)) {
+          if (strstr(buf, needle)) {
+            snprintf(line, linelen, "%s", buf);
+            fclose(f);
+            return true;
+          }
+        }
+      }
+      fclose(f);
+    }
+    usleep(200000);
+  }
+  return false;
+}
+
+/* "P2P-GROUP-STARTED p2p-wlan0-0 client ssid="..." ..." → ifname */
+static void castout_group_ifname(const char *line, char *out, size_t outlen)
+{
+  out[0] = 0;
+  char tmp[1024];
+  snprintf(tmp, sizeof tmp, "%s", line);
+  char *save = NULL;
+  char *tok = strtok_r(tmp, " \t\r\n", &save);
+  (void)tok;
+  tok = strtok_r(NULL, " \t\r\n", &save);
+  if (tok) snprintf(out, outlen, "%s", tok);
+}
+
+static bool castout_dhcp_opt(const uint8_t *o, size_t n, uint8_t code, const uint8_t **val, size_t *vlen)
+{
+  size_t i = 0;
+  while (i < n) {
+    if (o[i] == 0) { i++; continue; }
+    if (o[i] == 255) return false;
+    if (i + 2 > n) return false;
+    uint8_t c = o[i], l = o[i + 1];
+    if (i + 2 + l > n) return false;
+    if (c == code) { *val = o + i + 2; *vlen = l; return true; }
+    i += 2 + l;
+  }
+  return false;
+}
+
+/* 构造 DHCP 报文（op=1 BOOTREQUEST），返回长度 */
+static size_t castout_dhcp_build(uint8_t *b, size_t cap, uint32_t xid, const uint8_t *mac,
+                                 uint8_t mtype, const uint8_t *req_ip, const uint8_t *server_ip)
+{
+  if (cap < 300) return 0;
+  memset(b, 0, cap);
+  b[0] = 1; b[1] = 1; b[2] = 6; b[3] = 0;
+  b[4] = (uint8_t)(xid >> 24); b[5] = (uint8_t)(xid >> 16);
+  b[6] = (uint8_t)(xid >> 8);  b[7] = (uint8_t)xid;
+  b[10] = 0x80;   /* broadcast 标志 */
+  memcpy(b + 28, mac, 6);
+  b[236] = 0x63; b[237] = 0x82; b[238] = 0x53; b[239] = 0x63;
+  size_t o = 240;
+  b[o++] = 53; b[o++] = 1; b[o++] = mtype;
+  if (mtype == 3) {
+    b[o++] = 50; b[o++] = 4; memcpy(b + o, req_ip ? req_ip : b + 16, 4); o += 4;
+    b[o++] = 54; b[o++] = 4; memcpy(b + o, server_ip ? server_ip : req_ip, 4); o += 4;
+  } else {
+    b[o++] = 55; b[o++] = 3; b[o++] = 1; b[o++] = 3; b[o++] = 6;
+  }
+  b[o++] = 255;
+  return o;
+}
+
+static uint32_t castout_be32(const uint8_t *p)
+{
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+static int castout_dhcp_client(const char *ifname, char *ip_out, size_t iplen, char *gw_out, size_t gwlen)
+{
+  ip_out[0] = 0; gw_out[0] = 0;
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
+  if (s < 0) return LL_ERR_IO;
+  struct ifreq ifr;
+  memset(&ifr, 0, sizeof ifr);
+  snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "%s", ifname);
+  if (ioctl(s, SIOCGIFHWADDR, &ifr) != 0) { close(s); return LL_ERR_IO; }
+  uint8_t mac[6];
+  memcpy(mac, ifr.ifr_hwaddr.sa_data, 6);
+  close(s);
+
+  int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return LL_ERR_IO;
+  int on = 1;
+  setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, sizeof on);
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+  if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, ifname, (socklen_t)strlen(ifname) + 1) != 0) {
+    close(fd);
+    return LL_ERR_IO;
+  }
+  struct sockaddr_in sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons(68);
+  sa.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (bind(fd, (struct sockaddr *)&sa, sizeof sa) != 0) { close(fd); return LL_ERR_IO; }
+
+  struct sockaddr_in bcast;
+  memset(&bcast, 0, sizeof bcast);
+  bcast.sin_family = AF_INET;
+  bcast.sin_port = htons(67);
+  bcast.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+
+  uint32_t xid = (uint32_t)time(NULL) ^ ((uint32_t)getpid() << 16);
+  uint8_t pkt[600], rbuf[600];
+  uint8_t offered[4] = { 0 }, serverid[4] = { 0 };
+  bool have_offer = false;
+
+  for (int attempt = 0; attempt < 3 && !g_conn_stop && !have_offer; attempt++) {
+    size_t n = castout_dhcp_build(pkt, sizeof pkt, xid, mac, 1, NULL, NULL);
+    sendto(fd, pkt, n, 0, (struct sockaddr *)&bcast, sizeof bcast);
+    for (int spin = 0; spin < 15 && !g_conn_stop; spin++) {
+      struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+      ssize_t r = recv(fd, rbuf, sizeof rbuf, 0);
+      if (r < 240 || rbuf[0] != 2) continue;
+      if (castout_be32(rbuf + 4) != xid) continue;
+      const uint8_t *v = NULL; size_t vl = 0;
+      if (!castout_dhcp_opt(rbuf + 240, (size_t)r - 240, 53, &v, &vl) || vl < 1) continue;
+      if (v[0] != 2) continue;   /* OFFER */
+      memcpy(offered, rbuf + 16, 4);
+      if (castout_dhcp_opt(rbuf + 240, (size_t)r - 240, 54, &v, &vl) && vl >= 4) memcpy(serverid, v, 4);
+      have_offer = true;
+      break;
+    }
+  }
+  if (!have_offer) { close(fd); return LL_ERR_TIMEOUT; }
+
+  bool have_ack = false;
+  uint8_t ack_ip[4] = { 0 }, ack_mask[4] = { 0 }, ack_gw[4] = { 0 };
+  for (int attempt = 0; attempt < 3 && !g_conn_stop && !have_ack; attempt++) {
+    size_t n = castout_dhcp_build(pkt, sizeof pkt, xid, mac, 3, offered, serverid);
+    sendto(fd, pkt, n, 0, (struct sockaddr *)&bcast, sizeof bcast);
+    for (int spin = 0; spin < 15 && !g_conn_stop; spin++) {
+      struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+      ssize_t r = recv(fd, rbuf, sizeof rbuf, 0);
+      if (r < 240 || rbuf[0] != 2) continue;
+      if (castout_be32(rbuf + 4) != xid) continue;
+      const uint8_t *v = NULL; size_t vl = 0;
+      if (!castout_dhcp_opt(rbuf + 240, (size_t)r - 240, 53, &v, &vl) || vl < 1) continue;
+      if (v[0] != 5) continue;   /* ACK */
+      memcpy(ack_ip, rbuf + 16, 4);
+      if (castout_dhcp_opt(rbuf + 240, (size_t)r - 240, 1, &v, &vl) && vl >= 4) memcpy(ack_mask, v, 4);
+      if (castout_dhcp_opt(rbuf + 240, (size_t)r - 240, 3, &v, &vl) && vl >= 4) memcpy(ack_gw, v, 4);
+      have_ack = true;
+      break;
+    }
+  }
+  close(fd);
+  if (!have_ack) return LL_ERR_TIMEOUT;
+
+  char ipstr[64], maskstr[64], gwstr[64];
+  inet_ntop(AF_INET, ack_ip, ipstr, sizeof ipstr);
+  inet_ntop(AF_INET, ack_mask, maskstr, sizeof maskstr);
+  inet_ntop(AF_INET, ack_gw, gwstr, sizeof gwstr);
+  unsigned bits = 24;
+  if (ack_mask[0] || ack_mask[1] || ack_mask[2] || ack_mask[3]) {
+    uint32_t m = castout_be32(ack_mask);
+    bits = 0;
+    for (uint32_t t = m; t; t <<= 1) { if (t & 0x80000000u) bits++; }
+  }
+  char addr[96];
+  snprintf(addr, sizeof addr, "%s/%u", ipstr, bits);
+  char out[512];
+  int code = -1;
+  const char *up[] = { "ip", "link", "set", ifname, "up", NULL };
+  ll__exec_capture(up, out, sizeof out, &code);
+  const char *add[] = { "ip", "addr", "replace", addr, "dev", ifname, NULL };
+  code = -1;
+  int rc = ll__exec_capture(add, out, sizeof out, &code);
+  if (rc != LL_OK || code != 0) return LL_ERR_IO;
+  snprintf(ip_out, iplen, "%s", ipstr);
+  snprintf(gw_out, gwlen, "%s", gwstr);
+  (void)maskstr;
+  return LL_OK;
+}
+
+static void *castout_connect_worker(void *arg)
+{
+  (void)arg;
+  char line[1024] = "";
+  long from = castout_log_size();
+  char cmd[128], out[256];
+  snprintf(cmd, sizeof cmd, "P2P_CONNECT %s pbc", g_conn_mac);
+  if (castout_wpa_cmd(cmd, out, sizeof out) != LL_OK || strncmp(out, "FAIL", 4) == 0) {
+    castout_set_err("P2P_CONNECT failed");
+    return NULL;
+  }
+  pthread_mutex_lock(&g_lock);
+  g_state = LL_CASTOUT_CONNECTING;
+  g_error[0] = 0;
+  pthread_mutex_unlock(&g_lock);
+
+  if (!castout_log_wait(from, "P2P-GROUP-STARTED", line, sizeof line, 20000)) {
+    if (!g_conn_stop) castout_set_err("P2P group did not start");
+    return NULL;
+  }
+  char ifname[IFNAMSIZ] = "";
+  castout_group_ifname(line, ifname, sizeof ifname);
+  if (!ifname[0]) { castout_set_err("P2P-GROUP-STARTED without ifname"); return NULL; }
+  snprintf(g_conn_iface, sizeof g_conn_iface, "%s", ifname);
+
+  char ip[64] = "", gw[64] = "";
+  if (castout_dhcp_client(ifname, ip, sizeof ip, gw, sizeof gw) != LL_OK) {
+    if (!g_conn_stop) castout_set_err("DHCP failed on P2P interface");
+    return NULL;
+  }
+  snprintf(g_conn_ip, sizeof g_conn_ip, "%s", ip);
+
+  pthread_mutex_lock(&g_lock);
+  g_state = LL_CASTOUT_NEGOTIATING;
+  pthread_mutex_unlock(&g_lock);
+  int rc = ll_castout_rtsp_negotiate(gw[0] ? gw : ip, CASTOUT_RTSP_PORT);
+  if (rc != LL_OK) {
+    if (!g_conn_stop) castout_set_err("RTSP negotiation failed");
+    return NULL;
+  }
+  pthread_mutex_lock(&g_lock);
+  g_state = LL_CASTOUT_READY;
+  pthread_mutex_unlock(&g_lock);
+  return NULL;
+}
+
+int ll_castout_connect(const char *mac)
+{
+  if (!mac || !*mac) return LL_ERR_INVAL;
+  pthread_mutex_lock(&g_lock);
+  enum ll_castout_state st = g_state;
+  pthread_mutex_unlock(&g_lock);
+  if (st != LL_CASTOUT_SCANNING && st != LL_CASTOUT_PEERS) {
+    if (st == LL_CASTOUT_CONNECTING || st == LL_CASTOUT_NEGOTIATING ||
+        st == LL_CASTOUT_STREAMING || st == LL_CASTOUT_READY)
+      return LL_ERR_BUSY;
+    return LL_ERR_INVAL;
+  }
+  if (g_conn_started) { pthread_join(g_conn_thread, NULL); g_conn_started = false; }
+  snprintf(g_conn_mac, sizeof g_conn_mac, "%s", mac);
+  g_conn_stop = 0;
+  if (pthread_create(&g_conn_thread, NULL, castout_connect_worker, NULL) != 0) {
+    castout_set_err("failed to spawn connect worker");
+    return LL_ERR_INTERNAL;
+  }
+  g_conn_started = true;
+  return LL_OK;
+}
+
+int ll_castout_disconnect(void)
+{
+  g_conn_stop = 1;
+  if (g_conn_started) { pthread_join(g_conn_thread, NULL); g_conn_started = false; }
+  if (g_wpa_pid > 0) {
+    char out[256];
+    castout_wpa_cmd("P2P_STOP_FIND", out, sizeof out);
+  }
+  castout_kill_wpa();
+  castout_restore_iface();
+  castout_peers_clear();
+  pthread_mutex_lock(&g_lock);
+  g_state = LL_CASTOUT_STOPPED;
+  g_error[0] = 0;
+  pthread_mutex_unlock(&g_lock);
+  g_conn_iface[0] = 0;
+  g_conn_ip[0] = 0;
+  return LL_OK;
 }

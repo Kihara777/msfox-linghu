@@ -2315,6 +2315,23 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     return;
   }
 
+  if (strcmp(method, "castout.connect") == 0) {
+    char mac[64] = "";
+    if (!get_str(line, "mac", mac, sizeof mac) || !mac[0]) {
+      reply(out, outlen, id, false, "\"missing mac\""); return;
+    }
+    int rc = ll_castout_connect(mac);
+    if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
+  if (strcmp(method, "castout.disconnect") == 0) {
+    ll_castout_disconnect();
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
   if (strcmp(method, "cast.get") == 0) {
     struct ll_cast_status st;
     if (ll_cast_get(&st) != LL_OK) {
