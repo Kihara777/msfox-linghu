@@ -60,15 +60,9 @@ PlasmoidItem {
     function elecText() {
         return elecRows().map(function (r) { return r.name + " " + r.volt + " · " + r.amp; }).join("　　");
     }
-    function memInsetGtt() {
+    function memHasGtt() {
         const s = sensors || {};
-        return valid(s.mem_total_bytes) && valid(s.mem_used_bytes) && valid(s.gtt_used_bytes)
-            && s.gtt_used_bytes > 0 && s.gtt_used_bytes <= s.mem_used_bytes;
-    }
-    function memGttTick() {
-        const s = sensors || {};
-        return valid(s.mem_total_bytes) && valid(s.mem_used_bytes) && valid(s.gtt_used_bytes)
-            && s.gtt_used_bytes > s.mem_used_bytes;
+        return valid(s.mem_used_bytes) && s.mem_used_bytes > 0 && valid(s.gtt_used_bytes) && s.gtt_used_bytes > 0;
     }
 
     P5Support.DataSource {
@@ -252,18 +246,13 @@ PlasmoidItem {
                     width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes)
                 }
                 Rectangle {
-                    // GTT 内嵌矮条（GTT ≤ 内存已用）：青色上下仍露出完整已用长度
-                    visible: root.memInsetGtt()
+                    // GTT 内嵌矮条：分母是「内存已用」（GTT 是已用内存里的那一块）
+                    visible: root.memHasGtt()
                     anchors.verticalCenter: parent.verticalCenter
                     height: Math.max(2, parent.height - 4); radius: height / 2
                     color: "#B998FF"
-                    width: parent.width * root.ratio(root.sensors.gtt_used_bytes, root.sensors.mem_total_bytes)
-                }
-                Rectangle {
-                    // GTT 超过内存已用（统计口径不同）→ 等比例刻度，不覆盖青色
-                    visible: root.memGttTick()
-                    height: parent.height; width: 2; radius: 1; color: "#B998FF"
-                    x: Math.max(0, parent.width * root.ratio(root.sensors.gtt_used_bytes, root.sensors.mem_total_bytes) - 2)
+                    width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes)
+                           * root.ratio(root.sensors.gtt_used_bytes, root.sensors.mem_used_bytes)
                 }
             }
         }
