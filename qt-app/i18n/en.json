@@ -743,5 +743,8 @@
   "CPU 封装": "CPU package",
   "电压 / 电流": "Voltage / Current",
   "电池": "Battery",
-  " · GTT %1 / %2 GiB": " · GTT %1 / %2 GiB"
+  " · GTT %1 / %2 GiB": " · GTT %1 / %2 GiB",
+  "电气详情": "Electrical details",
+  "电压": "Voltage",
+  "电流": "Current"
 }

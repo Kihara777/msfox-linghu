@@ -905,6 +905,49 @@ private:
 };
 
 // 保留 QProgressBar 的数值与无障碍语义；-1（reset）与实测 0 分开画。
+// 内存与 GTT 单槽（Qt 主页）：青 = 内存已用（分母 mem_total），紫 = GTT 占用（同一分母）。
+// GTT 不大于内存已用 → 紫色是内嵌矮条（青色上下仍露出完整已用长度）；
+// GTT 大于内存已用（统计口径不同）→ 紫色退化为等比例刻度，不覆盖青色。
+class UmaMemoryBar final : public QWidget {
+public:
+    explicit UmaMemoryBar(QWidget *parent = nullptr) : QWidget(parent) {
+        setFixedHeight(12);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    void setData(double memUsed, double memTotal, double gttUsed) {
+        m_memUsed = memUsed; m_memTotal = memTotal; m_gttUsed = gttUsed;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF r = rect();
+        const qreal rad = r.height() / 2.0;
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(Tok::qs(Tok::Bg2)));
+        p.drawRoundedRect(r, rad, rad);
+        if (m_memTotal <= 0 || m_memUsed < 0) return;
+        auto frac = [&](double bytes) { return qBound(0.0, bytes / m_memTotal, 1.0); };
+        if (m_memUsed > 0) {
+            p.setBrush(QColor(Tok::qs(Tok::Cyan)));
+            p.drawRoundedRect(QRectF(r.left(), r.top(), frac(m_memUsed) * r.width(), r.height()), rad, rad);
+        }
+        if (m_gttUsed <= 0) return;
+        const double gttW = frac(m_gttUsed) * r.width();
+        p.setBrush(QColor(Tok::qs(Tok::Violet)));
+        if (m_gttUsed <= m_memUsed) {
+            const double inset = 2.0;
+            const double h = std::max(2.0, r.height() - 2 * inset);
+            p.drawRoundedRect(QRectF(r.left(), r.top() + inset, gttW, h), h / 2.0, h / 2.0);
+        } else {
+            p.drawRoundedRect(QRectF(r.left() + std::max(0.0, gttW - 2.0), r.top(), 2.0, r.height()), 1.0, 1.0);
+        }
+    }
+private:
+    double m_memUsed = -1, m_memTotal = -1, m_gttUsed = -1;
+};
+
 class LoadRing final : public QProgressBar {
     QString title;
 public:
@@ -3797,35 +3840,81 @@ vStatus->setVisible(true);
     auto *hCardL = new QVBoxLayout(hCard);
     hCardL->setContentsMargins(20, 16, 20, 16);
     hCardL->setSpacing(10);
-    hCardL->addWidget(mkLabel(T("系统状态"), "sub"));
+    auto *hTitleRow = new QHBoxLayout;
+    hTitleRow->addWidget(mkLabel(T("系统状态"), "sub"));
+    hTitleRow->addStretch(1);
+    auto *homeElecBtn = new QToolButton;
+    homeElecBtn->setText(T("电气详情") + QStringLiteral(" ▾"));
+    homeElecBtn->setCheckable(true);
+    homeElecBtn->setAutoRaise(true);
+    homeElecBtn->setCursor(Qt::PointingHandCursor);
+    homeElecBtn->setStyleSheet(QStringLiteral("QToolButton { color: %1; background: transparent; border: none; } QToolButton:hover { color: %2; }").arg(Tok::qs(Tok::TextSecondary), Tok::qs(Tok::Cyan)));
+    homeElecBtn->setVisible(false);
+    hTitleRow->addWidget(homeElecBtn);
+    hCardL->addLayout(hTitleRow);
     auto *hMetrics = new QHBoxLayout;
     hMetrics->setSpacing(24);
-    struct HomeMetric { QLabel *val; QLabel *sub; };
-    auto metric = [&](const QString &cap) -> HomeMetric {
+    struct HomeMetric { QLabel *val; QLabel *sub; QProgressBar *bar; };
+    auto metric = [&](const QString &cap, bool withBar) -> HomeMetric {
         auto *col = new QVBoxLayout;
-        col->setSpacing(1);
+        col->setSpacing(2);
         auto *val = mkLabel("—");
         val->setStyleSheet("font-size: 15pt; font-weight: 600;");
         auto *sub = mkLabel("", "dim");
         col->addWidget(val);
         col->addWidget(sub);
+        QProgressBar *bar = nullptr;
+        if (withBar) {
+            bar = new QProgressBar;
+            bar->setTextVisible(false);
+            bar->setFixedHeight(5);
+            bar->setRange(0, 1000);
+            bar->setValue(0);
+            bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 2px; } QProgressBar::chunk { background: %2; border-radius: 2px; }").arg(Tok::qs(Tok::Bg2), Tok::qs(Tok::Cyan)));
+            col->addWidget(bar);
+        }
         col->addWidget(mkLabel(cap, "dim"));
         hMetrics->addLayout(col, 1);
-        return HomeMetric{val, sub};
+        return HomeMetric{val, sub, bar};
     };
-    auto homeCpu = metric(T("CPU"));
-    auto homeGpu = metric(T("GPU"));
-    auto homePwr = metric(T("功耗"));
-    auto homeFan = metric(T("风扇"));
+    auto homeCpu = metric(T("CPU"), true);
+    auto homeGpu = metric(T("GPU"), true);
+    auto homePwr = metric(T("功耗"), false);
+    auto homeFan = metric(T("风扇"), false);
     hCardL->addLayout(hMetrics);
-    // 电压 / 电流（有读数才显示这一行）
-    auto *homeElec = mkLabel("", "dim");
+    // 电压 / 电流：默认折叠；有读数时标题行的「电气详情」可展开
+    auto *homeElec = new QFrame;
+    homeElec->setObjectName("elecPanel");
+    homeElec->setStyleSheet(QStringLiteral("QFrame#elecPanel { background-color: %1; border-radius: 8px; }").arg(Tok::qs(Tok::Bg2)));
+    auto *elecGrid = new QGridLayout(homeElec);
+    elecGrid->setContentsMargins(12, 10, 12, 10);
+    elecGrid->setHorizontalSpacing(16);
+    elecGrid->setVerticalSpacing(2);
+    struct ElecRow { QLabel *name; QLabel *volt; QLabel *amp; };
+    auto mkElec = [&](int row, const QString &name) -> ElecRow {
+        auto *n = mkLabel(name, "dim");
+        auto *v = mkLabel("—");
+        auto *a = mkLabel("—");
+        elecGrid->addWidget(n, row, 0);
+        elecGrid->addWidget(v, row, 1, Qt::AlignRight);
+        elecGrid->addWidget(a, row, 2, Qt::AlignRight);
+        return ElecRow{n, v, a};
+    };
+    auto elecGpu = mkElec(1, T("GPU"));
+    auto elecCpu = mkElec(2, T("CPU"));
+    auto elecBat = mkElec(3, T("电池"));
+    elecGrid->addWidget(mkLabel(T("电压"), "dim"), 0, 1, Qt::AlignRight);
+    elecGrid->addWidget(mkLabel(T("电流"), "dim"), 0, 2, Qt::AlignRight);
+    elecGrid->setColumnStretch(0, 1);
     homeElec->setVisible(false);
     hCardL->addWidget(homeElec);
-    QProgressBar *homeMemBar = nullptr, *homeGttBar = nullptr;
+    QObject::connect(homeElecBtn, &QToolButton::toggled, [&](bool on) {
+        homeElec->setVisible(on);
+        homeElecBtn->setText(T("电气详情") + (on ? QStringLiteral(" ▴") : QStringLiteral(" ▾")));
+    });
+    UmaMemoryBar *homeMemBar = nullptr;
     QLabel *homeMemText = nullptr;
     {
-        // 内存与 GTT 共用一条槽：底槽 = 总内存，青 = 内存已用，紫 = 其中的 GTT 占用
         auto *w = new QWidget;
         auto *bl = new QHBoxLayout(w);
         bl->setContentsMargins(0, 0, 0, 0);
@@ -3834,24 +3923,8 @@ vStatus->setVisible(true);
         nl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
         nl->setMinimumWidth(96);
         bl->addWidget(nl);
-        auto *overlay = new QWidget;
-        auto *ol = new QGridLayout(overlay);
-        ol->setContentsMargins(0, 0, 0, 0);
-        ol->setSpacing(0);
-        auto mkBar = [&](const QString &background, const QString &chunk) {
-            auto *bar = new QProgressBar;
-            bar->setTextVisible(false);
-            bar->setFixedHeight(8);
-            bar->setRange(0, 1000);
-            bar->setValue(0);
-            bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 4px; } QProgressBar::chunk { background: %2; border-radius: 4px; }").arg(background, chunk));
-            ol->addWidget(bar, 0, 0);
-            return bar;
-        };
-        homeMemBar = mkBar(Tok::qs(Tok::Bg2), Tok::qs(Tok::Cyan));
-        homeGttBar = mkBar(QStringLiteral("transparent"), Tok::qs(Tok::Violet));
-        homeGttBar->setAttribute(Qt::WA_TransparentForMouseEvents);
-        bl->addWidget(overlay, 1);
+        homeMemBar = new UmaMemoryBar;
+        bl->addWidget(homeMemBar, 1);
         auto *tl = new QLabel(T("暂无读数"));
         tl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
         bl->addWidget(tl);
@@ -6619,11 +6692,22 @@ vStatus->setVisible(true);
                 return mhz >= 1000.0 ? QString::number(mhz / 1000.0, 'f', 2) + " GHz"
                                      : QString::number(mhz, 'f', 0) + " MHz";
             };
-            homeCpu.val->setText(fmt(s.value("cpu_temp_c"), "℃", 1));
-            homeCpu.sub->setText(freqText(s.value("cpu_freq_mhz")));
-            homeGpu.val->setText(fmt(s.value("gpu_temp_c"), "℃", 1));
-            homeGpu.sub->setText(freqText(s.value("gpu_freq_mhz")));
-            // 功耗分项：标注口径（CPU = RAPL 封装，GPU = amdgpu power1）
+            auto pctText = [](QJsonValue v) -> QString {
+                return v.isDouble() ? QString::number(v.toDouble(), 'f', 0) + "%" : QStringLiteral("—");
+            };
+            auto setPctBar = [](QProgressBar *bar, QJsonValue v) {
+                if (!bar) return;
+                const double pct = v.toDouble(-1);
+                bar->setValue(pct >= 0 && pct <= 100 ? qRound(pct * 10.0) : 0);
+            };
+            // 温度为主值；副值 = 频率 + 利用率；条 = 利用率
+            homeCpu.val->setText(fmt(s.value("cpu_temp_c"), "℃", 0));
+            homeCpu.sub->setText(freqText(s.value("cpu_freq_mhz")) + "　" + pctText(s.value("cpu_usage_pct")));
+            setPctBar(homeCpu.bar, s.value("cpu_usage_pct"));
+            homeGpu.val->setText(fmt(s.value("gpu_temp_c"), "℃", 0));
+            homeGpu.sub->setText(freqText(s.value("gpu_freq_mhz")) + "　" + pctText(s.value("gpu_usage_pct")));
+            setPctBar(homeGpu.bar, s.value("gpu_usage_pct"));
+            // 功耗分项：标注口径（CPU = RAPL 封装，GPU = amdgpu power1）；不相加
             homePwr.val->setText(online && s.value("cpu_power_w").isDouble()
                 ? T("CPU 封装") + " " + fmt(s.value("cpu_power_w"), "W", 1) : QStringLiteral("—"));
             homePwr.sub->setText(online && s.value("gpu_power_w").isDouble()
@@ -6631,29 +6715,34 @@ vStatus->setVisible(true);
             homePwr.sub->setVisible(online && s.value("gpu_power_w").isDouble());
             const QJsonValue fanV = s.value("fan_rpm");
             homeFan.val->setText(fanV.isDouble() && fanV.toInt() >= 0 ? QString::number(fanV.toInt()) + " RPM" : QStringLiteral("—"));
-            // 电压 / 电流：只显示读得到的值（读不到就不显示，不拿功耗反推）
+            // 电气详情：读得到才显示（负的电池电流是合法读数，不当无效）
             {
-                QStringList el;
-                if (s.value("gpu_voltage_v").isDouble() || s.value("gpu_current_a").isDouble())
-                    el << T("GPU") + " " + fmt(s.value("gpu_voltage_v"), "V", 2) + " · " + fmt(s.value("gpu_current_a"), "A", 2);
-                if (s.value("cpu_voltage_v").isDouble() || s.value("cpu_current_a").isDouble())
-                    el << T("CPU") + " " + fmt(s.value("cpu_voltage_v"), "V", 2) + " · " + fmt(s.value("cpu_current_a"), "A", 2);
-                if (s.value("battery_voltage_v").isDouble() || s.value("battery_current_a").isDouble())
-                    el << T("电池") + " " + fmt(s.value("battery_voltage_v"), "V", 2) + " · " + fmt(s.value("battery_current_a"), "A", 2);
-                homeElec->setVisible(online && !el.isEmpty());
-                homeElec->setText(T("电压 / 电流") + "　" + el.join(QStringLiteral("　　")));
+                auto setElec = [](ElecRow &r, const QJsonValue &v, const QJsonValue &a) {
+                    const bool hasV = v.isDouble(), hasA = a.isDouble();
+                    r.name->setVisible(hasV || hasA);
+                    r.volt->setVisible(hasV);
+                    r.amp->setVisible(hasA);
+                    r.volt->setText(hasV ? QString::number(v.toDouble(), 'f', 2) + " V" : QStringLiteral("—"));
+                    r.amp->setText(hasA ? QString::number(a.toDouble(), 'f', 2) + " A" : QStringLiteral("—"));
+                };
+                setElec(elecGpu, s.value("gpu_voltage_v"), s.value("gpu_current_a"));
+                setElec(elecCpu, s.value("cpu_voltage_v"), s.value("cpu_current_a"));
+                setElec(elecBat, s.value("battery_voltage_v"), s.value("battery_current_a"));
+                const bool any = s.value("gpu_voltage_v").isDouble() || s.value("gpu_current_a").isDouble()
+                    || s.value("cpu_voltage_v").isDouble() || s.value("cpu_current_a").isDouble()
+                    || s.value("battery_voltage_v").isDouble() || s.value("battery_current_a").isDouble();
+                homeElecBtn->setVisible(online && any);
+                if (!any) homeElecBtn->setChecked(false);
+                homeElec->setVisible(online && any && homeElecBtn->isChecked());
             }
             {
-                // 内存与 GTT 一条槽：底 = 总内存，青 = 已用，紫 = 其中的 GTT 占用
+                // 内存与 GTT 一条槽：底 = 总内存，青 = 已用，紫 = GTT 占用（同一分母 mem_total）
                 const double memU = s.value("mem_used_bytes").toDouble(-1), memT = s.value("mem_total_bytes").toDouble(-1);
                 const double gttU = s.value("gtt_used_bytes").toDouble(-1), gttT = s.value("gtt_total_bytes").toDouble(-1);
+                homeMemBar->setData(memU, memT, gttU);
                 if (memU < 0 || memT <= 0) {
-                    homeMemBar->setValue(0);
-                    homeGttBar->setValue(0);
                     homeMemText->setText(T("暂无读数"));
                 } else {
-                    homeMemBar->setValue(qBound(0, int(1000.0 * memU / memT), 1000));
-                    homeGttBar->setValue(gttU >= 0 ? qBound(0, int(1000.0 * gttU / memT), 1000) : 0);
                     const QString gttText = (gttU >= 0 && gttT > 0)
                         ? T(" · GTT %1 / %2 GiB").arg(gttU / 1073741824.0, 0, 'f', 1).arg(gttT / 1073741824.0, 0, 'f', 1)
                         : QString();
