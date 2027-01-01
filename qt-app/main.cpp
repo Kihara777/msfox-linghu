@@ -4103,6 +4103,24 @@ vStatus->setVisible(true);
     vdHeadlessHint->setWordWrap(true);
     secVdisp->addWidget(vdHeadless);
     secVdisp->addWidget(vdHeadlessHint);
+    auto *secHud = mkSection(T("快捷键"), QString());
+    auto *hudOn = new ToggleSwitch(T("启用快捷键 HUD"));
+    auto *hudHint = mkLabel(T("点按一次 Win 键，松开后再次按住，即可显示快捷键提示。"), "dim");
+    hudHint->setWordWrap(true);
+    secHud->addWidget(hudOn);
+    secHud->addWidget(hudHint);
+    auto *hudSupp = new ToggleSwitch(T("防止系统菜单弹出"));
+    auto *hudSuppHint = mkLabel(T("使用快捷键 HUD 时，阻止 Win 键唤出系统应用程序启动器。"), "dim");
+    hudSuppHint->setWordWrap(true);
+    secHud->addWidget(hudSupp);
+    secHud->addWidget(hudSuppHint);
+    auto applyHudDeps = [&] {
+        const bool on = hudOn->isChecked();
+        hudSupp->setEnabled(on);
+        hudSuppHint->setText(on
+            ? T("使用快捷键 HUD 时，阻止 Win 键唤出系统应用程序启动器。")
+            : T("启用快捷键 HUD 后可用。"));
+    };
     auto *secStart = mkSection(T("启动"), QString());
     auto *autoOn = new ToggleSwitch(T("登录时自动启动玲狐"));
     secStart->addWidget(autoOn);
@@ -4135,6 +4153,7 @@ vStatus->setVisible(true);
     bool hsLoaded = false;
     bool snapTcp = true, snapAuto = true, snapNc = true, snapNa = true;
     bool snapVdSync = false, snapVdHeadless = false;
+    bool snapHud = true, snapHudSupp = true;
     int snapPort = 1053, snapScope = 2;
     auto updateDirty = [&] {
         if (!hsLoaded) { hsSave->setEnabled(false); return; }
@@ -4142,7 +4161,8 @@ vStatus->setVisible(true);
         hsSave->setEnabled(tcpOn->isChecked() != snapTcp || portSpin->value() != snapPort
             || scope != snapScope || autoOn->isChecked() != snapAuto
             || notifyConn->isChecked() != snapNc || notifyAct->isChecked() != snapNa
-            || vdSync->isChecked() != snapVdSync || vdHeadless->isChecked() != snapVdHeadless);
+            || vdSync->isChecked() != snapVdSync || vdHeadless->isChecked() != snapVdHeadless
+            || hudOn->isChecked() != snapHud || hudSupp->isChecked() != snapHudSupp);
     };
     QObject::connect(tcpOn, &QCheckBox::toggled, [&](bool on) {
         portSpin->setEnabled(on);
@@ -4158,6 +4178,8 @@ vStatus->setVisible(true);
     QObject::connect(notifyAct, &QCheckBox::toggled, [&](bool) { updateDirty(); });
     QObject::connect(vdSync, &QCheckBox::toggled, [&](bool) { updateDirty(); });
     QObject::connect(vdHeadless, &QCheckBox::toggled, [&](bool) { updateDirty(); });
+    QObject::connect(hudOn, &QCheckBox::toggled, [&](bool) { applyHudDeps(); updateDirty(); });
+    QObject::connect(hudSupp, &QCheckBox::toggled, [&](bool) { updateDirty(); });
 
     auto hsLoad = [&] {
         const QJsonObject r = callDaemon(QStringLiteral("settings.get"));
@@ -4182,6 +4204,10 @@ vStatus->setVisible(true);
         const QJsonObject vd = res.value("vdisplay").toObject();
         vdSync->setChecked(vd.value("sync_hotplug").toBool());
         vdHeadless->setChecked(vd.value("auto_headless").toBool());
+        const QJsonObject hd = res.value("hud").toObject();
+        hudOn->setChecked(hd.value("enabled").toBool(true));
+        hudSupp->setChecked(hd.value("suppress_menu").toBool(true));
+        applyHudDeps();
         autoOn->setChecked(autostartEnabled());
         connState->setText(tcp.value("listening").toBool()
             ? T("正在监听：") + tcp.value("bound").toString() : T("未监听"));
@@ -4192,6 +4218,8 @@ vStatus->setVisible(true);
         snapNa = notifyAct->isChecked();
         snapVdSync = vdSync->isChecked();
         snapVdHeadless = vdHeadless->isChecked();
+        snapHud = hudOn->isChecked();
+        snapHudSupp = hudSupp->isChecked();
         snapAuto = autoOn->isChecked();
         hsLoaded = true;
         hsStatus->setText(QString());
@@ -4207,6 +4235,8 @@ vStatus->setVisible(true);
         p.insert(QStringLiteral("notify_action"), notifyAct->isChecked());
         p.insert(QStringLiteral("vdisplay_sync_hotplug"), vdSync->isChecked());
         p.insert(QStringLiteral("vdisplay_auto_headless"), vdHeadless->isChecked());
+        p.insert(QStringLiteral("hud_enabled"), hudOn->isChecked());
+        p.insert(QStringLiteral("hud_suppress_menu"), hudSupp->isChecked());
         const QJsonObject r = callDaemon(QStringLiteral("settings.set"), p);
         if (!r.value("ok").toBool()) {
             hsStatus->setText(T("保存失败：") + r.value("error").toString());

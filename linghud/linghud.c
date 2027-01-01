@@ -123,6 +123,9 @@ static bool tcp_scope_valid(const char *v)
    g_vd_desired 是用户的「期望开关」；实际 active 是 KDE 输出是否启用。 */
 static bool g_vd_sync_hotplug = false;
 static bool g_vd_auto_headless = false;
+/* 长按手势（连按并按住 Meta）：快捷键 HUD 与防 KDE 启动器抓键盘（默认都开） */
+static bool g_hud_enabled = true;
+static bool g_hud_suppress_menu = true;
 static bool g_vd_desired = false;
 static bool g_vd_auto_reason = false;      /* 目前虚拟屏是「无屏启动」自动开的 */
 static bool g_vd_headless_checked = false; /* 本次启动的无屏判定已完成 */
@@ -512,6 +515,8 @@ static void load_state(void)
     else if (strcmp(key, "vd_sync_hotplug") == 0) g_vd_sync_hotplug = atoi(val) != 0;
     else if (strcmp(key, "vd_auto_headless") == 0) g_vd_auto_headless = atoi(val) != 0;
     else if (strcmp(key, "vd_desired") == 0) g_vd_desired = atoi(val) != 0;
+    else if (strcmp(key, "hud_enabled") == 0) g_hud_enabled = atoi(val) != 0;
+    else if (strcmp(key, "hud_suppress_menu") == 0) g_hud_suppress_menu = atoi(val) != 0;
     else if (strncmp(key, "gpu_", 4) == 0) {
       struct gpu_conf *gc = gpu_conf_by_name(key + 4);
       if (gc) sscanf(val, "%d,%u,%d,%d", &gc->pl, &gc->gtt_pages, &gc->auto_apply, &gc->verified);
@@ -541,6 +546,8 @@ static void save_state(void)
     g_tcp_enabled ? 1 : 0, g_tcp_port, g_tcp_scope, g_notify_connect ? 1 : 0, g_notify_action ? 1 : 0);
   fprintf(f, "vd_sync_hotplug=%d\nvd_auto_headless=%d\nvd_desired=%d\n",
     g_vd_sync_hotplug ? 1 : 0, g_vd_auto_headless ? 1 : 0, g_vd_desired ? 1 : 0);
+  fprintf(f, "hud_enabled=%d\nhud_suppress_menu=%d\n",
+    g_hud_enabled ? 1 : 0, g_hud_suppress_menu ? 1 : 0);
   fprintf(f, "gpu_perf=%d,%u,%d,%d\ngpu_battery=%d,%u,%d,%d\ngpu_quiet=%d,%u,%d,%d\n",
     g_gpu_perf.pl, g_gpu_perf.gtt_pages, g_gpu_perf.auto_apply, g_gpu_perf.verified,
     g_gpu_batt.pl, g_gpu_batt.gtt_pages, g_gpu_batt.auto_apply, g_gpu_batt.verified,
@@ -1509,6 +1516,8 @@ static long long g_ev_seq = 0;
 static bool g_big_osd = false, g_custom_osd = false;
 static bool g_meta_down = false, g_meta_long = false;
 static long long g_meta_down_ms = 0;
+static bool g_meta_armed = false;         /* 连按：本次按下是「点按抬起后紧接」的第二次 */
+static long long g_meta_last_tap_ms = 0;  /* 上一次点按（短按抬起）的时刻 */
 static int g_big_pending_scan = 0, g_big_cancel_scan = 0;
 static int g_custom_pending_scan = 0, g_custom_cancel_scan = 0;
 static struct { unsigned scan; bool down; long long last_ms; } g_keys[24];
@@ -1559,13 +1568,14 @@ static const char *scan_name(unsigned scan)
 static bool scan_is_custom(unsigned s) { return s == 0xF1 || s == 0xF2 || s == 0xF4 || s == 0xF5; }
 static bool scan_is_fn(unsigned s) { return (s >= 0x81 && s <= 0x88) || s == 0x8C; }
 
-/* 长按 Meta 触发 OSD 时，KDE 会在 Meta 松开时弹出启动器 —— 注入一次 Esc 把它关掉 */
-static void inject_escape(void)
+/* 用 uinput 补发一个按键（按下 + 抬起）。用于：没 grab 时长按抬手的 Esc 补救；
+   grab 中按下其它组合键时立刻放开抓取并把该键补发给系统（如 Meta+= 的放大镜快捷键）。 */
+static void inject_key_sync(int code)
 {
   int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return;
   ioctl(fd, UI_SET_EVBIT, EV_KEY);
-  ioctl(fd, UI_SET_KEYBIT, KEY_ESC);
+  ioctl(fd, UI_SET_KEYBIT, (unsigned)code);
   struct uinput_setup usetup;
   memset(&usetup, 0, sizeof usetup);
   usetup.id.bustype = BUS_USB;
@@ -1578,7 +1588,7 @@ static void inject_escape(void)
   nanosleep(&ts, NULL);
   struct input_event ev[2];
   memset(ev, 0, sizeof ev);
-  ev[0].type = EV_KEY; ev[0].code = KEY_ESC; ev[0].value = 1;
+  ev[0].type = EV_KEY; ev[0].code = (unsigned short)code; ev[0].value = 1;
   ev[1].type = EV_SYN; ev[1].code = SYN_REPORT; ev[1].value = 0;
   (void)!write(fd, ev, sizeof ev);
   ts.tv_nsec = 30000000;
@@ -1589,6 +1599,20 @@ static void inject_escape(void)
   nanosleep(&ts, NULL);
   ioctl(fd, UI_DEV_DESTROY);
   close(fd);
+}
+
+static void inject_escape(void) { inject_key_sync(KEY_ESC); }
+
+static void *key_inject_worker(void *arg)
+{
+  inject_key_sync((int)(intptr_t)arg);
+  return NULL;
+}
+
+static void inject_key_async(int code)
+{
+  pthread_t t;
+  if (pthread_create(&t, NULL, key_inject_worker, (void *)(intptr_t)code) == 0) pthread_detach(t);
 }
 
 static void *esc_worker(void *arg)
@@ -1712,11 +1736,20 @@ static void process_scan(unsigned scan, long long now)
 static void process_key_event(unsigned code, int value, long long now)
 {
   if (code != 125) return;
-  if (value == 1) { g_meta_down = true; g_meta_long = false; g_meta_down_ms = now; }
-  else if (value == 0) {
+  if (value == 1) {
+    /* 连按并按住：只有「点按抬起后 500ms 内」的这次按下才具备触发资格 */
+    g_meta_armed = g_meta_last_tap_ms != 0 && (now - g_meta_last_tap_ms <= 500) && !g_big_osd;
+    g_meta_down = true;
+    g_meta_long = false;
+    g_meta_down_ms = now;
+  } else if (value == 0) {
     if (g_big_osd) meta_release_cancel();
+    /* 短按（<500ms 且没触发过）算一个「点按」；下一次按下必须在 500ms 内才算连按 */
+    const bool tap = g_meta_down && !g_meta_long && (now - g_meta_down_ms < 500);
+    g_meta_last_tap_ms = tap ? now : 0;
     g_meta_down = false;
     g_meta_long = false;
+    g_meta_armed = false;
   }
 }
 
@@ -1727,18 +1760,36 @@ static void process_events_poll(void)
   int n;
   while ((n = ll_events_read_raw(g_events_fd, evs, 64, 0)) > 0) {
     long long now = now_ms();
+    bool last_scan_fn = false;
     for (int i = 0; i < n; i++) {
-      if (evs[i].type == EV_MSC && evs[i].code == MSC_SCAN) process_scan((unsigned)evs[i].value, now);
-      else if (evs[i].type == EV_KEY) process_key_event(evs[i].code, evs[i].value, now);
+      if (evs[i].type == EV_MSC && evs[i].code == MSC_SCAN) {
+        unsigned sc = (unsigned)evs[i].value;
+        last_scan_fn = scan_is_fn(sc) || scan_is_custom(sc);
+        process_scan(sc, now);
+      } else if (evs[i].type == EV_KEY) {
+        /* HUD 显示中按下非 Fn/Fx 的其它键（不含 Meta 本身）→ 立刻放开键盘抓取，
+           并把这次按下补发给系统：放大镜等组合键（Meta+= / Meta+- / Meta+0 / 方向）继续可用 */
+        if (evs[i].value == 1 && evs[i].code != 125 && g_big_osd && !last_scan_fn && g_events_grabbed) {
+          events_grab(false);
+          g_events_grabbed = false;
+          inject_key_async((int)evs[i].code);
+        }
+        process_key_event(evs[i].code, evs[i].value, now);
+      }
     }
   }
   long long now = now_ms();
-  if (g_meta_down && !g_meta_long && !g_big_osd && !g_custom_osd && now - g_meta_down_ms >= 500) {
+  if (g_meta_down && !g_meta_long && !g_big_osd && !g_custom_osd && g_meta_armed &&
+      g_hud_enabled && now - g_meta_down_ms >= 500) {
     g_meta_long = true;
     g_big_osd = true;
     g_big_pending_scan = 0;
     g_big_cancel_scan = 0;
-    if (!g_events_grabbed && events_grab(true)) g_events_grabbed = true;
+    if (g_hud_suppress_menu && !g_events_grabbed && events_grab(true)) {
+      g_events_grabbed = true;
+      /* 第一下点按可能已让 KDE 弹出启动器 —— 拉起 HUD 时顺手 Esc 关掉它 */
+      inject_key_async(KEY_ESC);
+    }
     push_ev("osd_big_open", "META", "", true, "");
   }
 }
@@ -2276,8 +2327,10 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     if (ll_castout_get(&st) != LL_OK) { reply(out, outlen, id, false, "\"castout get failed\""); return; }
     char err[256], buf[512];
     json_escape_str(err, sizeof err, st.error);
-    snprintf(buf, sizeof buf, "{\"state\":\"%s\",\"peers\":%d,\"scanning\":%s,\"error\":\"%s\"}",
-      ll_castout_state_name(st.state), st.peers, st.scanning ? "true" : "false", err);
+    char ipesc[192];
+    json_escape_str(ipesc, sizeof ipesc, st.ip);
+    snprintf(buf, sizeof buf, "{\"state\":\"%s\",\"peers\":%d,\"scanning\":%s,\"error\":\"%s\",\"ip\":\"%s\",\"rtp_port\":%d}",
+      ll_castout_state_name(st.state), st.peers, st.scanning ? "true" : "false", err, ipesc, st.rtp_port);
     reply(out, outlen, id, true, buf);
     return;
   }
@@ -2328,6 +2381,27 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
 
   if (strcmp(method, "castout.disconnect") == 0) {
     ll_castout_disconnect();
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
+  if (strcmp(method, "castout.stream.start") == 0) {
+    char host[64] = "";
+    long port = 0;
+    if (!get_str(line, "host", host, sizeof host) || !host[0]) {
+      reply(out, outlen, id, false, "\"missing host\""); return;
+    }
+    if (!get_long(line, "port", &port) || port <= 0 || port > 65535) {
+      reply(out, outlen, id, false, "\"invalid port\""); return;
+    }
+    int rc = ll_castout_stream_start(host, (int)port);
+    if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
+  if (strcmp(method, "castout.stream.stop") == 0) {
+    ll_castout_stream_stop();
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
   }
@@ -2485,11 +2559,13 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     snprintf(b, sizeof b,
       "{\"tcp\":{\"enabled\":%s,\"port\":%u,\"scope\":\"%s\",\"listening\":%s,\"bound\":\"%s\"},"
       "\"notify\":{\"connect\":%s,\"action\":%s},"
-      "\"vdisplay\":{\"sync_hotplug\":%s,\"auto_headless\":%s}}",
+      "\"vdisplay\":{\"sync_hotplug\":%s,\"auto_headless\":%s},"
+      "\"hud\":{\"enabled\":%s,\"suppress_menu\":%s}}",
       g_tcp_enabled ? "true" : "false", g_tcp_port, g_tcp_scope,
       g_tcp_srv >= 0 ? "true" : "false", g_tcp_bound,
       g_notify_connect ? "true" : "false", g_notify_action ? "true" : "false",
-      g_vd_sync_hotplug ? "true" : "false", g_vd_auto_headless ? "true" : "false");
+      g_vd_sync_hotplug ? "true" : "false", g_vd_auto_headless ? "true" : "false",
+      g_hud_enabled ? "true" : "false", g_hud_suppress_menu ? "true" : "false");
     reply(out, outlen, id, true, b);
     return;
   }
@@ -2512,6 +2588,8 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     if (get_bool(line, "notify_action", &b)) g_notify_action = b;
     if (get_bool(line, "vdisplay_sync_hotplug", &b)) g_vd_sync_hotplug = b;
     if (get_bool(line, "vdisplay_auto_headless", &b)) g_vd_auto_headless = b;
+    if (get_bool(line, "hud_enabled", &b)) g_hud_enabled = b;
+    if (get_bool(line, "hud_suppress_menu", &b)) g_hud_suppress_menu = b;
     save_state();
     if (tcp_changed) g_tcp_rebind = true;
     reply(out, outlen, id, true, "{\"ok\":true}");
