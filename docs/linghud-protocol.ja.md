@@ -18,8 +18,8 @@
 |---|---|---|
 | `deps.get` | — | `{"deps":[{"id","kind","required","satisfied","features","detail"}...]}` |
 | `sensors.get` | — | `sensors` オブジェクト |
-| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}}`（scope：`lan`\|`loopback`\|`usb4`） |
-| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`? | `{"ok":true}`（TCP の変更は即時にリスンを張り直す。state ファイルに保存） |
+| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}, vdisplay:{sync_hotplug,auto_headless}}`（scope：`lan`\|`loopback`\|`usb4`） |
+| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`?, `vdisplay_sync_hotplug`?, `vdisplay_auto_headless`? | `{"ok":true}`（TCP の変更は即時にリスンを張り直す。state ファイルに保存） |
 | `state.get` | — | `{mode, style, sensors, fan{manual,percent,rpm}, tdp{available,stapm_mw,fast_mw,slow_mw}, policy{last_apply_rc,last_apply_age_ms}}` |
 | `fan.set` | `enable`(bool), `percent`(0-100, `enable` 時は必須) | `{"ok":true}` |
 | `led.set` | `index`(1\|2), `on`(bool) | `{"ok":true}` |
@@ -32,8 +32,12 @@
 | `profiles.get` | — | `{perf:[stapm,fast,slow,fan,temp_limit], battery:[...], quiet:[...], perf_dc:[...], battery_dc:[...], quiet_dc:[...], manual:[...]}`（`*_dc` はバッテリー駆動時の profile） |
 | `profile.set` | `which` ∈ perf\|battery\|quiet\|perf_dc\|battery_dc\|quiet_dc\|manual + 任意のフィールド `stapm_mw`/`fast_mw`/`slow_mw`/`fan_percent`/`temp_limit` | `{"ok":true}`（保存） |
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
-| `vdisplay.get` | — | `{"active":bool}` |
-| `vdisplay.set` | `enable`(bool) | `{"ok":true}`（無効化時はまずデスクトップに Virtual-1 出力を無効化させる。他に有効な出力が無ければ `blocked` を返す——先にディスプレイを接続。vkms モジュールを外せなくてもエラーにしない） |
+| `vdisplay.get` | — | `{active,desired,auto,phys_connected,other_enabled,sync_hotplug,auto_headless,headless_checked}`（`active`=デスクトップが Virtual-1 を有効にしているか、`desired`=ユーザーの希望スイッチ、`auto`=起動時に物理ディスプレイが無く自動で有効化） |
+| `vdisplay.set` | `enable`(bool) | `{"ok":true}`（無効化時はまずデスクトップに Virtual-1 出力を無効化させる。他に有効な出力が無ければ `blocked` を返す——先にディスプレイを接続。`desired` は blocked でも保持。vkms モジュールを外せなくてもエラーにしない） |
+| `castout.get` | — | `{state,peers,scanning,error}`（`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|error`） |
+| `castout.peers` | — | `[{mac,name,wfd}...]`（P2P ピア。`wfd`=WFD IE を持っている目安） |
+| `castout.scan.start` | — | `{"ok":true}`（専用 wpa_supplicant を起動して `P2P_FIND`。入力 cast が stopped でなければ `resource busy`） |
+| `castout.scan.stop` | — | `{"ok":true}`（スキャン停止、wlan0 を NetworkManager に戻す） |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, 任意で `psk` | `{"ok":true}`（nmcli で AP 接続 linglong-hotspot を作成） |
 | `hotspot.stop` | — | `{"ok":true}` |

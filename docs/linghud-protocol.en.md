@@ -18,8 +18,8 @@ NaN in numbers is output as JSON `null`.
 |---|---|---|
 | `deps.get` | — | `{"deps":[{"id","kind","required","satisfied","features","detail"}...]}` |
 | `sensors.get` | — | `sensors` object |
-| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}}` (scope: `lan`\|`loopback`\|`usb4`) |
-| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`? | `{"ok":true}` (TCP changes re-bind the listener immediately; stored in the state file) |
+| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}, vdisplay:{sync_hotplug,auto_headless}}` (scope: `lan`\|`loopback`\|`usb4`) |
+| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`?, `vdisplay_sync_hotplug`?, `vdisplay_auto_headless`? | `{"ok":true}` (TCP changes re-bind the listener immediately; stored in the state file) |
 | `state.get` | — | `{mode, style, sensors, fan{manual,percent,rpm}, tdp{available,stapm_mw,fast_mw,slow_mw}, policy{last_apply_rc,last_apply_age_ms}}` |
 | `fan.set` | `enable`(bool), `percent`(0-100, required when enable is true) | `{"ok":true}` |
 | `led.set` | `index`(1|2), `on`(bool) | `{"ok":true}` |
@@ -32,8 +32,12 @@ NaN in numbers is output as JSON `null`.
 | `profiles.get` | — | `{perf:[stapm,fast,slow,fan,temp_limit], battery:[...], quiet:[...], perf_dc:[...], battery_dc:[...], quiet_dc:[...], manual:[...]}` (`*_dc` are on-battery profiles) |
 | `profile.set` | `which` ∈ perf\|battery\|quiet\|perf_dc\|battery_dc\|quiet_dc\|manual + any of the fields `stapm_mw`/`fast_mw`/`slow_mw`/`fan_percent`/`temp_limit` | `{"ok":true}` (saves) |
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
-| `vdisplay.get` | — | `{"active":bool}` |
-| `vdisplay.set` | `enable`(bool) | `{"ok":true}` (disabling first asks the desktop to turn off the Virtual-1 output; with no other enabled output it returns `blocked` — connect a display first; failing to unload the vkms module is not an error) |
+| `vdisplay.get` | — | `{active,desired,auto,phys_connected,other_enabled,sync_hotplug,auto_headless,headless_checked}` (`active` = the desktop has the Virtual-1 output enabled; `desired` = the user's requested switch; `auto` = enabled automatically at start because no physical display was present) |
+| `vdisplay.set` | `enable`(bool) | `{"ok":true}` (disabling first asks the desktop to turn off the Virtual-1 output; with no other enabled output it returns `blocked` — connect a display first; the user's `desired` switch is kept even when blocked; failing to unload the vkms module is not an error) |
+| `castout.get` | — | `{state,peers,scanning,error}` (`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|error`) |
+| `castout.peers` | — | `[{mac,name,wfd}...]` (P2P peers; `wfd` ≈ the peer carries a WFD IE) |
+| `castout.scan.start` | — | `{"ok":true}` (starts a dedicated wpa_supplicant and runs `P2P_FIND`; returns `resource busy` while the input cast is not stopped) |
+| `castout.scan.stop` | — | `{"ok":true}` (stops the scan and gives wlan0 back to NetworkManager) |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, optional `psk` | `{"ok":true}` (nmcli creates the AP connection linglong-hotspot) |
 | `hotspot.stop` | — | `{"ok":true}` |

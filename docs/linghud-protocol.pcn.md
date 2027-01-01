@@ -18,8 +18,8 @@
 |---|---|---|
 | `deps.get` | — | `{"deps":[{"id","kind","required","satisfied","features","detail"}...]}` |
 | `sensors.get` | — | `sensors` object |
-| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}}`（scope：`lan`\|`loopback`\|`usb4`） |
-| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`? | `{"ok":true}`（TCP 變更即時再標、state 檔案保存） |
+| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}, vdisplay:{sync_hotplug,auto_headless}}`（scope：`lan`\|`loopback`\|`usb4`） |
+| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`?, `vdisplay_sync_hotplug`?, `vdisplay_auto_headless`? | `{"ok":true}`（TCP 變更即時再標、state 檔案保存） |
 | `state.get` | — | `{mode, style, sensors, fan{manual,percent,rpm}, tdp{available,stapm_mw,fast_mw,slow_mw}, policy{last_apply_rc,last_apply_age_ms}}` |
 | `fan.set` | `enable`(bool)、`percent`(0-100、enable 時 必須) | `{"ok":true}` |
 | `led.set` | `index`(1\|2)、`on`(bool) | `{"ok":true}` |
@@ -32,8 +32,12 @@
 | `profiles.get` | — | `{perf:[stapm,fast,slow,fan,temp_limit], battery:[...], quiet:[...], perf_dc:[...], battery_dc:[...], quiet_dc:[...], manual:[...]}`（`*_dc` 離電 profile） |
 | `profile.set` | `which` ∈ perf\|battery\|quiet\|perf_dc\|battery_dc\|quiet_dc\|manual + 任意 項目 `stapm_mw`/`fast_mw`/`slow_mw`/`fan_percent`/`temp_limit` | `{"ok":true}`（保存） |
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
-| `vdisplay.get` | — | `{"active":bool}` |
-| `vdisplay.set` | `enable`(bool) | `{"ok":true}`（無效化時先求桌面無效 Virtual-1 出力。他無有效輸出時返 `blocked`——先接顯示器。vkms 模組外不能亦非錯誤） |
+| `vdisplay.get` | — | `{active,desired,auto,phys_connected,other_enabled,sync_hotplug,auto_headless,headless_checked}`（`active`=桌面実際 Virtual-1 有效化、`desired`=用户希望開關、`auto`=起動時物理顯示器無 自動有效化） |
+| `vdisplay.set` | `enable`(bool) | `{"ok":true}`（無效化時先求桌面無效 Virtual-1 出力。他無有效輸出時返 `blocked`——先接顯示器。`desired` 即使 blocked 亦保持。vkms 模組外不能亦非錯誤） |
+| `castout.get` | — | `{state,peers,scanning,error}`（`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|error`） |
+| `castout.peers` | — | `[{mac,name,wfd}...]`（P2P 対端。`wfd`=WFD IE 持） |
+| `castout.scan.start` | — | `{"ok":true}`（専用 wpa_supplicant 起動、`P2P_FIND`。入力 cast 非 stopped 時 `resource busy` 返） |
+| `castout.scan.stop` | — | `{"ok":true}`（検索停止、wlan0 返 NetworkManager） |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`、`ssid`、任意 `psk` | `{"ok":true}`（nmcli AP 接続 linglong-hotspot 作成） |
 | `hotspot.stop` | — | `{"ok":true}` |
