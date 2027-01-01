@@ -1346,6 +1346,7 @@ static void sensors_json(char *buf, size_t buflen)
 {
   const struct ll_sensors s = g_snap;
   char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], b7[32], b8[32];
+  char b9[32], b10[32], b11[32], b12[32], b13[32], b14[32], b15[32], b16[32];
   const long long mt = meminfo_kb("MemTotal");
   const long long ma = meminfo_kb("MemAvailable");
   const long long mem_total = mt >= 0 ? mt * 1024 : -1;
@@ -1356,12 +1357,20 @@ static void sensors_json(char *buf, size_t buflen)
     "{\"cpu_temp_c\":%s,\"gpu_temp_c\":%s,\"cpu_power_w\":%s,\"gpu_power_w\":%s,"
     "\"cpu_usage_pct\":%s,\"gpu_usage_pct\":%s,\"fan_rpm\":%d,\"ac_online\":%s,"
     "\"battery_current_a\":%s,\"battery_pct\":%s,"
+    "\"cpu_freq_mhz\":%s,\"gpu_freq_mhz\":%s,"
+    "\"cpu_voltage_v\":%s,\"cpu_current_a\":%s,"
+    "\"gpu_voltage_v\":%s,\"gpu_current_a\":%s,"
+    "\"battery_voltage_v\":%s,\"battery_power_w\":%s,"
     "\"mem_total_bytes\":%lld,\"mem_used_bytes\":%lld,\"gtt_total_bytes\":%lld,\"gtt_used_bytes\":%lld}",
     num_or_null(s.cpu_temp_c, b1, sizeof b1, 1), num_or_null(s.gpu_temp_c, b2, sizeof b2, 1),
     num_or_null(s.cpu_power_w, b3, sizeof b3, 2), num_or_null(s.gpu_power_w, b4, sizeof b4, 2),
     num_or_null(s.cpu_usage_pct, b5, sizeof b5, 1), num_or_null(s.gpu_usage_pct, b6, sizeof b6, 1),
     s.fan_rpm, s.ac_online ? "true" : "false",
     num_or_null(s.battery_current_a, b7, sizeof b7, 2), num_or_null(s.battery_pct, b8, sizeof b8, 0),
+    num_or_null(s.cpu_freq_mhz, b9, sizeof b9, 0), num_or_null(s.gpu_freq_mhz, b10, sizeof b10, 0),
+    num_or_null(s.cpu_voltage_v, b11, sizeof b11, 3), num_or_null(s.cpu_current_a, b12, sizeof b12, 2),
+    num_or_null(s.gpu_voltage_v, b13, sizeof b13, 3), num_or_null(s.gpu_current_a, b14, sizeof b14, 2),
+    num_or_null(s.battery_voltage_v, b15, sizeof b15, 2), num_or_null(s.battery_power_w, b16, sizeof b16, 2),
     mem_total, mem_used, gtt_total, gtt_used);
 }
 
@@ -2159,7 +2168,7 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   }
 
   if (strcmp(method, "sensors.get") == 0) {
-    char buf[1024];
+    char buf[2048];
     sensors_json(buf, sizeof buf);
     reply(out, outlen, id, true, buf);
     return;
@@ -2173,7 +2182,9 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     bool have_tdp = ll_tdp_get(&t) == LL_OK;
     bool hs_active = false;
     ll_hotspot_get_state(&hs_active);
-    char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], b7[32], b8[32], buf[3584], hk[320];
+    char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], b7[32], b8[32];
+    char b9[32], b10[32], b11[32], b12[32], b13[32], b14[32], b15[32], b16[32];
+    char buf[4096], hk[320];
     const long long mt = meminfo_kb("MemTotal");
     const long long ma = meminfo_kb("MemAvailable");
     const long long mem_total = mt >= 0 ? mt * 1024 : -1;
@@ -2184,6 +2195,10 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       "{\"mode\":\"%s\",\"style\":\"%s\",\"sensors\":{\"cpu_temp_c\":%s,\"gpu_temp_c\":%s,"
       "\"cpu_power_w\":%s,\"gpu_power_w\":%s,\"cpu_usage_pct\":%s,\"gpu_usage_pct\":%s,"
       "\"fan_rpm\":%d,\"ac_online\":%s,\"battery_current_a\":%s,\"battery_pct\":%s,"
+      "\"cpu_freq_mhz\":%s,\"gpu_freq_mhz\":%s,"
+      "\"cpu_voltage_v\":%s,\"cpu_current_a\":%s,"
+      "\"gpu_voltage_v\":%s,\"gpu_current_a\":%s,"
+      "\"battery_voltage_v\":%s,\"battery_power_w\":%s,"
       "\"mem_total_bytes\":%lld,\"mem_used_bytes\":%lld,\"gtt_total_bytes\":%lld,\"gtt_used_bytes\":%lld},"
       "\"fan\":{\"manual\":%s,\"percent\":%u,\"rpm\":%d},"
       "\"tdp\":{\"available\":%s,\"stapm_mw\":%u,\"fast_mw\":%u,\"slow_mw\":%u},"
@@ -2197,6 +2212,10 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
       num_or_null(s.cpu_usage_pct, b5, sizeof b5, 1), num_or_null(s.gpu_usage_pct, b6, sizeof b6, 1),
       s.fan_rpm, s.ac_online ? "true" : "false",
       num_or_null(s.battery_current_a, b7, sizeof b7, 2), num_or_null(s.battery_pct, b8, sizeof b8, 0),
+      num_or_null(s.cpu_freq_mhz, b9, sizeof b9, 0), num_or_null(s.gpu_freq_mhz, b10, sizeof b10, 0),
+      num_or_null(s.cpu_voltage_v, b11, sizeof b11, 3), num_or_null(s.cpu_current_a, b12, sizeof b12, 2),
+      num_or_null(s.gpu_voltage_v, b13, sizeof b13, 3), num_or_null(s.gpu_current_a, b14, sizeof b14, 2),
+      num_or_null(s.battery_voltage_v, b15, sizeof b15, 2), num_or_null(s.battery_power_w, b16, sizeof b16, 2),
       mem_total, mem_used, gtt_total, gtt_used,
       manual ? "true" : "false", pct, rpm,
       have_tdp ? "true" : "false", t.stapm_mw, t.fast_mw, t.slow_mw,

@@ -47,6 +47,14 @@ struct ll_sensors {
   bool   ac_online;         /* ADP1/online */
   double battery_current_a; /* BAT0/current_now（µA → A） */
   double battery_pct;       /* BAT0/capacity */
+  double cpu_freq_mhz;      /* cpufreq scaling_cur_freq 全核平均 */
+  double gpu_freq_mhz;      /* amdgpu hwmon freq1_input */
+  double cpu_voltage_v;     /* 无来源时为 NAN */
+  double cpu_current_a;     /* 无来源时为 NAN */
+  double gpu_voltage_v;     /* amdgpu hwmon in0_input（mV → V） */
+  double gpu_current_a;     /* amdgpu hwmon curr1_input（mA → A） */
+  double battery_voltage_v; /* BAT0/voltage_now（µV → V） */
+  double battery_power_w;   /* BAT0/power_now（µW → W） */
 };
 int ll_sensors_read(struct ll_sensors *out);
 

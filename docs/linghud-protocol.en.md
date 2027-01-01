@@ -58,6 +58,8 @@ NaN in numbers is output as JSON `null`.
 
 `cpu_temp_c`, `gpu_temp_c`, `cpu_power_w`, `gpu_power_w`, `cpu_usage_pct`, `gpu_usage_pct`,
 `fan_rpm` (-1 means unavailable), `ac_online`, `battery_current_a`, `battery_pct`.
+`cpu_freq_mhz`, `gpu_freq_mhz`, `cpu_voltage_v`, `cpu_current_a`, `gpu_voltage_v`, `gpu_current_a`,
+`battery_voltage_v`, `battery_power_w` (`null` when unavailable).
 
 ## Policy
 

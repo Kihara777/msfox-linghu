@@ -21,11 +21,18 @@ struct ll_sensors {
   int fan_rpm;
   bool ac_online;
   double battery_current_a, battery_pct;
+  double cpu_freq_mhz, gpu_freq_mhz;
+  double cpu_voltage_v, cpu_current_a;     /* 无来源时为 NAN */
+  double gpu_voltage_v, gpu_current_a;     /* amdgpu hwmon in0_input / curr1_input */
+  double battery_voltage_v, battery_power_w;
 };
 int ll_sensors_read(struct ll_sensors *out);
 ```
 Data sources: k10temp / amdgpu hwmon, RAPL `package-0` 200ms delta, `/proc/stat` 200ms delta,
 `gpu_busy_percent`, EC 0x218/0x219, ADP1/online, BAT0.
+CPU frequency is the average of `cpufreq/scaling_cur_freq`; GPU frequency comes from amdgpu `freq1_input`;
+GPU voltage/current come from `in0_input` / `curr1_input` (NAN when absent); battery voltage/power come from
+`voltage_now` / `power_now`. Any unavailable field is NAN.
 
 ## EC / fan / LED / touchpad
 

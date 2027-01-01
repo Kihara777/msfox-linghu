@@ -21,11 +21,18 @@ struct ll_sensors {
   int fan_rpm;
   bool ac_online;
   double battery_current_a, battery_pct;
+  double cpu_freq_mhz, gpu_freq_mhz;
+  double cpu_voltage_v, cpu_current_a;     /* 无来源时为 NAN */
+  double gpu_voltage_v, gpu_current_a;     /* amdgpu hwmon in0_input / curr1_input */
+  double battery_voltage_v, battery_power_w;
 };
 int ll_sensors_read(struct ll_sensors *out);
 ```
 データソース：k10temp / amdgpu hwmon、RAPL `package-0` の 200ms 差分、`/proc/stat` の 200ms 差分、
 `gpu_busy_percent`、EC 0x218/0x219、ADP1/online、BAT0。
+CPU 周波数は `cpufreq/scaling_cur_freq` の全コア平均、GPU 周波数は amdgpu `freq1_input`、
+GPU 電圧/電流は `in0_input` / `curr1_input`（無ければ NAN）、バッテリー電圧/電力は `voltage_now` / `power_now`。
+取得できない値はすべて NAN。
 
 ## EC / fan / LED / touchpad
 
