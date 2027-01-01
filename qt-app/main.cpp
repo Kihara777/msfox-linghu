@@ -1620,7 +1620,7 @@ public:
     {
         m_status->setText(status);
         m_status->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(statusHex)));
-        const QString shown = result.length() > 2000 ? result.left(2000) + T("\n…（仅显示前 2000 字符）") : result;
+        const QString shown = result.length() > 20000 ? result.left(20000) + T("\n…（仅显示前 20000 字符）") : result;
         m_result->setText(T("结果  ") + shown);
         m_failed = (status == T("失败") || status == T("已拒绝"));
         m_toggle->setVisible(true);
@@ -2407,7 +2407,7 @@ int main(int argc, char **argv)
     bool modelManagerFlag = false;
     QString assistModelArg;
     int toolApprovalMode = 0;
-    int assistContextBudget = 8192;
+    int assistContextBudget = 0;   /* 0 = 不写死预算：按模型窗口（assistCtxLimit）的 3/4；命令行可显式覆盖 */
     QString langArg;
     int lmTab = -1;
     bool lmAutotest = false;
@@ -5075,10 +5075,10 @@ vStatus->setVisible(true);
         for (const QJsonValue &v : dropped) {
             const QJsonObject m = v.toObject();
             const QString r = m.value(QStringLiteral("role")).toString();
-            const QString c = m.value(QStringLiteral("content")).toString().left(4000);
+            const QString c = m.value(QStringLiteral("content")).toString().left(16000);
             if (!c.isEmpty()) lines << QStringLiteral("[%1] %2").arg(r, c);
         }
-        const QString joined = lines.join(QLatin1Char('\n')).left(24000);
+        const QString joined = lines.join(QLatin1Char('\n')).left(96000);
         const QString mid = assistModelCombo->currentData().toString();
         QJsonObject body{{QStringLiteral("model"), mid.isEmpty() ? QStringLiteral("linghu-assistant") : mid},
                          {QStringLiteral("messages"), QJsonArray{
@@ -5096,7 +5096,7 @@ vStatus->setVisible(true);
         const QJsonObject msg = r.value(QStringLiteral("choices")).toArray().at(0).toObject().value(QStringLiteral("message")).toObject();
         QString c = msg.value(QStringLiteral("content")).toString();
         if (c.trimmed().isEmpty()) c = msg.value(QStringLiteral("reasoning_content")).toString();
-        return stripThink(c).trimmed().left(4000);
+        return stripThink(c).trimmed().left(16000);
     };
 
     auto clearAssistRows = [&] {
@@ -5244,7 +5244,7 @@ vStatus->setVisible(true);
                         const QString fnName = tc.value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
                         const QString argStr = tc.value(QStringLiteral("function")).toObject().value(QStringLiteral("arguments")).toString();
                         QJsonObject targs = QJsonDocument::fromJson(argStr.toUtf8()).object();
-                        const QString compactArgs = QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact)).left(500);
+                        const QString compactArgs = QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact)).left(2000);
                         ToolCard *tcard = addToolCard(fnName, compactArgs);
                         roundCards.append(tcard);
                         toolCardsById.insert(tc.value(QStringLiteral("id")).toString(), tcard);
@@ -5401,7 +5401,7 @@ vStatus->setVisible(true);
             const QString all = QString::fromUtf8(f.readAll());
             const QStringList lines = all.split(QLatin1Char('\n'));
             const int off = qMax(1, args.value(QStringLiteral("offset")).toInt(1));
-            const int lim = qBound(1, args.value(QStringLiteral("limit")).toInt(200), 400);
+            const int lim = qBound(1, args.value(QStringLiteral("limit")).toInt(200), 4000);
             QStringList part;
             for (int i = off - 1; i < lines.size() && i < off - 1 + lim; ++i)
                 part << QStringLiteral("%1: %2").arg(i + 1).arg(lines.at(i));
@@ -5444,7 +5444,7 @@ vStatus->setVisible(true);
             if (!approve(QStringLiteral("shell_exec：\n%1").arg(cmd.left(1200))))
                 return errJson(T("用户拒绝了这次工具调用（user denied）"));
             turnHadShell = true;
-            const int timeout = qBound(500, args.value(QStringLiteral("timeout_ms")).toInt(10000), 30000);
+            const int timeout = qBound(500, args.value(QStringLiteral("timeout_ms")).toInt(10000), 600000);
             QProcess sp;
             sp.setProcessChannelMode(QProcess::MergedChannels);
             sp.start(bashBin(), {QStringLiteral("-lc"), cmd});
@@ -5452,10 +5452,10 @@ vStatus->setVisible(true);
             if (!sp.waitForFinished(timeout)) {
                 sp.kill();
                 sp.waitForFinished(1000);
-                const QString out = QString::fromUtf8(sp.readAll()).left(4000);
+                const QString out = QString::fromUtf8(sp.readAll()).left(32000);
                 return errJson(T("超时（%1 ms），已终止。输出：%2").arg(timeout).arg(out));
             }
-            const QString out = QString::fromUtf8(sp.readAll()).left(4000);
+            const QString out = QString::fromUtf8(sp.readAll()).left(32000);
             return okJson(QJsonObject{{QStringLiteral("exit_code"), sp.exitCode()}, {QStringLiteral("output"), out}});
         }
         if (name == QStringLiteral("load_skill")) {
@@ -5784,7 +5784,9 @@ vStatus->setVisible(true);
                 return t;
             };
             const int est = estTokens(*conversation);
-            if (est > assistContextBudget && conversation->size() > 5) {
+            const int effectiveBudget = assistContextBudget > 0 ? assistContextBudget
+                                      : (assistCtxLimit > 0 ? int(assistCtxLimit / 4 * 3) : 0);
+            if (effectiveBudget > 0 && est > effectiveBudget && conversation->size() > 5) {
                 const QJsonArray old = *conversation;
                 const int keepFrom = qMax(1, old.size() - 4);
                 QJsonArray dropped;
@@ -5799,7 +5801,7 @@ vStatus->setVisible(true);
                     *conversation = neu;
                     addChatRow(false, sum.isEmpty()
                         ? T("上下文已压缩：丢弃前 %1 条消息（摘要失败）").arg(dropped.size())
-                        : T("上下文已压缩：前 %1 条 → 摘要 %2 字（预算 %3 tokens，估算 %4）").arg(dropped.size()).arg(sum.length()).arg(assistContextBudget).arg(est));
+                        : T("上下文已压缩：前 %1 条 → 摘要 %2 字（预算 %3 tokens，估算 %4）").arg(dropped.size()).arg(sum.length()).arg(effectiveBudget).arg(est));
                 }
             }
         }
@@ -5989,7 +5991,7 @@ vStatus->setVisible(true);
                         if (pendingRow) pendingRow->setText(content);
                     }
                 }
-                if (!toolCalls.isEmpty() && depth < 24) {
+                if (!toolCalls.isEmpty()) {
                     if (rs->promptTokens >= 0) turnPromptTokens += rs->promptTokens;
                     if (rs->completionTokens >= 0) turnCompletionTokens += rs->completionTokens;
                     if (rs->cachedTokens >= 0) turnCachedTokens += rs->cachedTokens;
@@ -6005,7 +6007,7 @@ vStatus->setVisible(true);
                         const QString fnName = tc.value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
                         const QString argStr = tc.value(QStringLiteral("function")).toObject().value(QStringLiteral("arguments")).toString();
                         QJsonObject targs = QJsonDocument::fromJson(argStr.toUtf8()).object();
-                        const QString compactArgs = QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact)).left(500);
+                        const QString compactArgs = QString::fromUtf8(QJsonDocument(targs).toJson(QJsonDocument::Compact)).left(2000);
                         ToolCard *tcard = addToolCard(fnName, compactArgs);
                         turnToolCards.append(tcard);
                         const QString res = performTool(fnName, targs);
@@ -6024,13 +6026,13 @@ vStatus->setVisible(true);
                                                          {QStringLiteral("content"), res}});
                     }
                     scrollToLatest();
-                    (*rr)(depth + 1);
+                    /* 工具步数不设上限：经事件循环续跑（不递归累栈），一直跑到模型给出最终回复 */
+                    QTimer::singleShot(0, &win, [rr, depth]() { (*rr)(depth + 1); });
                     return;
                 }
                 if (content.isEmpty() && !think.isEmpty() && toolCalls.isEmpty()) content = think;
                 if (content.isEmpty()) {
-                    if (!toolCalls.isEmpty()) failNow(T("工具调用超过 24 步仍未得到最终回复"));
-                    else failNow(T("未收到有效回复"));
+                    failNow(T("未收到有效回复"));
                     return;
                 }
                 if (rs->promptTokens >= 0) turnPromptTokens += rs->promptTokens;
