@@ -841,5 +841,6 @@
   "已连上，正在协商会话…": "Connected, negotiating the session…",
   "已连接（尚未开始投屏）": "Connected (casting not started)",
   "正在投屏（测试图案——屏幕采集尚未接入）": "Casting (test pattern — screen capture not wired yet)",
-  "连接失败：": "Connection failed: "
+  "连接失败：": "Connection failed: ",
+  "正在投屏": "Casting"
 }

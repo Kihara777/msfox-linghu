@@ -7355,7 +7355,7 @@ vStatus->setVisible(true);
                 mirStateLbl->setText(T("已连接（尚未开始投屏）"));
                 mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
             } else if (cst == QLatin1String("streaming")) {
-                mirStateLbl->setText(T("正在投屏（测试图案——屏幕采集尚未接入）"));
+                mirStateLbl->setText(T("正在投屏"));
                 mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
             } else if (cst == QLatin1String("error")) {
                 mirStateLbl->setText(T("查找出错：") + cr.value("error").toString());
