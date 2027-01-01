@@ -79,6 +79,8 @@ class BtkbdDaemon:
         if not fake and os.environ.get("LINGHU_BTKBD_FORWARD", "1") != "0":
             self.forward = _forward.KeyboardForwarder(
                 self.backend.send_report, logger=self.log.getChild("forward"))
+        if not fake:
+            self.backend.passkey_cb = self._ask_passkey
 
     def _get_lock(self):
         if self._lock is None:
@@ -112,6 +114,25 @@ class BtkbdDaemon:
                 await self.forward.stop()
             except Exception as e:
                 self.log.warning("停止键盘转发失败: %s", e)
+
+    async def _ask_passkey(self, device: str, passkey: int) -> bool:
+        if self.forward is None:
+            self.log.warning("没有键盘转发器，无法输入配对 PIN")
+            return False
+        await self._start_forward(force=True)
+        prompt = _forward.PasskeyPrompt(timeout=25.0)
+        self.forward.prompt = prompt
+        self.log.info("请在玲珑键盘上输入手机屏幕显示的 6 位数字，然后回车（%s）", device)
+        try:
+            value = await prompt.wait()
+        finally:
+            self.forward.prompt = None
+        if value is None:
+            self.log.info("配对 PIN 输入超时/不足 6 位")
+            return False
+        ok = value == int(passkey)
+        self.log.info("配对 PIN %s（输入 %06d / 期望 %06d）", "匹配" if ok else "不匹配", value, int(passkey))
+        return ok
 
     def _schedule_forward(self, on: bool):
         try:

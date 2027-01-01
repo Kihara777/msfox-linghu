@@ -142,3 +142,19 @@ class KeyFindTouchtpadTest(unittest.TestCase):
             self.assertIn("/dev/input/event1", out)
             self.assertNotIn("/dev/input/event2", out)
             self.assertNotIn("/dev/input/event3", out)
+
+
+class PasskeyPromptTest(unittest.TestCase):
+    def test_feed_digits_and_enter(self):
+        pr = forward.PasskeyPrompt(timeout=1)
+        for c in (5, 5, 2, 6, 11, 11):  # 4 4 1 5 0 0
+            pr.feed(c, 1)
+        self.assertEqual(pr.buf, "441500")
+        pr.feed(forward.KEY_ENTER, 1)
+        self.assertTrue(pr._done.is_set())
+
+    def test_backspace(self):
+        pr = forward.PasskeyPrompt(timeout=1)
+        pr.feed(2, 1)  # '1'
+        pr.feed(forward.KEY_BACKSPACE, 1)
+        self.assertEqual(pr.buf, "")

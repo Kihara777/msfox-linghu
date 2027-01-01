@@ -128,6 +128,41 @@ class KeyState:
         self.keys = []
 
 
+DIGIT_CODES = {2: "1", 3: "2", 4: "3", 5: "4", 6: "5", 7: "6", 8: "7", 9: "8", 10: "9", 11: "0"}
+KEY_BACKSPACE = 14
+KEY_ENTER = 28
+
+
+class PasskeyPrompt:
+    """配对确认：等用户在玲珑键盘上输入 6 位数字 + 回车（真正的核对）。"""
+
+    def __init__(self, timeout: float = 25.0):
+        self.timeout = timeout
+        self.buf = ""
+        self._done = asyncio.Event()
+
+    def feed(self, code: int, value: int):
+        if value != 1:
+            return
+        d = DIGIT_CODES.get(code)
+        if d is not None:
+            if len(self.buf) < 6:
+                self.buf += d
+        elif code == KEY_BACKSPACE:
+            self.buf = self.buf[:-1]
+        elif code == KEY_ENTER:
+            self._done.set()
+
+    async def wait(self):
+        try:
+            await asyncio.wait_for(self._done.wait(), self.timeout)
+        except asyncio.TimeoutError:
+            return None
+        if len(self.buf) != 6:
+            return None
+        return int(self.buf)
+
+
 def find_keyboards(sysfs: str = "/sys/class/input") -> list[str]:
     """找键盘 evdev 设备（按 sysfs name；排除玲珑/玲狐自己的虚拟设备）。"""
     out = []
@@ -267,6 +302,7 @@ class KeyboardForwarder:
         self._sender_task = None
         self._state = KeyState()
         self._tp_state: TouchpadState | None = None
+        self.prompt: PasskeyPrompt | None = None
 
     # ---- 调试/测试辅助 ----
     def feed_code(self, code: int, value: int):
@@ -337,6 +373,9 @@ class KeyboardForwarder:
         for off in range(0, len(data) - EVENT_STRUCT.size + 1, EVENT_STRUCT.size):
             _sec, _usec, typ, code, value = EVENT_STRUCT.unpack_from(data, off)
             if typ != EV_KEY:
+                continue
+            if self.prompt is not None:
+                self.prompt.feed(code, value)
                 continue
             rep = self._state.feed(code, value)
             if rep is not None and self._queue is not None:

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 
-from dbus_next import BusType, Message, MessageType
+from dbus_next import BusType, DBusError, Message, MessageType
 from dbus_next.aio import MessageBus
 from dbus_next.service import ServiceInterface, method
 
@@ -33,11 +33,12 @@ class BackendError(Exception):
 
 
 class BtkbdAgent(ServiceInterface):
-    """org.bluez.Agent1：Just Works 配对（NoInputNoOutput）。"""
+    """org.bluez.Agent1：配对确认走 KeyboardDisplay 的数字确认（等用户在本机键盘核对 PIN）。"""
 
-    def __init__(self, logger):
+    def __init__(self, logger, ask_passkey=None):
         super().__init__("org.bluez.Agent1")
         self.log = logger
+        self.ask_passkey = ask_passkey
 
     @method()
     def Release(self):
@@ -60,8 +61,15 @@ class BtkbdAgent(ServiceInterface):
         self.log.debug("DisplayPasskey %s %06d", device, passkey)
 
     @method()
-    def RequestConfirmation(self, device: "o", passkey: "u"):
-        self.log.info("配对确认（Just Works 自动接受）: %s passkey=%06d", device, passkey)
+    async def RequestConfirmation(self, device: "o", passkey: "u"):
+        self.log.info("配对确认请求: %s passkey=%06d —— 等用户在玲珑键盘输入数字+回车", device, passkey)
+        if self.ask_passkey is None:
+            raise DBusError("org.bluez.Error.Rejected", "no passkey prompt")
+        ok = await self.ask_passkey(device, int(passkey))
+        if not ok:
+            self.log.info("配对 PIN 不匹配或超时 → 拒绝: %s", device)
+            raise DBusError("org.bluez.Error.Rejected", "passkey mismatch")
+        self.log.info("配对 PIN 匹配 → 接受: %s", device)
 
     @method()
     def RequestAuthorization(self, device: "o"):
@@ -104,6 +112,7 @@ class BleBackend:
         self._adv = None
         self._agent = None
         self._peer_path = None
+        self.passkey_cb = None
 
     # ---------- D-Bus 基础设施 ----------
     async def _call(self, destination, path, interface, member, signature="", body=()):
@@ -225,7 +234,7 @@ class BleBackend:
                     self._export(path, ifc)
 
         if not self._agent_ready:
-            self._agent = BtkbdAgent(self.log)
+            self._agent = BtkbdAgent(self.log, ask_passkey=self._ask_passkey)
             self._export(AGENT_PATH, self._agent)
             await self._call_registered_agent()
 
@@ -260,6 +269,11 @@ class BleBackend:
             self.log.info("BLE HOGP 已就绪：GATT 应用已注册、LE 广告已开始")
         except Exception:
             raise
+
+    async def _ask_passkey(self, device, passkey):
+        if self.passkey_cb is None:
+            return False
+        return bool(await self.passkey_cb(device, passkey))
 
     async def _call_registered_agent(self):
         try:
