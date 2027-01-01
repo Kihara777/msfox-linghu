@@ -3928,6 +3928,41 @@ vStatus->setVisible(true);
         homeMemText = tl;
         hCardL->addWidget(w);
     }
+    // zram：独立槽（总长 = disksize 逻辑容量，填充 = 压缩前原始数据量）；未启用时只留一行文字
+    QWidget *homeZramRow = nullptr;
+    QProgressBar *homeZramBar = nullptr;
+    QLabel *homeZramText = nullptr, *homeZramDetail = nullptr, *homeZramOff = nullptr;
+    {
+        auto *w = new QWidget;
+        auto *bl = new QHBoxLayout(w);
+        bl->setContentsMargins(0, 0, 0, 0);
+        bl->setSpacing(8);
+        auto *nl = new QLabel(T("zram · 原始数据"));
+        nl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
+        nl->setMinimumWidth(120);
+        bl->addWidget(nl);
+        auto *bar = new QProgressBar;
+        bar->setTextVisible(false);
+        bar->setFixedHeight(10);
+        bar->setRange(0, 1000);
+        bar->setValue(0);
+        bar->setStyleSheet(QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 5px; } QProgressBar::chunk { background: %2; border-radius: 5px; }").arg(Tok::qs(Tok::Bg2), QStringLiteral("#65E2AD")));
+        bl->addWidget(bar, 1);
+        auto *tl = new QLabel(T("暂无读数"));
+        tl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
+        bl->addWidget(tl);
+        homeZramRow = w;
+        homeZramBar = bar;
+        homeZramText = tl;
+        homeZramDetail = mkLabel("", "dim");
+        homeZramOff = mkLabel(T("未启用 zram"), "dim");
+        hCardL->addWidget(w);
+        hCardL->addWidget(homeZramDetail);
+        hCardL->addWidget(homeZramOff);
+        w->setVisible(false);
+        homeZramDetail->setVisible(false);
+        homeZramOff->setVisible(false);
+    }
     auto *hSep = new QFrame;
     hSep->setFrameShape(QFrame::HLine);
     hSep->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::BorderSubtle)));
@@ -6744,6 +6779,41 @@ vStatus->setVisible(true);
                         ? T(" · GTT %1 / %2 GiB").arg(gttU / 1073741824.0, 0, 'f', 1).arg(gttT / 1073741824.0, 0, 'f', 1)
                         : QString();
                     homeMemText->setText(T("%1 / %2 GiB").arg(memU / 1073741824.0, 0, 'f', 1).arg(memT / 1073741824.0, 0, 'f', 1) + gttText);
+                }
+            }
+            {
+                // zram：槽总长 = disksize（逻辑容量），填充 = 压缩前原始数据量；实际物理占用/压缩比写文字
+                auto capText = [](double v) -> QString {
+                    if (v < 0) return QStringLiteral("—");
+                    if (v == 0) return QStringLiteral("0.0 GiB");
+                    if (v < 1048576.0) return QStringLiteral("<1 MiB");
+                    if (v < 1073741824.0) return QString::number(qRound64(v / 1048576.0)) + " MiB";
+                    return QString::number(v / 1073741824.0, 'f', 1) + " GiB";
+                };
+                const QJsonValue zEnV = s.value("zram_enabled");
+                const bool zState = zEnV.isBool();
+                const bool zOn = zEnV.toBool();
+                const double zTotal = s.value("zram_total_bytes").toDouble(-1);
+                const double zOrig = s.value("zram_orig_bytes").toDouble(-1);
+                const double zCompr = s.value("zram_compr_bytes").toDouble(-1);
+                const double zMem = s.value("zram_mem_bytes").toDouble(-1);
+                const bool zOff = zState && (!zOn || (zOn && zTotal == 0 && !(zOrig > 0)));
+                const bool zShow = online && zState && zOn && !zOff;
+                homeZramOff->setVisible(online && (zOff || !zState));
+                if (online) homeZramOff->setText(zState ? T("未启用 zram") : T("zram 状态未知"));
+                homeZramRow->setVisible(zShow);
+                homeZramDetail->setVisible(zShow);
+                if (zShow) {
+                    const bool hasBar = zTotal > 0 && zOrig >= 0;
+                    homeZramBar->setVisible(hasBar);
+                    homeZramBar->setValue(hasBar ? int(qBound(0.0, 1000.0 * zOrig / zTotal, 1000.0)) : 0);
+                    homeZramText->setText(zTotal > 0 && zOrig >= 0
+                        ? capText(zOrig) + " / " + capText(zTotal)
+                        : (zOrig >= 0 ? T("原始") + " " + capText(zOrig) : QStringLiteral("—")));
+                    const QString ratio = (zOrig > 0 && zCompr > 0)
+                        ? QString::number(zOrig / zCompr, 'f', 1) + QStringLiteral("×") : QStringLiteral("—");
+                    homeZramDetail->setText(T("实际占用") + " " + capText(zMem) + "　" + T("压缩比") + " " + ratio
+                        + "　" + T("实际占用已计入系统内存统计"));
                 }
             }
             const QString m = res.value("mode").toString();

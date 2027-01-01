@@ -746,5 +746,12 @@
   " · GTT %1 / %2 GiB": " · GTT %1 / %2 GiB",
   "电气详情": "Electrical details",
   "电压": "Voltage",
-  "电流": "Current"
+  "电流": "Current",
+  "zram · 原始数据": "zram · raw data",
+  "未启用 zram": "zram not enabled",
+  "实际占用": "Actual usage",
+  "压缩比": "Compression ratio",
+  "实际占用已计入系统内存统计": "Actual usage is included in system memory usage",
+  "原始": "Raw",
+  "zram 状态未知": "zram state unknown"
 }
