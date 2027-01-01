@@ -149,6 +149,34 @@ struct ll_cast_config {
   char l4[LL_CAST_ACTION_MAX];
 };
 
+/* ---------- castout（Miracast 输出 / Wi-Fi Display source：P2P 发现层） ---------- */
+enum ll_castout_state {
+  LL_CASTOUT_STOPPED = 0,
+  LL_CASTOUT_SCANNING,
+  LL_CASTOUT_PEERS,
+  LL_CASTOUT_CONNECTING,
+  LL_CASTOUT_NEGOTIATING,
+  LL_CASTOUT_STREAMING,
+  LL_CASTOUT_ERROR,
+};
+#define LL_CASTOUT_PEER_MAX 16
+struct ll_castout_peer {
+  char mac[32];
+  char name[64];
+  bool wfd;
+};
+struct ll_castout_status {
+  enum ll_castout_state state;
+  int peers;
+  bool scanning;
+  char error[128];
+};
+const char *ll_castout_state_name(enum ll_castout_state s);
+int ll_castout_get(struct ll_castout_status *out);
+int ll_castout_scan_start(void);
+int ll_castout_scan_stop(void);
+int ll_castout_peers_get(struct ll_castout_peer *out, int max, int *count);
+
 const char *ll_cast_state_name(enum ll_cast_state s);
 int ll_cast_get(struct ll_cast_status *out);
 int ll_cast_start(void);

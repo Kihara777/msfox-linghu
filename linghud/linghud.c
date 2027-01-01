@@ -2264,6 +2264,50 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     }
   }
 
+  if (strcmp(method, "castout.get") == 0) {
+    struct ll_castout_status st;
+    if (ll_castout_get(&st) != LL_OK) { reply(out, outlen, id, false, "\"castout get failed\""); return; }
+    char err[256], buf[512];
+    json_escape_str(err, sizeof err, st.error);
+    snprintf(buf, sizeof buf, "{\"state\":\"%s\",\"peers\":%d,\"scanning\":%s,\"error\":\"%s\"}",
+      ll_castout_state_name(st.state), st.peers, st.scanning ? "true" : "false", err);
+    reply(out, outlen, id, true, buf);
+    return;
+  }
+
+  if (strcmp(method, "castout.peers") == 0) {
+    struct ll_castout_peer ps[LL_CASTOUT_PEER_MAX];
+    int n = 0;
+    if (ll_castout_peers_get(ps, LL_CASTOUT_PEER_MAX, &n) != LL_OK) {
+      reply(out, outlen, id, false, "\"castout peers failed\""); return;
+    }
+    char buf[4096];
+    size_t u = (size_t)snprintf(buf, sizeof buf, "[");
+    for (int i = 0; i < n && u + 256 < sizeof buf; i++) {
+      char mac[64], name[192];
+      json_escape_str(mac, sizeof mac, ps[i].mac);
+      json_escape_str(name, sizeof name, ps[i].name);
+      u += (size_t)snprintf(buf + u, sizeof buf - u, "%s{\"mac\":\"%s\",\"name\":\"%s\",\"wfd\":%s}",
+        i ? "," : "", mac, name, ps[i].wfd ? "true" : "false");
+    }
+    snprintf(buf + u, sizeof buf - u, "]");
+    reply(out, outlen, id, true, buf);
+    return;
+  }
+
+  if (strcmp(method, "castout.scan.start") == 0) {
+    int rc = ll_castout_scan_start();
+    if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
+  if (strcmp(method, "castout.scan.stop") == 0) {
+    ll_castout_scan_stop();
+    reply(out, outlen, id, true, "{\"ok\":true}");
+    return;
+  }
+
   if (strcmp(method, "cast.get") == 0) {
     struct ll_cast_status st;
     if (ll_cast_get(&st) != LL_OK) {

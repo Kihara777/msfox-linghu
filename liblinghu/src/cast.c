@@ -449,7 +449,20 @@ static void cast_kill_wpa(void)
 {
   if (g_wpa_pid > 0) {
     kill(g_wpa_pid, SIGTERM);
-    waitpid(g_wpa_pid, NULL, 0);
+    /* 不能无限 waitpid：wpa_supplicant 卡在 deinit 时，这个 worker 会永远停住，
+       主循环随后在 cast_thread_start 的 pthread_join 上死等 → linghud 整个卡死（2027-01-01 实测过）。 */
+    bool gone = false;
+    for (int i = 0; i < 20; i++) {
+      int st = 0;
+      pid_t r = waitpid(g_wpa_pid, &st, WNOHANG);
+      if (r == g_wpa_pid || r < 0) { gone = true; break; }
+      usleep(100000);
+    }
+    if (!gone) {
+      kill(g_wpa_pid, SIGKILL);
+      int st = 0;
+      waitpid(g_wpa_pid, &st, 0);
+    }
     g_wpa_pid = -1;
   }
 }
