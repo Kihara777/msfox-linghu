@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <string.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -1029,6 +1030,10 @@ int ll_castout_screen_child(const char *host, int port, unsigned uid)
       fprintf(stderr, "[castout-child] setuid(%u) failed: %s\n", uid, strerror(errno));
       return LL_ERR_PERM;
     }
+    /* setuid 之后进程 dumpable=0：/proc/<pid>/root 变成只有 root 可读，
+       xdg-desktop-portal 校验调用者时会报 "Unable to open /proc/<pid>/root"。
+       恢复 dumpable 让 portal 能按会话用户身份核对。 */
+    prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
   }
   char rt[64], busaddr[128];
   snprintf(rt, sizeof rt, "/run/user/%u", (unsigned)getuid());
