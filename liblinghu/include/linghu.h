@@ -185,8 +185,10 @@ int ll_castout_rtsp_negotiate(const char *host, int port);
 int ll_castout_connect(const char *mac);
 int ll_castout_disconnect(void);
 /* RTP 推流：videotestsrc → x264enc → rtph264pay → udpsink host:port；返回后异步发流 */
-int ll_castout_stream_start(const char *host, int port);
+int ll_castout_stream_start(const char *host, int port, const char *source);
 int ll_castout_stream_stop(void);
+/* 屏幕采集子进程入口（linghud --castout-screen-child <host> <port>）：portal ScreenCast → pipewiresrc → RTP */
+int ll_castout_screen_child(const char *host, int port, unsigned uid);
 /* 最近一次 RTSP SETUP 里 sink 通告的 client_port（0 = 未协商） */
 int ll_castout_last_rtp_port(void);
 

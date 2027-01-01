@@ -9,7 +9,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +31,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <gio/gio.h>
 #include <gst/gst.h>
+
+extern char **environ;
 
 #include "linghu.h"
 #include "linghu_internal.h"
@@ -49,6 +54,8 @@ static int g_npeers = 0;
 static long long g_scan_started_ms = 0;
 static int g_peer_rtp_port;   /* SETUP 里 sink 通告的 client_port（RTP 目的端口） */
 static char g_conn_ip[64];    /* 连接后对端（sink/GO）的 IP */
+static pid_t g_screen_child = -1;  /* 屏幕采集子进程 pid（-1 = 无） */
+#define CASTOUT_SCREEN_STATUS "/run/linghucast/screen.status"
 
 static long long castout_now_ms(void)
 {
@@ -318,6 +325,26 @@ int ll_castout_get(struct ll_castout_status *out)
   if (!out) return LL_ERR_INVAL;
   memset(out, 0, sizeof *out);
   pthread_mutex_lock(&g_lock);
+  if (g_screen_child > 0) {
+    FILE *sf = fopen(CASTOUT_SCREEN_STATUS, "r");
+    if (sf) {
+      char line[200] = "";
+      if (fgets(line, sizeof line, sf)) {
+        if (strncmp(line, "streaming", 9) == 0) {
+          if (g_state == LL_CASTOUT_READY || g_state == LL_CASTOUT_NEGOTIATING)
+            g_state = LL_CASTOUT_STREAMING;
+        } else if (strncmp(line, "error", 5) == 0) {
+          const char *e = line + 5;
+          while (*e == ' ') e++;
+          char *nl = strchr((char *)e, '\n');
+          if (nl) *nl = 0;
+          snprintf(g_error, sizeof g_error, "%.120s", e);
+          g_state = LL_CASTOUT_ERROR;
+        }
+      }
+      fclose(sf);
+    }
+  }
   out->state = g_state;
   out->peers = g_npeers;
   snprintf(out->error, sizeof out->error, "%s", g_error);
@@ -762,7 +789,7 @@ static void *castout_connect_worker(void *arg)
   /* 协商成功：sink 在 SETUP 里给了 RTP 端口就立刻开始推流（状态 → streaming；
      当前画面源是 videotestsrc 测试图案，屏幕采集尚未接入），否则停在 ready */
   if (g_peer_rtp_port > 0 &&
-      ll_castout_stream_start(gw[0] ? gw : ip, g_peer_rtp_port) == LL_OK)
+      ll_castout_stream_start(gw[0] ? gw : ip, g_peer_rtp_port, "screen") == LL_OK)
     return NULL;
   pthread_mutex_lock(&g_lock);
   g_state = LL_CASTOUT_READY;
@@ -814,11 +841,26 @@ int ll_castout_disconnect(void)
 }
 
 
-/* ================= RTP 推流（GStreamer；当前源是 videotestsrc，ScreenCast 采集未接） ================= */
+/* ================= RTP 推流（GStreamer） =================
+   source = "test"   进程内 videotestsrc(SMPTE) 彩条（调试用）。
+   source = "screen"（默认）→ posix_spawn 一个以会话用户 uid 运行的
+     `linghud --castout-screen-child <host> <port>`：GDBus portal ScreenCast 拿 PipeWire
+     node → pipewiresrc → x264enc → rtph264pay → udpsink。
+   为什么是子进程：linghud 是 root，连用户的 session bus 被 D-Bus EXTERNAL 认证拒绝
+   （Broken pipe），portal 只能从会话用户的身份调。
+   子进程把进度写到 /run/linghucast/screen.status（starting/streaming/error），父进程读它更新状态。 */
+
+#define CASTOUT_SCREEN_LOG "/run/linghucast/screen-child.log"
 
 static GstElement *g_stream_pipe;
 static GMainLoop *g_stream_loop;
 static GThread *g_stream_thread;
+
+static void castout_screen_status_write(const char *line)
+{
+  FILE *f = fopen(CASTOUT_SCREEN_STATUS, "w");
+  if (f) { fputs(line, f); fclose(f); }
+}
 
 static gboolean castout_gst_bus(GstBus *bus, GstMessage *msg, gpointer data)
 {
@@ -829,6 +871,9 @@ static gboolean castout_gst_bus(GstBus *bus, GstMessage *msg, gpointer data)
     gchar *dbg = NULL;
     gst_message_parse_error(msg, &err, &dbg);
     fprintf(stderr, "[castout] gst error: %s (%s)\n", err ? err->message : "?", dbg ? dbg : "");
+    char line[256];
+    snprintf(line, sizeof line, "error %s", err && err->message ? err->message : "gst pipeline error");
+    castout_screen_status_write(line);
     g_clear_error(&err);
     g_free(dbg);
     castout_set_err("stream pipeline error");
@@ -843,11 +888,260 @@ static gpointer castout_stream_loop_thread(gpointer data)
   return NULL;
 }
 
-/* 起一条 RTP 推流：videotestsrc(SMPTE) → x264enc → rtph264pay → udpsink host:port。
-   host/port 是 SETUP 里 sink 的 client_port（RTP 目的）。返回 LL_OK 后异步发流。 */
-int ll_castout_stream_start(const char *host, int port)
+/* ---------- ScreenCast portal（GDBus） ---------- */
+struct castout_portal_wait { GMainLoop *loop; gboolean got; guint status; GVariant *results; };
+
+static void castout_portal_response(GDBusConnection *c, const gchar *sender, const gchar *path,
+                                    const gchar *iface, const gchar *sig, GVariant *params, gpointer data)
+{
+  (void)c; (void)sender; (void)path; (void)iface; (void)sig;
+  struct castout_portal_wait *w = data;
+  guint32 status = 0;
+  GVariant *res = NULL;
+  g_variant_get(params, "(u@a{sv})", &status, &res);
+  w->status = status;
+  if (w->results) g_variant_unref(w->results);
+  w->results = res;
+  w->got = TRUE;
+  if (w->loop) g_main_loop_quit(w->loop);
+}
+
+static gboolean castout_portal_timeout(gpointer data)
+{
+  struct castout_portal_wait *w = data;
+  if (w->loop) g_main_loop_quit(w->loop);
+  return G_SOURCE_REMOVE;
+}
+
+static GVariant *castout_portal_call(GDBusConnection *conn, const char *method, GVariant *params,
+                                     const char *sender, const char *token,
+                                     struct castout_portal_wait *w, int secs)
+{
+  char req[256];
+  snprintf(req, sizeof req, "/org/freedesktop/portal/desktop/request/%s/%s", sender, token);
+  guint sub = g_dbus_connection_signal_subscribe(conn, "org.freedesktop.portal.Desktop",
+      "org.freedesktop.portal.Request", "Response", req, NULL,
+      G_DBUS_SIGNAL_FLAGS_NONE, castout_portal_response, w, NULL);
+  GError *e = NULL;
+  GVariant *ret = g_dbus_connection_call_sync(conn, "org.freedesktop.portal.Desktop",
+      "/org/freedesktop/portal/desktop", "org.freedesktop.portal.ScreenCast", method, params,
+      NULL, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &e);
+  if (!ret) fprintf(stderr, "[castout] portal %s call: %s\n", method, e ? e->message : "?");
+  g_clear_error(&e);
+  if (ret) g_variant_unref(ret);
+  w->got = FALSE;
+  if (w->results) { g_variant_unref(w->results); w->results = NULL; }
+  guint t = g_timeout_add_seconds((guint)secs, castout_portal_timeout, w);
+  g_main_loop_run(w->loop);
+  g_source_remove(t);
+  g_dbus_connection_signal_unsubscribe(conn, sub);
+  if (!w->got) return NULL;
+  return w->results ? g_variant_ref(w->results) : NULL;
+}
+
+/* 建 portal ScreenCast 会话并 Start → 返回第一个 stream 的 PipeWire node id。
+   conn 和 session 保持存活（调用方须主循环一直跑；子进程退出时一并销毁）。 */
+static int castout_portal_acquire(GDBusConnection **conn_out, guint32 *node_out, char *err, size_t errlen)
+{
+  GError *e = NULL;
+  GDBusConnection *conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &e);
+  if (!conn) {
+    snprintf(err, errlen, "session bus: %s", e ? e->message : "?");
+    g_clear_error(&e);
+    return -1;
+  }
+  const char *uniq = g_dbus_connection_get_unique_name(conn);
+  char sender[64];
+  int j = 0;
+  for (const char *q = uniq; q && *q && j < 60; q++) {
+    if (*q == ':') continue;
+    sender[j++] = (*q == '.') ? '_' : *q;
+  }
+  sender[j] = 0;
+  struct castout_portal_wait w = { 0 };
+  w.loop = g_main_loop_new(NULL, FALSE);
+
+  GVariantBuilder o;
+  g_variant_builder_init(&o, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_add(&o, "{sv}", "handle_token", g_variant_new_string("lhu_create"));
+  g_variant_builder_add(&o, "{sv}", "session_handle_token", g_variant_new_string("lhu_sess"));
+  GVariant *res = castout_portal_call(conn, "CreateSession", g_variant_new("(a{sv})", &o),
+                                      sender, "lhu_create", &w, 20);
+  if (!res) { snprintf(err, errlen, "CreateSession: no Response"); goto fail; }
+  if (w.status != 0) { snprintf(err, errlen, "CreateSession status=%u", w.status); g_variant_unref(res); goto fail; }
+  GVariant *shv = g_variant_lookup_value(res, "session_handle", NULL);
+  if (!shv) { snprintf(err, errlen, "CreateSession: no session_handle"); g_variant_unref(res); goto fail; }
+  char *sess = g_variant_dup_string(shv, NULL);
+  g_variant_unref(shv);
+  g_variant_unref(res);
+
+  g_variant_builder_init(&o, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_add(&o, "{sv}", "handle_token", g_variant_new_string("lhu_sel"));
+  g_variant_builder_add(&o, "{sv}", "types", g_variant_new_uint32(1));   /* monitor */
+  g_variant_builder_add(&o, "{sv}", "multiple", g_variant_new_boolean(FALSE));
+  g_variant_builder_add(&o, "{sv}", "cursor_mode", g_variant_new_uint32(2)); /* embedded */
+  res = castout_portal_call(conn, "SelectSources", g_variant_new("(oa{sv})", sess, &o),
+                            sender, "lhu_sel", &w, 20);
+  if (res) g_variant_unref(res);
+
+  g_variant_builder_init(&o, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_add(&o, "{sv}", "handle_token", g_variant_new_string("lhu_start"));
+  res = castout_portal_call(conn, "Start", g_variant_new("(osa{sv})", sess, "", &o),
+                            sender, "lhu_start", &w, 120);
+  g_free(sess);
+  if (!res) { snprintf(err, errlen, "Start: cancelled or timeout"); goto fail; }
+  if (w.status != 0) { snprintf(err, errlen, "Start status=%u (cancelled)", w.status); g_variant_unref(res); goto fail; }
+  {
+    GVariant *streams = g_variant_lookup_value(res, "streams", NULL);
+    int ok = 0;
+    if (streams && g_variant_n_children(streams) > 0) {
+      GVariant *t = g_variant_get_child_value(streams, 0);
+      GVariant *idv = g_variant_get_child_value(t, 0);
+      guint32 id = 0;
+      g_variant_get(idv, "u", &id);
+      *node_out = id;
+      ok = id != 0;
+      g_variant_unref(idv);
+      g_variant_unref(t);
+    }
+    if (streams) g_variant_unref(streams);
+    g_variant_unref(res);
+    if (!ok) { snprintf(err, errlen, "Start: no streams"); goto fail; }
+  }
+  g_main_loop_unref(w.loop);
+  if (conn_out) *conn_out = conn;
+  else g_object_unref(conn);
+  return 0;
+fail:
+  if (w.loop) g_main_loop_unref(w.loop);
+  g_object_unref(conn);
+  return -1;
+}
+
+/* 子进程入口（linghud --castout-screen-child <host> <port>）：已 setuid 到会话用户。
+   portal 拿 node → pipewiresrc → x264enc → rtph264pay → udpsink host:port；阻塞到退出。 */
+int ll_castout_screen_child(const char *host, int port, unsigned uid)
 {
   if (!host || !*host || port <= 0) return LL_ERR_INVAL;
+  if (uid > 0 && getuid() != (uid_t)uid) {
+    struct passwd *pw0 = getpwuid((uid_t)uid);
+    if (setgid(pw0 ? pw0->pw_gid : (gid_t)uid) != 0 || setuid((uid_t)uid) != 0) {
+      fprintf(stderr, "[castout-child] setuid(%u) failed: %s\n", uid, strerror(errno));
+      return LL_ERR_PERM;
+    }
+  }
+  char rt[64], busaddr[128];
+  snprintf(rt, sizeof rt, "/run/user/%u", (unsigned)getuid());
+  setenv("XDG_RUNTIME_DIR", rt, 1);
+  snprintf(busaddr, sizeof busaddr, "unix:path=%s/bus", rt);
+  setenv("DBUS_SESSION_BUS_ADDRESS", busaddr, 1);
+  struct passwd *pw = getpwuid(getuid());
+  if (pw && pw->pw_dir) setenv("HOME", pw->pw_dir, 1);
+
+  castout_screen_status_write("starting\n");
+  GDBusConnection *pconn = NULL;
+  guint32 node = 0;
+  char perr[200] = "";
+  if (castout_portal_acquire(&pconn, &node, perr, sizeof perr) != 0) {
+    fprintf(stderr, "[castout-child] portal: %s\n", perr);
+    char line[256];
+    snprintf(line, sizeof line, "error %s", perr);
+    castout_screen_status_write(line);
+    return LL_ERR_IO;
+  }
+  (void)pconn;
+
+#ifdef GST_PLUGIN_PATH
+  setenv("GST_PLUGIN_SYSTEM_PATH_1_0", GST_PLUGIN_PATH, 1);
+#endif
+  if (!gst_is_initialized()) gst_init(NULL, NULL);
+  char desc[768];
+  snprintf(desc, sizeof desc,
+    "pipewiresrc path=%u do-timestamp=true ! videoconvert ! x264enc tune=zerolatency speed-preset=veryfast ! "
+    "h264parse ! rtph264pay pt=96 config-interval=1 ! udpsink host=%s port=%d sync=false async=false",
+    node, host, port);
+  GError *err = NULL;
+  GstElement *pipe = gst_parse_launch(desc, &err);
+  if (!pipe || err) {
+    fprintf(stderr, "[castout-child] parse: %s\n", err ? err->message : "?");
+    char line[256];
+    snprintf(line, sizeof line, "error parse: %s", err && err->message ? err->message : "?");
+    castout_screen_status_write(line);
+    g_clear_error(&err);
+    if (pipe) gst_object_unref(pipe);
+    return LL_ERR_INTERNAL;
+  }
+  GstBus *gbus = gst_element_get_bus(pipe);
+  gst_bus_add_watch(gbus, castout_gst_bus, NULL);
+  gst_object_unref(gbus);
+  gst_element_set_state(pipe, GST_STATE_PLAYING);
+  castout_screen_status_write("streaming\n");
+  GMainLoop *loop = g_main_loop_new(NULL, FALSE);
+  g_main_loop_run(loop);
+  gst_element_set_state(pipe, GST_STATE_NULL);
+  gst_object_unref(pipe);
+  g_main_loop_unref(loop);
+  return LL_OK;
+}
+
+static uid_t castout_session_uid(void)
+{
+  DIR *d = opendir("/run/user");
+  if (!d) return 0;
+  uid_t uid = 0;
+  struct dirent *de;
+  while ((de = readdir(d)) != NULL) {
+    if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+    char p[128];
+    snprintf(p, sizeof p, "/run/user/%s/bus", de->d_name);
+    if (access(p, R_OK) == 0) { uid = (uid_t)atoi(de->d_name); break; }
+  }
+  closedir(d);
+  return uid;
+}
+
+/* 起 RTP 推流：source="test" → videotestsrc 彩条；其余（默认）→ 屏幕采集子进程。
+   返回 LL_OK 后异步发流；屏幕模式的成功/失败看 castout.get 的 state（子进程写 status 文件）。 */
+int ll_castout_stream_start(const char *host, int port, const char *source)
+{
+  if (!host || !*host || port <= 0) return LL_ERR_INVAL;
+  const bool test = source && strcmp(source, "test") == 0;
+  if (!test) {
+    if (g_screen_child > 0 || g_stream_pipe) return LL_ERR_BUSY;
+    uid_t uid = castout_session_uid();
+    if (uid == 0) { castout_set_err("no user session bus under /run/user"); return LL_ERR_NOT_FOUND; }
+    char self[512] = "";
+    ssize_t l = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (l <= 0) { castout_set_err("cannot resolve own executable"); return LL_ERR_INTERNAL; }
+    self[l] = 0;
+    unlink(CASTOUT_SCREEN_STATUS);
+    castout_screen_status_write("starting\n");
+    const char *dir = strrchr(self, '/');
+    (void)dir;
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 1, CASTOUT_SCREEN_LOG,
+        O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    char portbuf[16], uidbuf[16];
+    snprintf(portbuf, sizeof portbuf, "%d", port);
+    snprintf(uidbuf, sizeof uidbuf, "%u", (unsigned)uid);
+    /* 子进程以 root 被 spawn（posix_spawn 没有标准 setuid），进 main 后自己 setgid/setuid */
+    char *argv[] = { self, (char *)"--castout-screen-child", (char *)host, portbuf, uidbuf, NULL };
+    pid_t pid = 0;
+    int rc = posix_spawn(&pid, self, &fa, &attr, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&attr);
+    if (rc != 0) {
+      castout_set_err("posix_spawn screen child failed");
+      return LL_ERR_INTERNAL;
+    }
+    g_screen_child = pid;
+    return LL_OK;
+  }
+
   if (g_stream_pipe) return LL_ERR_BUSY;
 #ifdef GST_PLUGIN_PATH
   setenv("GST_PLUGIN_SYSTEM_PATH_1_0", GST_PLUGIN_PATH, 1);
@@ -884,22 +1178,38 @@ int ll_castout_stream_start(const char *host, int port)
 
 int ll_castout_stream_stop(void)
 {
-  if (!g_stream_pipe) return LL_OK;
-  if (g_stream_loop) g_main_loop_quit(g_stream_loop);
-  if (g_stream_thread) {
-    g_thread_join(g_stream_thread);
-    g_stream_thread = NULL;
+  if (g_screen_child > 0) {
+    kill(g_screen_child, SIGTERM);
+    bool gone = false;
+    for (int i = 0; i < 20; i++) {
+      int st = 0;
+      pid_t r = waitpid(g_screen_child, &st, WNOHANG);
+      if (r == g_screen_child || r < 0) { gone = true; break; }
+      usleep(100000);
+    }
+    if (!gone) { kill(g_screen_child, SIGKILL); waitpid(g_screen_child, NULL, 0); }
+    g_screen_child = -1;
+    pthread_mutex_lock(&g_lock);
+    if (g_state == LL_CASTOUT_STREAMING) g_state = LL_CASTOUT_READY;
+    pthread_mutex_unlock(&g_lock);
   }
-  if (g_stream_loop) {
-    g_main_loop_unref(g_stream_loop);
-    g_stream_loop = NULL;
+  if (g_stream_pipe) {
+    if (g_stream_loop) g_main_loop_quit(g_stream_loop);
+    if (g_stream_thread) {
+      g_thread_join(g_stream_thread);
+      g_stream_thread = NULL;
+    }
+    if (g_stream_loop) {
+      g_main_loop_unref(g_stream_loop);
+      g_stream_loop = NULL;
+    }
+    gst_element_set_state(g_stream_pipe, GST_STATE_NULL);
+    gst_object_unref(g_stream_pipe);
+    g_stream_pipe = NULL;
+    pthread_mutex_lock(&g_lock);
+    if (g_state == LL_CASTOUT_STREAMING) g_state = LL_CASTOUT_READY;
+    pthread_mutex_unlock(&g_lock);
   }
-  gst_element_set_state(g_stream_pipe, GST_STATE_NULL);
-  gst_object_unref(g_stream_pipe);
-  g_stream_pipe = NULL;
-  pthread_mutex_lock(&g_lock);
-  if (g_state == LL_CASTOUT_STREAMING) g_state = LL_CASTOUT_READY;
-  pthread_mutex_unlock(&g_lock);
   return LL_OK;
 }
 

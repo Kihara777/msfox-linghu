@@ -2394,7 +2394,9 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     if (!get_long(line, "port", &port) || port <= 0 || port > 65535) {
       reply(out, outlen, id, false, "\"invalid port\""); return;
     }
-    int rc = ll_castout_stream_start(host, (int)port);
+    char src[16] = "screen";
+    get_str(line, "source", src, sizeof src);
+    int rc = ll_castout_stream_start(host, (int)port, src[0] ? src : "screen");
     if (rc != LL_OK) { char e[64]; snprintf(e, sizeof e, "\"%s\"", ll_strerror(rc)); reply(out, outlen, id, false, e); return; }
     reply(out, outlen, id, true, "{\"ok\":true}");
     return;
@@ -3494,8 +3496,16 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
   reply(out, outlen, id, false, "\"unknown method\"");
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+  /* 屏幕采集子进程（castout 推流用）：以会话用户 uid 运行，走 portal ScreenCast。
+     见 liblinghu cast_source.c 的 ll_castout_stream_start("screen")。 */
+  if (argc >= 4 && strcmp(argv[1], "--castout-screen-child") == 0) {
+    int port = atoi(argv[3]);
+    unsigned uid = argc >= 5 ? (unsigned)atoi(argv[4]) : 0;
+    if (port <= 0) return 2;
+    return ll_castout_screen_child(argv[2], port, uid);
+  }
   const char *sockpath = getenv("LINGHUD_SOCKET");
   if (!sockpath || !*sockpath) sockpath = DEFAULT_SOCKET;
 
