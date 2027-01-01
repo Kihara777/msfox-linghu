@@ -772,5 +772,20 @@
   "DSH 插件操作时通知": "Notify when the DSH plugin performs an action",
   "读取设置失败：": "Failed to read settings: ",
   "已保存": "Saved",
-  "自启设置写入失败": "Failed to write the autostart setting"
+  "自启设置写入失败": "Failed to write the autostart setting",
+  "返回主页": "Back to home",
+  "远程连接": "Remote connection",
+  "允许 DSH 插件通过 TCP 连接到此设备。JSON-lines 无鉴权——只给受信网络开放。": "Let the DSH plugin connect over TCP. JSON-lines without authentication — expose only on trusted networks.",
+  "启用远程连接": "Enable remote connection",
+  "监听端口": "Listen port",
+  "仅本机": "This machine only",
+  "USB4": "USB4",
+  "局域网（IPv4 + IPv6）": "LAN (IPv4 + IPv6)",
+  "仅允许此设备上的程序连接。": "Only programs on this device may connect.",
+  "允许通过 USB4（thunderbolt0）连接的设备访问。": "Allow devices connected over USB4 (thunderbolt0).",
+  "允许局域网内的设备连接。请仅在可信网络中启用。": "Allow devices on the LAN to connect. Enable only on a trusted network.",
+  "登录时自动启动玲狐": "Start Linghu at login",
+  "DSH 插件连接时": "When the DSH plugin connects",
+  "DSH 插件操作时": "When the DSH plugin performs an action",
+  "保存更改": "Save changes"
 }
