@@ -91,7 +91,7 @@ PlasmoidItem {
     }
 
     fullRepresentation: ColumnLayout {
-        Layout.minimumWidth: 19 * Kirigami.Units.gridUnit
+        Layout.minimumWidth: 18 * Kirigami.Units.gridUnit
         Layout.minimumHeight: implicitHeight
         spacing: Kirigami.Units.largeSpacing
         Kirigami.Heading { level: 2; text: "玲狐小姐" }

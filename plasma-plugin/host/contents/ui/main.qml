@@ -345,10 +345,21 @@ PlasmoidItem {
             field: "mode"
             options: [{key: "system", label: "系统"}, {key: "smart", label: "智能"}, {key: "manual", label: "专家"}]
         }
-        PC.Label { text: "智能模式偏好" }
-        Choices {
-            field: "style"
-            options: [{key: "performance", label: "高性能"}, {key: "battery", label: "长续航"}, {key: "quiet", label: "低噪音"}]
+        RowLayout {
+            Layout.fillWidth: true
+            PC.Label { text: "智能模式偏好"; Layout.fillWidth: true }
+            PC.ComboBox {
+                Layout.preferredWidth: 132
+                enabled: !root.pending && !root.readError && root.mode !== "--"
+                model: ["高性能", "长续航", "低噪音"]
+                currentIndex: Math.max(0, ["performance", "battery", "quiet"].indexOf(root.style))
+                onActivated: function (index) {
+                    const key = ["performance", "battery", "quiet"][index];
+                    if (!key) return;
+                    root.pending = true;
+                    exec.run("llctl style.set '" + JSON.stringify({style: key}) + "'");
+                }
+            }
         }
     }
 }

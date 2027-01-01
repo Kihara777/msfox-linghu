@@ -2394,7 +2394,7 @@ int main(int argc, char **argv)
 {
     // --page N：启动时直接打开第 N 个页面（0=性能管理 … 5=设置；便于截图/验证）
     int startPage = 0;
-    int winW = 1020, winH = 650;
+    int winW = 1180, winH = 700;   /* 1280x720 设计标准：默认 1180x700 居中 */
     bool probeMin = false;
     bool probeFocus = false;
     bool probeState = false;
@@ -2520,7 +2520,15 @@ int main(int argc, char **argv)
 
     QWidget win;
     win.setWindowTitle(T("玲狐"));
-    win.resize(winW, winH);
+    {
+        int ww = winW, wh = winH;
+        if (QScreen *scr = QGuiApplication::primaryScreen()) {
+            const QRect ag = scr->availableGeometry();
+            ww = qMin(ww, qMax(360, ag.width() - 24));
+            wh = qMin(wh, qMax(300, ag.height() - 24));
+        }
+        win.resize(ww, wh);
+    }
 
     win.setWindowIcon(QIcon(shareFile(QStringLiteral("linghu-mark-app.svg"))));
     {
@@ -2568,7 +2576,7 @@ int main(int argc, char **argv)
     auto *outer = new QVBoxLayout(&win);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSizeConstraint(QLayout::SetNoConstraint);
-    win.setMinimumSize(360, 300);
+    win.setMinimumSize(960, 600);
     auto *rootStack = new QStackedWidget;
     outer->addWidget(rootStack);
     auto *gate = new StartupGate(rootStack);
@@ -2584,7 +2592,7 @@ int main(int argc, char **argv)
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
     auto *navPane = new QWidget;
-    navPane->setFixedWidth(200);
+    navPane->setFixedWidth(176);
     auto *navPaneLay = new QVBoxLayout(navPane);
     navPaneLay->setContentsMargins(0, 0, 0, 0);
     navPaneLay->setSpacing(0);
@@ -2599,7 +2607,7 @@ int main(int argc, char **argv)
         if (!mi.isNull()) hamburger->setIcon(mi); else hamburger->setText(QString::fromUtf8("≡"));
     }
     navPaneLay->addWidget(hamburger, 0, Qt::AlignLeft);
-    nav->setFixedWidth(200);
+    nav->setFixedWidth(176);
     navPaneLay->addWidget(nav, 1);
     root->addWidget(navPane);
     auto *contentStack = new QStackedWidget;
@@ -4678,7 +4686,7 @@ vStatus->setVisible(true);
     });
     std::function<void(bool)> setNavCollapsed = [&](bool collapsed) {
         navCollapsed = collapsed;
-        const int w = navCollapsed ? 56 : 200;
+        const int w = navCollapsed ? 56 : 176;
         navPane->setFixedWidth(w);
         nav->setFixedWidth(w);
         for (int i = 0; i < nav->count(); i++) {
