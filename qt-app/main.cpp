@@ -6605,7 +6605,7 @@ vStatus->setVisible(true);
         auto *list = new QListWidget;
         list->setSelectionMode(QAbstractItemView::NoSelection);
         mv->addWidget(list, 1);
-        auto *hint = new QLabel(T("点击标题切换会话；归档不是删除（按住 Shift 点「归档」或归档页的「删除」可删会话）。"));
+        auto *hint = new QLabel(T("点击标题切换会话；归档不是删除（按住 Shift 点「归档」或已归档页的「恢复」可删会话）。"));
         hint->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
         mv->addWidget(hint);
         bool showArchived = false;
@@ -6767,23 +6767,22 @@ vStatus->setVisible(true);
                     auto *restoreBtn = new QPushButton(T("恢复"));
                     restoreBtn->setAutoDefault(false);
                     hl->addWidget(restoreBtn);
-                    QObject::connect(restoreBtn, &QPushButton::clicked, [&, id]() {
+                    QObject::connect(restoreBtn, &QPushButton::clicked, [&, id, title]() {
+                        // 按住 Shift 点「恢复」= 删除这个已归档会话（先弹确认框，不单独放删除按钮）
+                        if (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier) {
+                            if (QMessageBox::question(dlg, T("删除会话"),
+                                    T("删除会话「%1」？此操作不可撤销。").arg(title),
+                                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+                            QFile::remove(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
+                            reload();
+                            return;
+                        }
                         QFile f(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
                         if (!f.open(QIODevice::ReadOnly)) return;
                         QJsonObject so = QJsonDocument::fromJson(f.readAll()).object();
                         f.close();
                         so.insert(QStringLiteral("archived"), false);
                         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) { f.write(QJsonDocument(so).toJson(QJsonDocument::Compact)); f.close(); }
-                        reload();
-                    });
-                    auto *delBtn = new QPushButton(T("删除"));
-                    delBtn->setAutoDefault(false);
-                    hl->addWidget(delBtn);
-                    QObject::connect(delBtn, &QPushButton::clicked, [&, id, title]() {
-                        if (QMessageBox::question(dlg, T("删除会话"),
-                                T("删除会话「%1」？此操作不可撤销。").arg(title),
-                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
-                        QFile::remove(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
                         reload();
                     });
                 }
