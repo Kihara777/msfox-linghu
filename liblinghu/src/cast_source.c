@@ -332,8 +332,7 @@ int ll_castout_get(struct ll_castout_status *out)
       char line[200] = "";
       if (fgets(line, sizeof line, sf)) {
         if (strncmp(line, "streaming", 9) == 0) {
-          if (g_state == LL_CASTOUT_READY || g_state == LL_CASTOUT_NEGOTIATING)
-            g_state = LL_CASTOUT_STREAMING;
+          if (g_state != LL_CASTOUT_ERROR) g_state = LL_CASTOUT_STREAMING;
         } else if (strncmp(line, "error", 5) == 0) {
           const char *e = line + 5;
           while (*e == ' ') e++;
