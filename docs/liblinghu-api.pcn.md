@@ -25,6 +25,8 @@ struct ll_sensors {
   double cpu_voltage_v, cpu_current_a;     /* 无来源时为 NAN */
   double gpu_voltage_v, gpu_current_a;     /* amdgpu hwmon in0_input / curr1_input */
   double battery_voltage_v, battery_power_w;
+  bool   zram_enabled;
+  double zram_total_bytes, zram_orig_bytes, zram_compr_bytes, zram_mem_bytes;
 };
 int ll_sensors_read(struct ll_sensors *out);
 ```
@@ -33,6 +35,8 @@ int ll_sensors_read(struct ll_sensors *out);
 CPU 周波数取 `cpufreq/scaling_cur_freq` 全核平均、GPU 周波数取 amdgpu `freq1_input`、
 GPU 電壓/電流取 `in0_input` / `curr1_input`（無則 NAN）、電池電壓/電力取 `voltage_now` / `power_now`。
 讀不能値一律 NAN。
+zram：`zram_enabled` 看 `/sys/block/zram0/mm_stat` 存在否、`zram_total_bytes` 取 `disksize`、
+`zram_orig_bytes` / `zram_compr_bytes` / `zram_mem_bytes` 取 `mm_stat` 的 `orig_data_size` / `compr_data_size` / `mem_used_total`。
 
 ## EC / fan / LED / touchpad
 

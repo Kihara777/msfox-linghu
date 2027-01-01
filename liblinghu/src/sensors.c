@@ -110,10 +110,34 @@ static double gpu_busy_pct(void)
   return NAN;
 }
 
+/* zram：取首个有 mm_stat 的 /sys/block/zramN。
+   mm_stat 前三个数：orig_data_size（写入的原始数据）、compr_data_size（压缩后）、
+   mem_used_total（含元数据的实际物理内存占用）；总量取 disksize。 */
+static void zram_read(struct ll_sensors *out)
+{
+  for (int i = 0; i < 16; i++) {
+    char p[128], buf[512];
+    snprintf(p, sizeof p, "/sys/block/zram%d/mm_stat", i);
+    if (ll__read_text(p, buf, sizeof buf) != LL_OK) continue;
+    unsigned long long orig = 0, compr = 0, mem = 0;
+    if (sscanf(buf, "%llu %llu %llu", &orig, &compr, &mem) < 3) continue;
+    out->zram_enabled = true;
+    out->zram_orig_bytes = (double)orig;
+    out->zram_compr_bytes = (double)compr;
+    out->zram_mem_bytes = (double)mem;
+    snprintf(p, sizeof p, "/sys/block/zram%d/disksize", i);
+    double d = 0;
+    out->zram_total_bytes = ll__read_double(p, &d) ? d : NAN;
+    return;
+  }
+}
+
 int ll_sensors_read(struct ll_sensors *out)
 {
   if (!out) return LL_ERR_INVAL;
   memset(out, 0, sizeof *out);
+  out->zram_total_bytes = out->zram_orig_bytes = out->zram_compr_bytes = out->zram_mem_bytes = NAN;
+  zram_read(out);
   out->cpu_temp_c = hwmon_num("k10temp", "temp1_input") / 1000.0;
   out->gpu_temp_c = hwmon_num("amdgpu", "temp1_input") / 1000.0;
   out->gpu_power_w = hwmon_num("amdgpu", "power1_input") / 1000000.0;

@@ -55,6 +55,11 @@ struct ll_sensors {
   double gpu_current_a;     /* amdgpu hwmon curr1_input（mA → A） */
   double battery_voltage_v; /* BAT0/voltage_now（µV → V） */
   double battery_power_w;   /* BAT0/power_now（µW → W） */
+  bool   zram_enabled;      /* /sys/block/zram0/mm_stat 存在 */
+  double zram_total_bytes;  /* disksize（压缩前逻辑容量） */
+  double zram_orig_bytes;   /* mm_stat orig_data_size：写入的原始数据 */
+  double zram_compr_bytes;  /* mm_stat compr_data_size：压缩后大小 */
+  double zram_mem_bytes;    /* mm_stat mem_used_total：实际物理内存占用 */
 };
 int ll_sensors_read(struct ll_sensors *out);
 

@@ -60,6 +60,7 @@
 `fan_rpm`（-1 不可用）, `ac_online`, `battery_current_a`, `battery_pct`。
 `cpu_freq_mhz`, `gpu_freq_mhz`, `cpu_voltage_v`, `cpu_current_a`, `gpu_voltage_v`, `gpu_current_a`,
 `battery_voltage_v`, `battery_power_w`（读不到为 `null`）。
+`zram_enabled`, `zram_total_bytes`, `zram_orig_bytes`, `zram_compr_bytes`, `zram_mem_bytes`（未启用时数值为 `null`）。
 
 ## 策略
 

@@ -25,6 +25,8 @@ struct ll_sensors {
   double cpu_voltage_v, cpu_current_a;     /* 无来源时为 NAN */
   double gpu_voltage_v, gpu_current_a;     /* amdgpu hwmon in0_input / curr1_input */
   double battery_voltage_v, battery_power_w;
+  bool   zram_enabled;
+  double zram_total_bytes, zram_orig_bytes, zram_compr_bytes, zram_mem_bytes;
 };
 int ll_sensors_read(struct ll_sensors *out);
 ```
@@ -33,6 +35,8 @@ int ll_sensors_read(struct ll_sensors *out);
 CPU 周波数は `cpufreq/scaling_cur_freq` の全コア平均、GPU 周波数は amdgpu `freq1_input`、
 GPU 電圧/電流は `in0_input` / `curr1_input`（無ければ NAN）、バッテリー電圧/電力は `voltage_now` / `power_now`。
 取得できない値はすべて NAN。
+zram：`zram_enabled` は `/sys/block/zram0/mm_stat` の有無、`zram_total_bytes` は `disksize`、
+`zram_orig_bytes` / `zram_compr_bytes` / `zram_mem_bytes` は `mm_stat` の `orig_data_size` / `compr_data_size` / `mem_used_total`。
 
 ## EC / fan / LED / touchpad
 
