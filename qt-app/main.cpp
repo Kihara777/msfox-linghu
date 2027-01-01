@@ -3124,39 +3124,161 @@ btModeStatus->setVisible(true);
     auto *vtabs = new QTabWidget(vdisp);
     vl->addWidget(vtabs, 1);
 
-    // ---- 输出（原虚拟屏幕：虚拟输出 + Sunshine + 指示灯） ----
+    // ---- 输出（设计师稿：虚拟显示器卡片 / 投屏输出 Sunshine·Miracast 分段 / 指示灯卡片）----
     auto *outPage = new QWidget;
-    auto *ol = new QVBoxLayout(outPage);
-    ol->addWidget(mkLabel(T("虚拟输出"), "sub"));
-    auto *vkmsOn = new ToggleSwitch(T("开启虚拟显示器（立即生效）"));
+    auto *outOuter = new QVBoxLayout(outPage);
+    outOuter->setContentsMargins(0, 0, 0, 0);
+    outOuter->setSpacing(0);
+    auto *outScroll = new QScrollArea;
+    outScroll->setFrameShape(QFrame::NoFrame);
+    outScroll->setWidgetResizable(true);
+    outScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *outInner = new QWidget;
+    auto *ol = new QVBoxLayout(outInner);
+    ol->setContentsMargins(16, 12, 16, 16);
+    ol->setSpacing(16);
+    outScroll->setWidget(outInner);
+    outOuter->addWidget(outScroll);
+    auto mkOutCard = [&](const QString &title, QHBoxLayout **headOut) -> QVBoxLayout * {
+        auto *card = new QFrame;
+        card->setObjectName(QStringLiteral("outCard"));
+        card->setStyleSheet(QStringLiteral("QFrame#outCard { background-color: %1; border: 1px solid %2; border-radius: 14px; }").arg(Tok::qs(Tok::Bg1), Tok::qs(Tok::BorderSubtle)));
+        auto *cl = new QVBoxLayout(card);
+        cl->setContentsMargins(20, 16, 20, 16);
+        cl->setSpacing(8);
+        auto *hr = new QHBoxLayout;
+        hr->addWidget(mkLabel(title, "sub"));
+        hr->addStretch(1);
+        cl->addLayout(hr);
+        ol->addWidget(card);
+        if (headOut) *headOut = hr;
+        return cl;
+    };
+
+    // 虚拟显示器
+    QHBoxLayout *vdHeadRow = nullptr;
+    auto *vdCard = mkOutCard(T("虚拟显示器"), &vdHeadRow);
+    auto *vdState = mkLabel(T("状态未知"), "dim");
+    vdHeadRow->addWidget(vdState);
+    auto *vkmsOn = new ToggleSwitch(T("开启虚拟显示器"));
+    vdCard->addWidget(vkmsOn);
+    auto *vdHint = mkLabel(T("创建虚拟显示输出，无需连接物理显示器。更改立即生效。"), "dim");
+    vdHint->setWordWrap(true);
+    vdCard->addWidget(vdHint);
     auto *vStatus = mkLabel("", "dim");
+    vStatus->setWordWrap(true);
     vStatus->setVisible(false);
-    ol->addWidget(vkmsOn);
-    ol->addWidget(vStatus);
-    auto *vdispNote = mkLabel(T("Linux 下由 vkms 模块提供（/sys/class/drm/cardN-Virtual-1）。"), "dim");
-    vdispNote->setWordWrap(true);
-    vdispNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    ol->addWidget(vdispNote);
-    ol->addWidget(mkLabel(T("串流（Sunshine）"), "sub"));
-    auto *sunshineStatus = mkLabel(T("Sunshine：检测中…"));
+    vdCard->addWidget(vStatus);
+    auto *vdAutoNote = mkLabel("", "dim");
+    vdAutoNote->setWordWrap(true);
+    vdAutoNote->setVisible(false);
+    vdCard->addWidget(vdAutoNote);
+    auto *vdBlocked = mkLabel("", "dim");
+    vdBlocked->setWordWrap(true);
+    vdBlocked->setVisible(false);
+    vdBlocked->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Warning)));
+    vdCard->addWidget(vdBlocked);
+    auto *vdDeps = mkLabel(T("输出名称 Virtual-1 · 依赖 vkms 内核模块"), "dim");
+    vdDeps->setWordWrap(true);
+    vdCard->addWidget(vdDeps);
+
+    // 投屏输出：Sunshine / Miracast 分段
+    QHBoxLayout *castHeadRow = nullptr;
+    auto *castCard = mkOutCard(T("投屏输出"), &castHeadRow);
+    auto *segRow = new QHBoxLayout;
+    segRow->setSpacing(6);
+    auto *segSun = new QToolButton;
+    segSun->setText(QStringLiteral("Sunshine"));
+    segSun->setCheckable(true);
+    segSun->setChecked(true);
+    segSun->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto *segMir = new QToolButton;
+    segMir->setText(QStringLiteral("Miracast"));
+    segMir->setCheckable(true);
+    segMir->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    const QString segQss = QStringLiteral(
+        "QToolButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 6px 10px; }"
+        "QToolButton:checked { color: %4; border-color: %4; }")
+        .arg(Tok::qs(Tok::Bg0), Tok::qs(Tok::TextSecondary), Tok::qs(Tok::BorderSubtle), Tok::qs(Tok::Cyan));
+    segSun->setStyleSheet(segQss);
+    segMir->setStyleSheet(segQss);
+    auto *segGroup = new QButtonGroup(castCard);
+    segGroup->setExclusive(true);
+    segGroup->addButton(segSun, 0);
+    segGroup->addButton(segMir, 1);
+    segRow->addWidget(segSun);
+    segRow->addWidget(segMir);
+    castCard->addLayout(segRow);
+    auto *castStack = new QStackedWidget;
+    castCard->addWidget(castStack);
+
+    // Sunshine 页
+    auto *sunPage = new QWidget;
+    auto *sl2 = new QVBoxLayout(sunPage);
+    sl2->setContentsMargins(0, 0, 0, 0);
+    sl2->setSpacing(8);
+    auto *sunshineStatus = mkLabel(T("Sunshine：检测中…"), "dim");
     sunshineStatus->setWordWrap(true);
-    ol->addWidget(sunshineStatus);
+    sl2->addWidget(sunshineStatus);
     auto *sunshinePath = mkLabel("", "dim");
     sunshinePath->setWordWrap(true);
     sunshinePath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     sunshinePath->setVisible(false);
-    ol->addWidget(sunshinePath);
-    auto *ledHdr = mkLabel(T("指示灯（只表示灯态，不代表对应功能正在使用）"), "sub");
+    sl2->addWidget(sunshinePath);
+    sl2->addWidget(mkLabel(T("使用 Moonlight 连接"), "sub"));
+    auto *sunHow = mkLabel(T("在手机、电脑或电视上打开 Moonlight，找到这台玲珑并完成配对。"), "dim");
+    sunHow->setWordWrap(true);
+    sl2->addWidget(sunHow);
+    {
+        QStringList v4;
+        const auto addrs = QNetworkInterface::allAddresses();
+        for (const QHostAddress &a : addrs)
+            if (a.protocol() == QAbstractSocket::IPv4Protocol && !a.isLoopback()) v4 << a.toString();
+        auto *addrRow = new QHBoxLayout;
+        auto *addrLbl = mkLabel(v4.isEmpty()
+            ? T("主机地址：在 Moonlight 中搜索这台玲珑")
+            : T("主机地址：") + v4.join(QStringLiteral("，")), "dim");
+        addrLbl->setWordWrap(true);
+        addrRow->addWidget(addrLbl, 1);
+        if (!v4.isEmpty()) {
+            auto *copyBtn = new QPushButton(T("复制"));
+            QObject::connect(copyBtn, &QPushButton::clicked, [v4] { QGuiApplication::clipboard()->setText(v4.join(QStringLiteral("\n"))); });
+            addrRow->addWidget(copyBtn);
+        }
+        sl2->addLayout(addrRow);
+    }
+    castStack->addWidget(sunPage);
+
+    // Miracast 页（后端还没做：诚实写「开发中」）
+    auto *mirPage = new QWidget;
+    auto *ml2 = new QVBoxLayout(mirPage);
+    ml2->setContentsMargins(0, 0, 0, 0);
+    ml2->setSpacing(8);
+    ml2->addWidget(mkLabel(T("Miracast 输出 · 开发中"), "sub"));
+    auto *mirDesc = mkLabel(T("将玲珑的桌面无线投送到支持 Miracast 的电视或显示器。当前版本暂不提供设备搜索和连接功能。"), "dim");
+    mirDesc->setWordWrap(true);
+    ml2->addWidget(mirDesc);
+    ml2->addWidget(mkLabel(T("HDCP 内容保护：尚未验证"), "dim"));
+    auto *hdcpNote = mkLabel(T("Miracast 协议具备 HDCP 内容保护机制。玲狐的相关支持仍在评估中，尚未通过真机验证，不保证受保护内容可正常投送。"), "dim");
+    hdcpNote->setWordWrap(true);
+    ml2->addWidget(hdcpNote);
+    castStack->addWidget(mirPage);
+    QObject::connect(segGroup, &QButtonGroup::idToggled, [castStack](int id, bool on) {
+        if (on) castStack->setCurrentIndex(id);
+    });
+
+    // 指示灯
+    auto *ledCard = mkOutCard(T("指示灯"), nullptr);
+    auto *ledHdr = mkLabel(T("只表示灯态，不代表对应功能正在使用"), "dim");
     ledHdr->setWordWrap(true);
-    ledHdr->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    ol->addWidget(ledHdr);
+    ledCard->addWidget(ledHdr);
     auto *led1Cb = new ToggleSwitch(T("指示灯 1（虚拟显示器指示）"));
     auto *led2Cb = new ToggleSwitch(T("指示灯 2（蓝牙键盘 / Wi-Fi Direct 指示）"));
     auto *ledStatus = mkLabel("", "dim");
     ledStatus->setVisible(false);
-    ol->addWidget(led1Cb);
-    ol->addWidget(led2Cb);
-    ol->addWidget(ledStatus);
+    ledCard->addWidget(led1Cb);
+    ledCard->addWidget(led2Cb);
+    ledCard->addWidget(ledStatus);
     ol->addStretch();
 
     // ---- 输入（LinghuCast：Wi-Fi Display 接收端） ----
@@ -3363,17 +3485,21 @@ ledStatus->setVisible(true);
     QObject::connect(vkmsOn, &QCheckBox::toggled, [&](bool on) {
         const QJsonObject r = callDaemon("vdisplay.set", {{"enable", on}});
         if (!r.value("ok").toBool()) {
-            QSignalBlocker blk(vkmsOn);
-            vkmsOn->setChecked(!on);
             const QString vErr = r.value("error").toString();
-            vStatus->setText(T("错误：") + (vErr.startsWith(QStringLiteral("blocked"))
-                ? T("当前没有其它显示输出：桌面不允许关掉最后一个屏幕。请先接上显示器再关闭。") : vErr));
+            if (vErr.startsWith(QStringLiteral("blocked"))) {
+                // 期望（关）保留：开关保持关，实际仍在运行由状态标签与 blocked 提示表达
+                vStatus->setText(T("当前没有其它显示输出：桌面不允许关掉最后一个屏幕。请先接上显示器再关闭。"));
+                vStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Warning)));
+            } else {
+                QSignalBlocker blk(vkmsOn);
+                vkmsOn->setChecked(!on);
+                vStatus->setText(T("错误：") + vErr);
+                vStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+            }
 vStatus->setVisible(true);
-            vStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
         } else {
-            vStatus->setText(T("已应用"));
-vStatus->setVisible(true);
-            vStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+            vStatus->setText(QString());
+            vStatus->setVisible(false);
         }
     });
 
@@ -7096,8 +7222,37 @@ vStatus->setVisible(true);
         }
         const QJsonObject vr = d.value("vdisplay.get").toObject();
         if (vr.value("ok").toBool()) {
-            QSignalBlocker blk(vkmsOn);
-            vkmsOn->setChecked(vr.value("result").toObject().value("active").toBool());
+            const QJsonObject vd = vr.value("result").toObject();
+            const bool vAct = vd.value("active").toBool();
+            const bool vDes = vd.value("desired").toBool();
+            const bool vAuto = vd.value("auto").toBool();
+            const bool vOther = vd.value("other_enabled").toBool();
+            {
+                QSignalBlocker blk(vkmsOn);
+                vkmsOn->setChecked(vDes);   // 开关表示用户期望状态
+            }
+            if (vAct && vAuto) {
+                vdState->setText(T("● 已自动开启"));
+                vdState->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)));
+            } else if (vAct && vDes) {
+                vdState->setText(T("● 已开启"));
+                vdState->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+            } else if (vAct && !vDes) {
+                vdState->setText(T("● 仍在运行"));
+                vdState->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Warning)));
+            } else if (!vAct && vDes) {
+                vdState->setText(T("正在开启…"));
+                vdState->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)));
+            } else {
+                vdState->setText(T("○ 已关闭"));
+                vdState->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
+            }
+            const bool autoNote = vAct && vAuto && !vDes;
+            vdAutoNote->setVisible(autoNote);
+            if (autoNote) vdAutoNote->setText(T("启动时未检测到物理显示器，玲狐已自动开启虚拟显示器。"));
+            const bool blocked = vAct && !vDes && !vOther;
+            vdBlocked->setVisible(blocked);
+            if (blocked) vdBlocked->setText(T("暂时无法关闭虚拟显示器：当前没有其他可用的显示输出，KDE 不允许关闭最后一个显示输出，因此虚拟显示器仍在运行。请先接入并启用物理显示器。"));
         }
         const QJsonObject sr = d.value("sunshine.get").toObject();
         if (sr.value("ok").toBool()) {
