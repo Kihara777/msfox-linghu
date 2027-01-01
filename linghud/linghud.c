@@ -1481,17 +1481,33 @@ static void *esc_worker(void *arg)
   return NULL;
 }
 
+/* 长按 Meta 打开 OSD 时把键盘 EVIOCGRAB 住：KDE 看不到 Meta 松开，就不会弹启动器
+ * （以前是注入一次 Esc 把弹出的启动器关掉 —— 用户会看到菜单闪一下）。 */
+static bool g_events_grabbed = false;
+
+static bool events_grab(bool on)
+{
+  if (g_events_fd < 0) return false;
+  return ioctl(g_events_fd, EVIOCGRAB, on ? 1 : 0) == 0;
+}
+
 static void meta_release_cancel(void)
 {
   const bool was_long = g_meta_long;
+  const bool was_grabbed = g_events_grabbed;
   if (g_big_pending_scan) {
     push_ev("cancel", scan_name((unsigned)g_big_pending_scan), "", true, "");
     g_big_cancel_scan = g_big_pending_scan;
     g_big_pending_scan = 0;
   }
   g_big_osd = false;
+  if (was_grabbed) {
+    events_grab(false);
+    g_events_grabbed = false;
+  }
   push_ev("osd_big_close", "META", "", true, "");
-  if (was_long) {
+  if (was_long && !was_grabbed) {
+    /* grab 失败的退路：注入 Esc 关掉 KDE 的 launcher */
     pthread_t t;
     if (pthread_create(&t, NULL, esc_worker, NULL) == 0) pthread_detach(t);
   }
@@ -1603,6 +1619,7 @@ static void process_events_poll(void)
     g_big_osd = true;
     g_big_pending_scan = 0;
     g_big_cancel_scan = 0;
+    if (!g_events_grabbed && events_grab(true)) g_events_grabbed = true;
     push_ev("osd_big_open", "META", "", true, "");
   }
 }
