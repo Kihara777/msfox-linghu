@@ -34,10 +34,12 @@ NaN in numbers is output as JSON `null`.
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
 | `vdisplay.get` | — | `{active,desired,auto,phys_connected,other_enabled,sync_hotplug,auto_headless,headless_checked}` (`active` = the desktop has the Virtual-1 output enabled; `desired` = the user's requested switch; `auto` = enabled automatically at start because no physical display was present) |
 | `vdisplay.set` | `enable`(bool) | `{"ok":true}` (disabling first asks the desktop to turn off the Virtual-1 output; with no other enabled output it returns `blocked` — connect a display first; the user's `desired` switch is kept even when blocked; failing to unload the vkms module is not an error) |
-| `castout.get` | — | `{state,peers,scanning,error}` (`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|error`) |
+| `castout.get` | — | `{state,peers,scanning,error}` (`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|ready\|error`) |
 | `castout.peers` | — | `[{mac,name,wfd}...]` (P2P peers; `wfd` ≈ the peer carries a WFD IE) |
 | `castout.scan.start` | — | `{"ok":true}` (starts a dedicated wpa_supplicant and runs `P2P_FIND`; returns `resource busy` while the input cast is not stopped) |
 | `castout.scan.stop` | — | `{"ok":true}` (stops the scan and gives wlan0 back to NetworkManager) |
+| `castout.connect` | `mac` | `{"ok":true}` (async: P2P_CONNECT pbc → wait for P2P-GROUP-STARTED → DHCP → RTSP negotiation; state moves connecting/negotiating → ready; see `castout.get.error` on failure) |
+| `castout.disconnect` | — | `{"ok":true}` (stops the connect worker and wpa_supplicant, gives wlan0 back to NetworkManager, state → stopped) |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, optional `psk` | `{"ok":true}` (nmcli creates the AP connection linglong-hotspot) |
 | `hotspot.stop` | — | `{"ok":true}` |

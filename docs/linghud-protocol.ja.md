@@ -34,10 +34,12 @@
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
 | `vdisplay.get` | — | `{active,desired,auto,phys_connected,other_enabled,sync_hotplug,auto_headless,headless_checked}`（`active`=デスクトップが Virtual-1 を有効にしているか、`desired`=ユーザーの希望スイッチ、`auto`=起動時に物理ディスプレイが無く自動で有効化） |
 | `vdisplay.set` | `enable`(bool) | `{"ok":true}`（無効化時はまずデスクトップに Virtual-1 出力を無効化させる。他に有効な出力が無ければ `blocked` を返す——先にディスプレイを接続。`desired` は blocked でも保持。vkms モジュールを外せなくてもエラーにしない） |
-| `castout.get` | — | `{state,peers,scanning,error}`（`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|error`） |
+| `castout.get` | — | `{state,peers,scanning,error}`（`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|ready\|error`） |
 | `castout.peers` | — | `[{mac,name,wfd}...]`（P2P ピア。`wfd`=WFD IE を持っている目安） |
 | `castout.scan.start` | — | `{"ok":true}`（専用 wpa_supplicant を起動して `P2P_FIND`。入力 cast が stopped でなければ `resource busy`） |
 | `castout.scan.stop` | — | `{"ok":true}`（スキャン停止、wlan0 を NetworkManager に戻す） |
+| `castout.connect` | `mac` | `{"ok":true}`（非同期：P2P_CONNECT pbc → P2P-GROUP-STARTED 待ち → DHCP → RTSP 交渉。状態は connecting/negotiating → ready。失敗は `castout.get.error`） |
+| `castout.disconnect` | — | `{"ok":true}`（接続ワーカーと wpa を止め、wlan0 を NetworkManager に戻す。状態 → stopped） |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, 任意で `psk` | `{"ok":true}`（nmcli で AP 接続 linglong-hotspot を作成） |
 | `hotspot.stop` | — | `{"ok":true}` |

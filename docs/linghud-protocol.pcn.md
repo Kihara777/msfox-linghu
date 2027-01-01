@@ -34,10 +34,12 @@
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
 | `vdisplay.get` | — | `{active,desired,auto,phys_connected,other_enabled,sync_hotplug,auto_headless,headless_checked}`（`active`=桌面実際 Virtual-1 有效化、`desired`=用户希望開關、`auto`=起動時物理顯示器無 自動有效化） |
 | `vdisplay.set` | `enable`(bool) | `{"ok":true}`（無效化時先求桌面無效 Virtual-1 出力。他無有效輸出時返 `blocked`——先接顯示器。`desired` 即使 blocked 亦保持。vkms 模組外不能亦非錯誤） |
-| `castout.get` | — | `{state,peers,scanning,error}`（`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|error`） |
+| `castout.get` | — | `{state,peers,scanning,error}`（`state` ∈ `stopped\|scanning\|peers\|connecting\|negotiating\|streaming\|ready\|error`） |
 | `castout.peers` | — | `[{mac,name,wfd}...]`（P2P 対端。`wfd`=WFD IE 持） |
 | `castout.scan.start` | — | `{"ok":true}`（専用 wpa_supplicant 起動、`P2P_FIND`。入力 cast 非 stopped 時 `resource busy` 返） |
 | `castout.scan.stop` | — | `{"ok":true}`（検索停止、wlan0 返 NetworkManager） |
+| `castout.connect` | `mac` | `{"ok":true}`（非同期：P2P_CONNECT pbc → P2P-GROUP-STARTED 待 → DHCP → RTSP 交渉。状態 connecting/negotiating → ready。失敗 `castout.get.error`） |
+| `castout.disconnect` | — | `{"ok":true}`（接続 worker 与 wpa 停止、wlan0 返 NetworkManager。状態 → stopped） |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`、`ssid`、任意 `psk` | `{"ok":true}`（nmcli AP 接続 linglong-hotspot 作成） |
 | `hotspot.stop` | — | `{"ok":true}` |
