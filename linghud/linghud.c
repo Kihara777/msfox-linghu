@@ -3089,7 +3089,8 @@ int main(void)
   chmod(sockpath, 0660);
   if (listen(srv, 8) != 0) { perror("listen"); return 1; }
 
-  /* 测试用：可选 TCP 监听（LINGHUD_TCP=host:port，例如 0.0.0.0:7777）。默认关闭。 */
+  /* 可选 TCP 监听（LINGHUD_TCP=host:port，例如 0.0.0.0:7777）。默认关闭；
+     协议无鉴权，只应在受信接口（USB4/thunderbolt0）上开放。 */
   int tcp_srv = -1;
   const char *tcpspec = getenv("LINGHUD_TCP");
   if (tcpspec && *tcpspec) {
@@ -3136,7 +3137,7 @@ int main(void)
   fprintf(stderr, "linghud %s (liblinghu %s) listening on %s\n",
           LL_VERSION_STRING, ll_version(), sockpath);
   if (tcp_srv >= 0)
-    fprintf(stderr, "linghud: TEST TCP listener on %s\n", tcpspec);
+    fprintf(stderr, "linghud: TCP listener on %s\n", tcpspec);
 
   while (!g_stop) {
     struct pollfd pfds[MAX_CLIENTS + 3];

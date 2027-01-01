@@ -64,10 +64,15 @@ in
       default = 8787;
       description = "主机互联文件服务监听端口（双栈；防火墙只放行 thunderbolt0 等受信接口）。";
     };
+    tcp = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "linghud 的 TCP 监听（host:port，例如 \"0.0.0.0:7777\"）；默认关闭。协议是无鉴权的 JSON-lines，只应在受信接口（USB4 的 thunderbolt0 等 trustedInterfaces）上开放。";
+    };
     testTcp = lib.mkOption {
       type = lib.types.str;
       default = "";
-      description = "测试用：给 linghud 加 TCP 监听（host:port，例如 \"0.0.0.0:7777\"）；默认关闭。";
+      description = "已弃用：请改用 services.linghu.tcp（仍会读取，tcp 非空时忽略本项）。";
     };
     autostart = lib.mkOption {
       type = lib.types.bool;
@@ -301,7 +306,8 @@ in
         # socket 属组用专用组 linghu（上面 users.users.${hostUser}.extraGroups 已加入）；
         # 旧写法 LINGHUD_GROUP=users 会让 users 组成员都能访问 socket（多用户机上范围过大）
         Environment = [ "LINGHUD_GROUP=linghu" "LINGHU_CAST_WPA=${wpaCast}/bin/wpa_supplicant" "LINGHU_CAST_HDCP_DIR=/var/lib/linghu/cast/hdcp" ]
-          ++ lib.optional (cfg.testTcp != "") ("LINGHUD_TCP=" + cfg.testTcp);
+          ++ lib.optional ((if cfg.tcp != "" then cfg.tcp else cfg.testTcp) != "")
+               ("LINGHUD_TCP=" + (if cfg.tcp != "" then cfg.tcp else cfg.testTcp));
         StateDirectory = "linghud";
         Restart = "on-failure";
         RestartSec = 2;
