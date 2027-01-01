@@ -222,7 +222,7 @@ PlasmoidItem {
     }
 
     fullRepresentation: ColumnLayout {
-        Layout.minimumWidth: 19 * Kirigami.Units.gridUnit
+        Layout.minimumWidth: 18 * Kirigami.Units.gridUnit   /* 1280x720 逻辑屏下 host+host+suite 才排得进一行 */
         Layout.minimumHeight: implicitHeight
         spacing: Kirigami.Units.largeSpacing
         RowLayout {
