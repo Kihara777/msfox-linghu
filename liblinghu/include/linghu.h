@@ -30,6 +30,7 @@ enum ll_status {
   LL_ERR_INTERNAL = -7,
   LL_ERR_BUSY = -8,
   LL_ERR_TIMEOUT = -9,
+  LL_ERR_BLOCKED = -10, /* 桌面不允许（例如只剩最后一个显示输出） */
 };
 
 const char *ll_version(void);

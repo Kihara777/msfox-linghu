@@ -33,7 +33,7 @@
 | `profile.set` | `which` ∈ perf\|battery\|quiet\|perf_dc\|battery_dc\|quiet_dc\|manual + 任意字段 `stapm_mw`/`fast_mw`/`slow_mw`/`fan_percent`/`temp_limit` | `{"ok":true}`（保存） |
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
 | `vdisplay.get` | — | `{"active":bool}` |
-| `vdisplay.set` | `enable`(bool) | `{"ok":true}` |
+| `vdisplay.set` | `enable`(bool) | `{"ok":true}`（关闭时先让桌面禁用 Virtual-1 输出；没有其它已启用输出时返回 `blocked`——先接显示器；vkms 模块卸不掉不算失败） |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, 可选 `psk` | `{"ok":true}`（nmcli 建 AP 连接 linglong-hotspot） |
 | `hotspot.stop` | — | `{"ok":true}` |

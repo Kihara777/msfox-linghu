@@ -33,7 +33,7 @@ NaN in numbers is output as JSON `null`.
 | `profile.set` | `which` ∈ perf\|battery\|quiet\|perf_dc\|battery_dc\|quiet_dc\|manual + any of the fields `stapm_mw`/`fast_mw`/`slow_mw`/`fan_percent`/`temp_limit` | `{"ok":true}` (saves) |
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
 | `vdisplay.get` | — | `{"active":bool}` |
-| `vdisplay.set` | `enable`(bool) | `{"ok":true}` |
+| `vdisplay.set` | `enable`(bool) | `{"ok":true}` (disabling first asks the desktop to turn off the Virtual-1 output; with no other enabled output it returns `blocked` — connect a display first; failing to unload the vkms module is not an error) |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, optional `psk` | `{"ok":true}` (nmcli creates the AP connection linglong-hotspot) |
 | `hotspot.stop` | — | `{"ok":true}` |

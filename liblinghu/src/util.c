@@ -29,6 +29,7 @@ const char *ll_strerror(int status)
   case LL_ERR_INTERNAL: return "internal error";
   case LL_ERR_BUSY: return "resource busy";
   case LL_ERR_TIMEOUT: return "timed out";
+  case LL_ERR_BLOCKED: return "blocked: would leave no active display (connect another screen first)";
   default: return "unknown error";
   }
 }

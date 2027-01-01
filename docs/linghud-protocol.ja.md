@@ -33,7 +33,7 @@
 | `profile.set` | `which` ∈ perf\|battery\|quiet\|perf_dc\|battery_dc\|quiet_dc\|manual + 任意のフィールド `stapm_mw`/`fast_mw`/`slow_mw`/`fan_percent`/`temp_limit` | `{"ok":true}`（保存） |
 | `policy.apply` | — | `{"rc":0,"error":"ok"}` |
 | `vdisplay.get` | — | `{"active":bool}` |
-| `vdisplay.set` | `enable`(bool) | `{"ok":true}` |
+| `vdisplay.set` | `enable`(bool) | `{"ok":true}`（無効化時はまずデスクトップに Virtual-1 出力を無効化させる。他に有効な出力が無ければ `blocked` を返す——先にディスプレイを接続。vkms モジュールを外せなくてもエラーにしない） |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, 任意で `psk` | `{"ok":true}`（nmcli で AP 接続 linglong-hotspot を作成） |
 | `hotspot.stop` | — | `{"ok":true}` |

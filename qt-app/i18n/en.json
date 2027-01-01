@@ -787,5 +787,6 @@
   "登录时自动启动玲狐": "Start Linghu at login",
   "DSH 插件连接时": "When the DSH plugin connects",
   "DSH 插件操作时": "When the DSH plugin performs an action",
-  "保存更改": "Save changes"
+  "保存更改": "Save changes",
+  "当前没有其它显示输出：桌面不允许关掉最后一个屏幕。请先接上显示器再关闭。": "There is no other active display: the desktop refuses to close the last screen. Connect a display first."
 }

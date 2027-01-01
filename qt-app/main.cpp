@@ -3365,7 +3365,9 @@ ledStatus->setVisible(true);
         if (!r.value("ok").toBool()) {
             QSignalBlocker blk(vkmsOn);
             vkmsOn->setChecked(!on);
-            vStatus->setText(T("错误：") + r.value("error").toString());
+            const QString vErr = r.value("error").toString();
+            vStatus->setText(T("错误：") + (vErr.startsWith(QStringLiteral("blocked"))
+                ? T("当前没有其它显示输出：桌面不允许关掉最后一个屏幕。请先接上显示器再关闭。") : vErr));
 vStatus->setVisible(true);
             vStatus->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
         } else {
