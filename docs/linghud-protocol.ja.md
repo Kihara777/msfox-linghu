@@ -38,7 +38,7 @@
 | `castout.peers` | — | `[{mac,name,wfd}...]`（P2P ピア。`wfd`=WFD IE を持っている目安） |
 | `castout.scan.start` | — | `{"ok":true}`（専用 wpa_supplicant を起動して `P2P_FIND`。入力 cast が stopped でなければ `resource busy`） |
 | `castout.scan.stop` | — | `{"ok":true}`（スキャン停止、wlan0 を NetworkManager に戻す） |
-| `castout.connect` | `mac` | `{"ok":true}`（非同期：P2P_CONNECT pbc → P2P-GROUP-STARTED 待ち → DHCP → RTSP 交渉。状態は connecting/negotiating → ready。失敗は `castout.get.error`） |
+| `castout.connect` | `mac` | `{"ok":true}`（非同期：P2P_CONNECT pbc → P2P-GROUP-STARTED 待ち → DHCP → RTSP 交渉。状態は connecting/negotiating → ready/streaming（RTSP 成功後に sink が RTP ポートを返せば自動で配信開始。現在の映像ソースはテストパターン。失敗は `castout.get.error`） |
 | `castout.disconnect` | — | `{"ok":true}`（接続ワーカーと wpa を止め、wlan0 を NetworkManager に戻す。状態 → stopped） |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, 任意で `psk` | `{"ok":true}`（nmcli で AP 接続 linglong-hotspot を作成） |

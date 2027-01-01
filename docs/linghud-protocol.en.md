@@ -38,7 +38,7 @@ NaN in numbers is output as JSON `null`.
 | `castout.peers` | — | `[{mac,name,wfd}...]` (P2P peers; `wfd` ≈ the peer carries a WFD IE) |
 | `castout.scan.start` | — | `{"ok":true}` (starts a dedicated wpa_supplicant and runs `P2P_FIND`; returns `resource busy` while the input cast is not stopped) |
 | `castout.scan.stop` | — | `{"ok":true}` (stops the scan and gives wlan0 back to NetworkManager) |
-| `castout.connect` | `mac` | `{"ok":true}` (async: P2P_CONNECT pbc → wait for P2P-GROUP-STARTED → DHCP → RTSP negotiation; state moves connecting/negotiating → ready; see `castout.get.error` on failure) |
+| `castout.connect` | `mac` | `{"ok":true}` (async: P2P_CONNECT pbc → wait for P2P-GROUP-STARTED → DHCP → RTSP negotiation; state moves connecting/negotiating → ready/streaming (after RTSP succeeds, RTP streaming starts automatically if the sink gave an RTP port; the current video source is a test pattern; see `castout.get.error` on failure) |
 | `castout.disconnect` | — | `{"ok":true}` (stops the connect worker and wpa_supplicant, gives wlan0 back to NetworkManager, state → stopped) |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`, `ssid`, optional `psk` | `{"ok":true}` (nmcli creates the AP connection linglong-hotspot) |

@@ -38,7 +38,7 @@
 | `castout.peers` | — | `[{mac,name,wfd}...]`（P2P 対端。`wfd`=WFD IE 持） |
 | `castout.scan.start` | — | `{"ok":true}`（専用 wpa_supplicant 起動、`P2P_FIND`。入力 cast 非 stopped 時 `resource busy` 返） |
 | `castout.scan.stop` | — | `{"ok":true}`（検索停止、wlan0 返 NetworkManager） |
-| `castout.connect` | `mac` | `{"ok":true}`（非同期：P2P_CONNECT pbc → P2P-GROUP-STARTED 待 → DHCP → RTSP 交渉。状態 connecting/negotiating → ready。失敗 `castout.get.error`） |
+| `castout.connect` | `mac` | `{"ok":true}`（非同期：P2P_CONNECT pbc → P2P-GROUP-STARTED 待 → DHCP → RTSP 交渉。状態 connecting/negotiating → ready/streaming（RTSP 成功後 sink RTP 端口 返時 自動配信開始。現在 映像源 試験図案。失敗 `castout.get.error`） |
 | `castout.disconnect` | — | `{"ok":true}`（接続 worker 与 wpa 停止、wlan0 返 NetworkManager。状態 → stopped） |
 | `hotspot.get` | — | `{"active":bool}` |
 | `hotspot.start` | `ifname`、`ssid`、任意 `psk` | `{"ok":true}`（nmcli AP 接続 linglong-hotspot 作成） |
