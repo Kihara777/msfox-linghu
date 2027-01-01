@@ -5080,7 +5080,6 @@ vStatus->setVisible(true);
                          {QStringLiteral("messages"), QJsonArray{
                              QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), T("你是一个对话摘要器。把以下对话历史压缩成简洁要点，保留关键事实、决定、待办、用户偏好与设备状态。只输出摘要（不超过 400 字）。")}},
                              QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), joined}}}},
-                         {QStringLiteral("max_tokens"), 600},
                          {QStringLiteral("temperature"), 0.8},
                          {QStringLiteral("stream"), false}};
         QProcess sp;
@@ -5830,7 +5829,6 @@ vStatus->setVisible(true);
             assistActiveProc = p;
             QJsonObject body{{QStringLiteral("model"), modelId.isEmpty() ? QStringLiteral("linghu-assistant") : modelId},
                              {QStringLiteral("messages"), *conversation},
-                             {QStringLiteral("max_tokens"), 512},
                              {QStringLiteral("stream"), true},
                              {QStringLiteral("stream_options"), QJsonObject{{QStringLiteral("include_usage"), true}}},
                              {QStringLiteral("tools"), toolDefs},
