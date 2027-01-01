@@ -86,6 +86,7 @@ try {
   // connect status：mock 上可达；本机 DMI 检测给出布尔
   const cs = await tools.linghu_connect.execute({ action: 'status' }, {});
   ok(cs.reachable === true && typeof cs.local?.isLinglong === 'boolean' && cs.remoteIsLinglong === true, 'connect status: ' + JSON.stringify(cs).slice(0, 300));
+  ok(typeof cs.usb4?.present === 'boolean' && typeof cs.usb4Peer === 'string', 'connect status usb4: ' + JSON.stringify(cs.usb4));
 
   // connect set → 写配置；再 clear
   const setr = await tools.linghu_connect.execute({ action: 'set', transport: 'tcp', host: '10.1.2.3', port: 7777 }, {});
@@ -99,6 +100,10 @@ try {
   ok(tcpInfo.ok === true && tcpInfo.result?.sensors?.cpu_temp_c === 42.5, 'tcp path failed: ' + JSON.stringify(tcpInfo).slice(0, 200));
   const setssh = await tools.linghu_connect.execute({ action: 'set', transport: 'ssh', host: 'dev.lan', user: 'kix', identityFile: '/tmp/key' }, {});
   ok(setssh.ok === true && setssh.target.startsWith('ssh:kix@dev.lan'), 'connect set ssh failed');
+  const setusb4 = await tools.linghu_connect.execute({ action: 'set', transport: 'usb4', user: 'kix', identityFile: '/tmp/key' }, {});
+  ok(setusb4.ok === true && setusb4.target.startsWith('usb4:kix@'), 'connect set usb4 failed: ' + JSON.stringify(setusb4).slice(0, 200));
+  const cfg4 = JSON.parse(readFileSync(join(work, '.config/linghu/connection.json'), 'utf8'));
+  ok(cfg4.transport === 'usb4' && cfg4.port === 22 && cfg4.user === 'kix', 'usb4 cfg wrong: ' + JSON.stringify(cfg4));
   const cleared = await tools.linghu_connect.execute({ action: 'clear' }, {});
   ok(cleared.ok === true && !existsSync(join(work, '.config/linghu/connection.json')), 'connect clear failed');
 

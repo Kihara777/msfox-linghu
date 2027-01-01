@@ -13,7 +13,7 @@
  */
 import { connect } from 'node:net';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -121,6 +121,15 @@ function readConfigFile() {
             sshOptions: Array.isArray(o.sshOptions) ? o.sshOptions.map(String) : undefined, source: p,
           };
         }
+        if (o.transport === 'usb4') {
+          return {
+            transport: 'usb4', host: o.host ? String(o.host) : undefined,
+            user: o.user ? String(o.user) : undefined,
+            port: o.port ?? o.sshPort ?? 22, identityFile: o.identityFile ? String(o.identityFile) : undefined,
+            remoteSocket: o.remoteSocket ? String(o.remoteSocket) : '/run/linghud.sock',
+            sshOptions: Array.isArray(o.sshOptions) ? o.sshOptions.map(String) : undefined, source: p,
+          };
+        }
       }
     } catch { /* 非法 JSON 或文件缺失：取下一处 */ }
     try {
@@ -144,7 +153,38 @@ function describeTarget(t) {
   if (t.transport === 'socket') return `unix:${t.socket}`;
   if (t.transport === 'tcp') return `tcp:${t.host}:${t.port}`;
   if (t.transport === 'ssh') return `ssh:${t.user ? t.user + '@' : ''}${t.host}:${t.port} → ${t.remoteSocket}`;
+  if (t.transport === 'usb4') {
+    return `usb4:${t.user ? t.user + '@' : ''}${t.host || usb4DefaultPeer()}:${t.port ?? 22} → ${t.remoteSocket || '/run/linghud.sock'}`;
+  }
   return JSON.stringify(t);
+}
+
+const USB4_PEER_FROM_HOST = '169.254.20.3';   // 主机侧看到的玲珑（设备侧 udev 固定这个地址）
+const USB4_PEER_FROM_DEVICE = '169.254.20.2'; // 玲珑侧看到的主机
+
+/** USB4 host-to-host 链路探测：thunderbolt* 网络接口、carrier、IPv4 地址。 */
+function detectUsb4() {
+  const out = { present: false, carrier: false, interfaces: [] };
+  try {
+    for (const [name, addrs] of Object.entries(networkInterfaces())) {
+      if (!/^thunderbolt\d+$/i.test(name)) continue;
+      out.present = true;
+      let carrier = null;
+      try { carrier = readFileSync(`/sys/class/net/${name}/carrier`, 'utf8').trim() === '1'; } catch { /* 没有 carrier 文件 */ }
+      if (carrier === true) out.carrier = true;
+      out.interfaces.push({
+        name,
+        carrier,
+        addresses: (addrs || []).filter((a) => a.family === 'IPv4').map((a) => a.address),
+      });
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+
+/** USB4 对端地址：本机是玲珑 → 主机（.2），否则 → 玲珑（.3）。 */
+function usb4DefaultPeer() {
+  return detectLocal().isLinglong ? USB4_PEER_FROM_DEVICE : USB4_PEER_FROM_HOST;
 }
 
 /** 玲珑硬件检测（本机）：DMI 产品名 ARB33P（系统/主板）+ vendor SU 是玲珑的标识。 */
@@ -223,6 +263,7 @@ async function callViaSsh(t, method, params, timeoutMs) {
 async function callDaemon(method, params = {}, timeoutMs = 5000) {
   const t = target();
   if (t.transport === 'ssh') return callViaSsh(t, method, params, timeoutMs);
+  if (t.transport === 'usb4') return callViaSsh({ ...t, host: t.host || usb4DefaultPeer() }, method, params, timeoutMs);
   if (t.transport === 'tcp') return rawCall({ host: t.host, port: t.port, label: `tcp:${t.host}:${t.port}` }, method, params, timeoutMs);
   return rawCall({ path: t.socket, label: `unix:${t.socket}` }, method, params, timeoutMs);
 }
@@ -359,13 +400,14 @@ export function apply(ctx) {
       'Inspect or configure the connection to linghud (the Linghu daemon): local hardware check (Linglong DMI ARB33P), ' +
       'the effective target (unix socket / tcp host:port / ssh tunnel), reachability and a device sysinfo probe. ' +
       'If this machine is not a Linglong Host, configure a remote target with action="set" ' +
-      '(transport "tcp" host+port, or transport "ssh" host [+user, port, identityFile, remoteSocket]). ' +
+      '(transport "tcp" host+port, transport "ssh" host [+user, port, identityFile, remoteSocket], ' +
+      'or transport "usb4" for the USB4 host-to-host link — thunderbolt0 peer, default 169.254.20.3 / .2 when this is the Linglong). ' +
       'Writes ~/.config/linghu/connection.json. action="clear" removes it.',
     parameters: {
       action: { type: 'string', required: true, enum: ['status', 'set', 'clear'], description: 'status: probe and report; set: write connection config; clear: delete connection config.' },
-      transport: { type: 'string', enum: ['socket', 'tcp', 'ssh'], description: 'transport for set.' },
+      transport: { type: 'string', enum: ['socket', 'tcp', 'ssh', 'usb4'], description: 'transport for set.' },
       socket: { type: 'string', description: 'unix socket path (transport=socket).' },
-      host: { type: 'string', description: 'remote host (transport=tcp|ssh).' },
+      host: { type: 'string', description: 'remote host (transport=tcp|ssh|usb4; usb4 defaults to the USB4 peer).' },
       port: { type: 'number', description: 'TCP port (transport=tcp: linghud LINGHUD_TCP port; transport=ssh: ssh port).' },
       user: { type: 'string', description: 'ssh user (transport=ssh).' },
       identityFile: { type: 'string', description: 'ssh identity file (transport=ssh).' },
@@ -391,8 +433,15 @@ export function apply(ctx) {
             remoteSocket: args.remoteSocket || '/run/linghud.sock',
             sshOptions: Array.isArray(args.sshOptions) ? args.sshOptions.map(String) : undefined,
           };
+        } else if (args.transport === 'usb4') {
+          cfg = {
+            transport: 'usb4', host: args.host, user: args.user,
+            port: Number(args.port ?? 22), identityFile: args.identityFile,
+            remoteSocket: args.remoteSocket || '/run/linghud.sock',
+            sshOptions: Array.isArray(args.sshOptions) ? args.sshOptions.map(String) : undefined,
+          };
         } else {
-          return { ok: false, error: 'transport must be socket, tcp or ssh' };
+          return { ok: false, error: 'transport must be socket, tcp, ssh or usb4' };
         }
         mkdirSync(dirname(cfgPath), { recursive: true });
         writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
@@ -409,6 +458,8 @@ export function apply(ctx) {
       const out = {
         ok: state.ok === true,
         local,
+        usb4: detectUsb4(),
+        usb4Peer: usb4DefaultPeer(),
         target: describeTarget(t),
         targetSource: t.source,
         reachable: state.ok === true,

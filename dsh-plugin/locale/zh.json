@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "玲狐（Linglong Host 控制）",
-    "description": "通过共享的 linghud 服务控制口袋玲珑：与 linghu-qt 页面一一对应的信息 / 配置 / 测试三类工具、玲狐小姐本地助手、本机或远程连接（unix socket / TCP / ssh 隧道），并内嵌使用技能。",
+    "description": "通过共享的 linghud 服务控制口袋玲珑：与 linghu-qt 页面一一对应的信息 / 配置 / 测试三类工具、玲狐小姐本地助手、本机或远程连接（unix socket / TCP / ssh 隧道 / USB4 host-to-host），并内嵌使用技能。",
     "detail": "docs/DETAIL.md"
   }
 }

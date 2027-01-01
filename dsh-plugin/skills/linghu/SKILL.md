@@ -11,16 +11,19 @@ description: 使用玲狐（Linghu）插件控制口袋玲珑（Linglong Host）
 ## 先做三件事
 
 1. **看连接**：`linghu_connect` `action="status"`。
-   - 返回 `local.isLinglong`（DMI `product_name`/`board_name` 为 `ARB33P`）、当前 `target`（`unix:…` / `tcp:host:port` / `ssh:user@host:22 → /run/linghud.sock`）、
+   - 返回 `local.isLinglong`（DMI `product_name`/`board_name` 为 `ARB33P`）、当前 `target`（`unix:…` / `tcp:host:port` / `ssh:user@host:22 → /run/linghud.sock` / `usb4:user@host:22 → /run/linghud.sock`）、
      `reachable`、以及连接成功时的 `state` 与 `sysinfo`（`remoteIsLinglong`）。
    - `reachable=false` 时**不要**猜硬件状态；按返回的 `hint` 处理。
 2. **本机不是玲珑**（`local.isLinglong=false`）或本机没有 linghud：
-   配置远程连接，**二选一**：
+   配置远程连接，**三选一**：
    - 端口（TCP）：`linghu_connect action="set" transport="tcp" host=<设备IP> port=7777`
      （对端 linghud 须开 TCP：NixOS `services.linghu.testTcp = "0.0.0.0:7777"`，或环境 `LINGHUD_TCP=…`；默认不开）。
    - ssh 隧道（开发调试常用）：`linghu_connect action="set" transport="ssh" host=<设备IP> user=<user> identityFile=<key>`
      （可选 `port`=22、`remoteSocket`=/run/linghud.sock）。插件每次调用会起 `ssh -N -L <本地socket>:<远端socket>`，
      走远端 unix socket，不需要对端开 TCP。
+   - USB4 host-to-host（thunderbolt0）：`linghu_connect action="set" transport="usb4" [user=<user>] [identityFile=<key>]`
+     （对端地址默认 169.254.20.3；本机是玲珑时用 169.254.20.2。同样走 ssh 隧道，不需要对端开 TCP）。
+     `linghu_connect action="status"` 会报 `usb4`（thunderbolt 接口 / carrier / IPv4）与 `usb4Peer`。
    - 连接配置写到 `~/.config/linghu/connection.json`（0600）。`action="clear"` 删除。
    - 环境变量 `LINGHUD_ADDR` / `LINGHUD_TCP` 优先级最高（形如 `host:port` 或 `/path`），可临时覆盖。
 3. **缺依赖时**（工具返回 `{ok:false, error:"missing dependencies", missing:[...]}`）：把缺失项如实报给用户，
