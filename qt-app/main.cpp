@@ -1620,7 +1620,7 @@ public:
     {
         m_status->setText(status);
         m_status->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(statusHex)));
-        const QString shown = result.length() > 20000 ? result.left(20000) + T("\n…（仅显示前 20000 字符）") : result;
+        const QString shown = result.length() > 64000 ? result.left(64000) + T("\n…（仅显示前 64000 字符）") : result;
         m_result->setText(T("结果  ") + shown);
         m_failed = (status == T("失败") || status == T("已拒绝"));
         m_toggle->setVisible(true);
@@ -5401,13 +5401,20 @@ vStatus->setVisible(true);
             const QString all = QString::fromUtf8(f.readAll());
             const QStringList lines = all.split(QLatin1Char('\n'));
             const int off = qMax(1, args.value(QStringLiteral("offset")).toInt(1));
-            const int lim = qBound(1, args.value(QStringLiteral("limit")).toInt(200), 4000);
+            /* 上限照搬 DSH read：默认/最大 2000 行、单行最长 2000 字符、输出 50 KiB */
+            const int lim = qBound(1, args.value(QStringLiteral("limit")).toInt(2000), 2000);
             QStringList part;
-            for (int i = off - 1; i < lines.size() && i < off - 1 + lim; ++i)
-                part << QStringLiteral("%1: %2").arg(i + 1).arg(lines.at(i));
+            for (int i = off - 1; i < lines.size() && i < off - 1 + lim; ++i) {
+                QString line = lines.at(i);
+                if (line.size() > 2000) line = line.left(2000) + QStringLiteral("…");
+                part << QStringLiteral("%1: %2").arg(i + 1).arg(line);
+            }
+            QString text = part.join(QLatin1Char('\n'));
+            const QByteArray tb = text.toUtf8();
+            if (tb.size() > 51200) text = QString::fromUtf8(tb.left(51200));
             return okJson(QJsonObject{{QStringLiteral("path"), path},
                                       {QStringLiteral("total_lines"), lines.size()},
-                                      {QStringLiteral("text"), part.join(QLatin1Char('\n')).left(60000)}});
+                                      {QStringLiteral("text"), text}});
         }
         if (name == QStringLiteral("file_list")) {
             const QString path = expandUserPath(args.value(QStringLiteral("path")).toString());
@@ -5444,7 +5451,8 @@ vStatus->setVisible(true);
             if (!approve(QStringLiteral("shell_exec：\n%1").arg(cmd.left(1200))))
                 return errJson(T("用户拒绝了这次工具调用（user denied）"));
             turnHadShell = true;
-            const int timeout = qBound(500, args.value(QStringLiteral("timeout_ms")).toInt(10000), 600000);
+            /* 超时照搬 DSH bash-local：默认 120000ms、上限 600000ms */
+            const int timeout = qBound(500, args.value(QStringLiteral("timeout_ms")).toInt(120000), 600000);
             QProcess sp;
             sp.setProcessChannelMode(QProcess::MergedChannels);
             sp.start(bashBin(), {QStringLiteral("-lc"), cmd});
@@ -5452,10 +5460,10 @@ vStatus->setVisible(true);
             if (!sp.waitForFinished(timeout)) {
                 sp.kill();
                 sp.waitForFinished(1000);
-                const QString out = QString::fromUtf8(sp.readAll()).left(32000);
+                const QString out = QString::fromUtf8(sp.readAll()).left(64000);
                 return errJson(T("超时（%1 ms），已终止。输出：%2").arg(timeout).arg(out));
             }
-            const QString out = QString::fromUtf8(sp.readAll()).left(32000);
+            const QString out = QString::fromUtf8(sp.readAll()).left(64000);
             return okJson(QJsonObject{{QStringLiteral("exit_code"), sp.exitCode()}, {QStringLiteral("output"), out}});
         }
         if (name == QStringLiteral("load_skill")) {
@@ -5785,7 +5793,7 @@ vStatus->setVisible(true);
             };
             const int est = estTokens(*conversation);
             const int effectiveBudget = assistContextBudget > 0 ? assistContextBudget
-                                      : (assistCtxLimit > 0 ? int(assistCtxLimit / 4 * 3) : 0);
+                                      : (assistCtxLimit > 0 ? int(assistCtxLimit * 9 / 10) : 0);
             if (effectiveBudget > 0 && est > effectiveBudget && conversation->size() > 5) {
                 const QJsonArray old = *conversation;
                 const int keepFrom = qMax(1, old.size() - 4);
