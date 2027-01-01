@@ -1114,8 +1114,10 @@ int ll_castout_stream_start(const char *host, int port, const char *source)
     ssize_t l = readlink("/proc/self/exe", self, sizeof self - 1);
     if (l <= 0) { castout_set_err("cannot resolve own executable"); return LL_ERR_INTERNAL; }
     self[l] = 0;
+    mkdir("/run/linghucast", 0755);
     unlink(CASTOUT_SCREEN_STATUS);
     castout_screen_status_write("starting\n");
+    chmod(CASTOUT_SCREEN_STATUS, 0666);   /* 子进程 setuid 后还要能写它 */
     const char *dir = strrchr(self, '/');
     (void)dir;
     posix_spawnattr_t attr;
