@@ -759,6 +759,11 @@ static void *castout_connect_worker(void *arg)
     if (!g_conn_stop) castout_set_err("RTSP negotiation failed");
     return NULL;
   }
+  /* 协商成功：sink 在 SETUP 里给了 RTP 端口就立刻开始推流（状态 → streaming；
+     当前画面源是 videotestsrc 测试图案，屏幕采集尚未接入），否则停在 ready */
+  if (g_peer_rtp_port > 0 &&
+      ll_castout_stream_start(gw[0] ? gw : ip, g_peer_rtp_port) == LL_OK)
+    return NULL;
   pthread_mutex_lock(&g_lock);
   g_state = LL_CASTOUT_READY;
   pthread_mutex_unlock(&g_lock);

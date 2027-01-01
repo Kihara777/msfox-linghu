@@ -834,5 +834,12 @@
   "点按一次 Win 键，松开后再次按住，即可显示快捷键提示。": "Tap Win once, release it, then press and hold again to show the hotkey hints.",
   "防止系统菜单弹出": "Prevent the system menu from popping up",
   "使用快捷键 HUD 时，阻止 Win 键唤出系统应用程序启动器。": "While the hotkey HUD is active, stops the Win key from opening the system application launcher.",
-  "启用快捷键 HUD 后可用。": "Available after enabling the hotkey HUD."
+  "启用快捷键 HUD 后可用。": "Available after enabling the hotkey HUD.",
+  "连接": "Connect",
+  "断开连接": "Disconnect",
+  "已断开": "Disconnected",
+  "已连上，正在协商会话…": "Connected, negotiating the session…",
+  "已连接（尚未开始投屏）": "Connected (casting not started)",
+  "正在投屏（测试图案——屏幕采集尚未接入）": "Casting (test pattern — screen capture not wired yet)",
+  "连接失败：": "Connection failed: "
 }

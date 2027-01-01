@@ -3266,6 +3266,14 @@ btModeStatus->setVisible(true);
     mirStateLbl->setWordWrap(true);
     mirScanRow->addWidget(mirScanBtn);
     mirScanRow->addWidget(mirStateLbl, 1);
+    auto *mirDisconnectBtn = new QPushButton(T("断开连接"));
+    mirDisconnectBtn->setVisible(false);
+    mirScanRow->addWidget(mirDisconnectBtn);
+    QObject::connect(mirDisconnectBtn, &QPushButton::clicked, [&] {
+        callDaemon(QStringLiteral("castout.disconnect"));
+        mirStateLbl->setText(T("已断开"));
+        mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
+    });
     ml2->addLayout(mirScanRow);
     auto *mirPeersBox = new QVBoxLayout;
     mirPeersBox->setSpacing(4);
@@ -7326,11 +7334,28 @@ vStatus->setVisible(true);
             const QJsonObject cr = co.value("result").toObject();
             const QString cst = cr.value("state").toString();
             const bool scanning = cst == QLatin1String("scanning");
+            const bool conn = cst == QLatin1String("connecting") || cst == QLatin1String("negotiating")
+                              || cst == QLatin1String("ready") || cst == QLatin1String("streaming");
             mirScanning = scanning;
             mirScanBtn->setText(scanning ? T("停止查找") : T("查找设备"));
+            mirScanBtn->setEnabled(scanning || cst == QLatin1String("stopped") || cst == QLatin1String("peers")
+                                   || cst == QLatin1String("error"));
+            mirDisconnectBtn->setVisible(conn || cst == QLatin1String("error"));
             if (scanning) {
                 mirStateLbl->setText(T("正在查找附近的 Miracast 设备…"));
                 mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)));
+            } else if (cst == QLatin1String("connecting")) {
+                mirStateLbl->setText(T("正在连接…"));
+                mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)));
+            } else if (cst == QLatin1String("negotiating")) {
+                mirStateLbl->setText(T("已连上，正在协商会话…"));
+                mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)));
+            } else if (cst == QLatin1String("ready")) {
+                mirStateLbl->setText(T("已连接（尚未开始投屏）"));
+                mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
+            } else if (cst == QLatin1String("streaming")) {
+                mirStateLbl->setText(T("正在投屏（测试图案——屏幕采集尚未接入）"));
+                mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Success)));
             } else if (cst == QLatin1String("error")) {
                 mirStateLbl->setText(T("查找出错：") + cr.value("error").toString());
                 mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
@@ -7357,11 +7382,28 @@ vStatus->setVisible(true);
                 for (const QJsonValue &v : arr) {
                     const QJsonObject p = v.toObject();
                     const QString nm = p.value("name").toString();
+                    auto *rowW = new QWidget;
+                    auto *rl = new QHBoxLayout(rowW);
+                    rl->setContentsMargins(0, 0, 0, 0);
                     auto *row = mkLabel(nm.isEmpty() ? T("（未命名设备）") : nm, "dim");
                     row->setWordWrap(true);
                     row->setText(row->text() + QStringLiteral(" · ") + p.value("mac").toString()
                                  + (p.value("wfd").toBool() ? QStringLiteral(" · Wi-Fi Display") : QString()));
-                    mirPeersBox->addWidget(row);
+                    rl->addWidget(row, 1);
+                    const QString mac = p.value("mac").toString();
+                    auto *connBtn = new QPushButton(T("连接"));
+                    QObject::connect(connBtn, &QPushButton::clicked, [&, mac] {
+                        const QJsonObject r = callDaemon(QStringLiteral("castout.connect"), {{"mac", mac}});
+                        if (!r.value("ok").toBool()) {
+                            mirStateLbl->setText(T("连接失败：") + r.value("error").toString());
+                            mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+                        } else {
+                            mirStateLbl->setText(T("正在连接…"));
+                            mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)));
+                        }
+                    });
+                    rl->addWidget(connBtn);
+                    mirPeersBox->addWidget(rowW);
                 }
             }
             if (arr.isEmpty()) {
