@@ -905,9 +905,8 @@ private:
 };
 
 // 保留 QProgressBar 的数值与无障碍语义；-1（reset）与实测 0 分开画。
-// 内存与 GTT 单槽（Qt 主页）：青 = 内存已用（分母 mem_total），紫 = GTT 占用（同一分母）。
-// GTT 不大于内存已用 → 紫色是内嵌矮条（青色上下仍露出完整已用长度）；
-// GTT 大于内存已用（统计口径不同）→ 紫色退化为等比例刻度，不覆盖青色。
+// 内存与 GTT 单槽（Qt 主页）：青 = 内存已用（分母 mem_total），紫 = GTT 占用
+// （分母 mem_used —— GTT 是已用内存里的那一块，嵌在青色已用段内，矮条让青色上下仍露出完整长度）。
 class UmaMemoryBar final : public QWidget {
 public:
     explicit UmaMemoryBar(QWidget *parent = nullptr) : QWidget(parent) {
@@ -933,16 +932,14 @@ protected:
             p.setBrush(QColor(Tok::qs(Tok::Cyan)));
             p.drawRoundedRect(QRectF(r.left(), r.top(), frac(m_memUsed) * r.width(), r.height()), rad, rad);
         }
-        if (m_gttUsed <= 0) return;
-        const double gttW = frac(m_gttUsed) * r.width();
+        if (m_gttUsed <= 0 || m_memUsed <= 0) return;
+        // GTT 占用的分母是「内存已用」：它是已用内存里面的那一块
+        const double memW = frac(m_memUsed) * r.width();
+        const double gttW = memW * qBound(0.0, m_gttUsed / m_memUsed, 1.0);
+        const double inset = 2.0;
+        const double h = std::max(2.0, r.height() - 2 * inset);
         p.setBrush(QColor(Tok::qs(Tok::Violet)));
-        if (m_gttUsed <= m_memUsed) {
-            const double inset = 2.0;
-            const double h = std::max(2.0, r.height() - 2 * inset);
-            p.drawRoundedRect(QRectF(r.left(), r.top() + inset, gttW, h), h / 2.0, h / 2.0);
-        } else {
-            p.drawRoundedRect(QRectF(r.left() + std::max(0.0, gttW - 2.0), r.top(), 2.0, r.height()), 1.0, 1.0);
-        }
+        p.drawRoundedRect(QRectF(r.left(), r.top() + inset, gttW, h), h / 2.0, h / 2.0);
     }
 private:
     double m_memUsed = -1, m_memTotal = -1, m_gttUsed = -1;
