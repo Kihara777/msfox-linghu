@@ -176,6 +176,8 @@ int ll_castout_get(struct ll_castout_status *out);
 int ll_castout_scan_start(void);
 int ll_castout_scan_stop(void);
 int ll_castout_peers_get(struct ll_castout_peer *out, int max, int *count);
+/* RTSP client 握手（M1–M7）到 host:port 的 WFD sink；测试/内部入口，不发 RTP */
+int ll_castout_rtsp_negotiate(const char *host, int port);
 
 const char *ll_cast_state_name(enum ll_cast_state s);
 int ll_cast_get(struct ll_cast_status *out);

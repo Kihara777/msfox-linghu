@@ -14,7 +14,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <net/if.h>
@@ -303,4 +307,183 @@ int ll_castout_get(struct ll_castout_status *out)
     out->scanning = true;
   pthread_mutex_unlock(&g_lock);
   return LL_OK;
+}
+
+/* ================= RTSP client（WFD source 握手，对应 cast.c 的 sink server） ================= */
+/* 只做到握手 + 应答，不推流。给后续 connect 用，也给离线测试（假 sink）用。 */
+
+static int castout_send_all(int fd, const char *s, size_t n)
+{
+  size_t done = 0;
+  while (done < n) {
+    ssize_t w = send(fd, s + done, n - done, MSG_NOSIGNAL);
+    if (w <= 0) { if (errno == EINTR) continue; return -1; }
+    done += (size_t)w;
+  }
+  return 0;
+}
+
+/* 读一整条 RTSP 报文（头 + Content-Length 的 body），超时 5s */
+static int castout_read_msg(int fd, char *buf, size_t cap)
+{
+  size_t used = 0;
+  char *end = NULL;
+  while (used + 1 < cap) {
+    struct pollfd p = { .fd = fd, .events = POLLIN };
+    int pr = poll(&p, 1, 5000);
+    if (pr <= 0) return -1;
+    ssize_t n = recv(fd, buf + used, cap - 1 - used, 0);
+    if (n <= 0) return -1;
+    used += (size_t)n;
+    buf[used] = 0;
+    end = strstr(buf, "\r\n\r\n");
+    if (!end) continue;
+    size_t hlen = (size_t)(end - buf) + 4;
+    int clen = 0;
+    char *cl = strcasestr(buf, "Content-Length:");
+    if (cl && cl < end) clen = atoi(cl + 15);
+    if (clen < 0) clen = 0;
+    if (used >= hlen + (size_t)clen) return (int)used;
+  }
+  return -1;
+}
+
+static void castout_hdr(const char *msg, const char *name, char *out, size_t outlen)
+{
+  out[0] = 0;
+  char key[64];
+  snprintf(key, sizeof key, "\r\n%s:", name);
+  const char *p = strcasestr(msg, key);
+  if (!p) return;
+  p += strlen(key);
+  while (*p == ' ') p++;
+  size_t i = 0;
+  while (p[i] && p[i] != '\r' && p[i] != '\n' && i + 1 < outlen) i++;
+  memcpy(out, p, i);
+  out[i] = 0;
+}
+
+/* 连到一个 WFD sink 做完整握手（source 侧 RTSP client）：
+   M1 OPTIONS →（sink 的 OPTIONS 请求应答）→ M3 GET_PARAMETER → 收到 M4 带 wfd_video_formats
+   → M5 SET_PARAMETER(wfd_trigger_method: SETUP) → 应答 sink 的 SETUP（带 Session/Transport）
+   → 应答 sink 的 PLAY → LL_OK。全程按「消息类型」分派，不假设 sink 的发送顺序。
+   不发送任何 RTP —— 这只是信令层。 */
+int ll_castout_rtsp_negotiate(const char *host, int port)
+{
+  if (!host || !*host || port <= 0) return LL_ERR_INVAL;
+  int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return LL_ERR_IO;
+  struct sockaddr_in sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons((uint16_t)port);
+  if (inet_pton(AF_INET, host, &sa.sin_addr) != 1) { close(fd); return LL_ERR_INVAL; }
+  struct timeval tv = { .tv_sec = 5, .tv_usec = 0 };
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  if (connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) { close(fd); return LL_ERR_IO; }
+
+  char buf[8192];
+  char msg[1024];
+  int cseq = 1;
+  int rc = LL_OK;
+  bool m1_sent = false, m3_sent = false, m5_sent = false, playing = false;
+  int cseq_m1 = 0, cseq_m3 = 0, cseq_m5 = 0;
+  bool session_set = false;
+  char session[64] = "";
+  int my_rtp_port = 5004;   /* source 自己的 RTP 发送端口（回复 SETUP 的 server_port） */
+
+  /* M1: OPTIONS（source 发起的服务发现） */
+  snprintf(msg, sizeof msg,
+           "OPTIONS * RTSP/1.0\r\nCSeq: %d\r\nRequire: org.wfa.wfd1.0\r\n\r\n", cseq);
+  if (castout_send_all(fd, msg, strlen(msg)) != 0) { close(fd); return LL_ERR_IO; }
+  cseq_m1 = cseq++;
+  m1_sent = true;
+  (void)m1_sent;
+
+  for (int iter = 0; iter < 64 && !playing; iter++) {
+    int n = castout_read_msg(fd, buf, sizeof buf);
+    if (n <= 0) { rc = LL_ERR_TIMEOUT; break; }
+
+    if (strncmp(buf, "RTSP/", 5) == 0) {
+      /* ---- 响应 ---- */
+      const char *sp = strchr(buf, ' ');
+      int code = sp ? atoi(sp + 1) : 0;
+      char cn[16];
+      castout_hdr(buf, "CSeq", cn, sizeof cn);
+      int cs = atoi(cn);
+      if (code != 200) { rc = LL_ERR_IO; break; }
+      if (cs == cseq_m1) {
+        /* M1 得到 200 → 发 M3 GET_PARAMETER 询问 sink 能力 */
+        const char *body =
+          "wfd_video_formats\r\nwfd_audio_codecs\r\nwfd_3d_video_formats\r\n"
+          "wfd_content_protection\r\nwfd_transport_protocol\r\nwfd_uibc_capability\r\n"
+          "wfd_display_edid\r\nwfd_client_rtp_ports\r\n";
+        snprintf(msg, sizeof msg,
+                 "GET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0\r\nCSeq: %d\r\n"
+                 "Content-Type: text/parameters\r\nContent-Length: %zu\r\n\r\n%s",
+                 cseq, strlen(body), body);
+        if (castout_send_all(fd, msg, strlen(msg)) != 0) { rc = LL_ERR_IO; break; }
+        cseq_m3 = cseq++;
+        m3_sent = true;
+      } else if (cs == cseq_m3 || (m3_sent && !m5_sent && strstr(buf, "wfd_video_formats"))) {
+        /* M4：sink 能力。有 wfd_video_formats → 发 M5 触发 SETUP */
+        if (!strstr(buf, "wfd_video_formats")) { rc = LL_ERR_IO; break; }
+        char body[256];
+        int bl = snprintf(body, sizeof body,
+          "wfd_presentation_URL: rtsp://%s:%d/wfd1.0/streamid=0 none\r\n"
+          "wfd_trigger_method: SETUP\r\n", host, port);
+        snprintf(msg, sizeof msg,
+          "SET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0\r\nCSeq: %d\r\n"
+          "Content-Type: text/parameters\r\nContent-Length: %d\r\n\r\n%s",
+          cseq, bl, body);
+        if (castout_send_all(fd, msg, strlen(msg)) != 0) { rc = LL_ERR_IO; break; }
+        cseq_m5 = cseq++;
+        m5_sent = true;
+      }
+      /* M5 的 200 等其它响应：继续读，等 sink 发 SETUP/PLAY */
+      continue;
+    }
+
+    /* ---- 请求：sink 发来的 ---- */
+    char req_cseq[16];
+    castout_hdr(buf, "CSeq", req_cseq, sizeof req_cseq);
+    if (strncmp(buf, "OPTIONS", 7) == 0) {
+      snprintf(msg, sizeof msg,
+        "RTSP/1.0 200 OK\r\nCSeq: %s\r\nPublic: org.wfa.wfd1.0, GET_PARAMETER, "
+        "SET_PARAMETER, SETUP, PLAY, PAUSE, TEARDOWN\r\n\r\n", req_cseq);
+      if (castout_send_all(fd, msg, strlen(msg)) != 0) { rc = LL_ERR_IO; break; }
+    } else if (strncmp(buf, "GET_PARAMETER", 13) == 0) {
+      snprintf(msg, sizeof msg, "RTSP/1.0 200 OK\r\nCSeq: %s\r\n\r\n", req_cseq);
+      if (castout_send_all(fd, msg, strlen(msg)) != 0) { rc = LL_ERR_IO; break; }
+    } else if (strncmp(buf, "SETUP", 5) == 0) {
+      char tr[256] = "", cp[64] = "";
+      castout_hdr(buf, "Transport", tr, sizeof tr);
+      char *ccp = strcasestr(tr, "client_port=");
+      if (ccp) snprintf(cp, sizeof cp, "%.24s", ccp + 12);
+      snprintf(session, sizeof session, "1%07ld", (long)getpid());
+      session_set = true;
+      snprintf(msg, sizeof msg,
+        "RTSP/1.0 200 OK\r\nCSeq: %s\r\nSession: %s\r\n"
+        "Transport: RTP/AVP/UDP;unicast;client_port=%s;server_port=%d\r\n\r\n",
+        req_cseq, session, cp[0] ? cp : "5004", my_rtp_port);
+      if (castout_send_all(fd, msg, strlen(msg)) != 0) { rc = LL_ERR_IO; break; }
+    } else if (strncmp(buf, "PLAY", 4) == 0) {
+      if (session_set)
+        snprintf(msg, sizeof msg, "RTSP/1.0 200 OK\r\nCSeq: %s\r\nSession: %s\r\n\r\n",
+                 req_cseq, session);
+      else
+        snprintf(msg, sizeof msg, "RTSP/1.0 200 OK\r\nCSeq: %s\r\n\r\n", req_cseq);
+      if (castout_send_all(fd, msg, strlen(msg)) != 0) { rc = LL_ERR_IO; break; }
+      playing = true;
+    } else if (strncmp(buf, "TEARDOWN", 8) == 0) {
+      snprintf(msg, sizeof msg, "RTSP/1.0 200 OK\r\nCSeq: %s\r\n\r\n", req_cseq);
+      castout_send_all(fd, msg, strlen(msg));
+      rc = LL_ERR_IO;
+      break;
+    }
+  }
+  close(fd);
+  if (playing) return LL_OK;
+  return rc;
 }
