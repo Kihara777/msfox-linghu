@@ -3838,7 +3838,121 @@ vStatus->setVisible(true);
     hBrandRow->addStretch(1);
     auto *homeConn = mkLabel(T("正在连接…"), "dim");
     hBrandRow->addWidget(homeConn, 0, Qt::AlignRight | Qt::AlignVCenter);
+    auto *homeSettingsBtn = new QToolButton;
+    homeSettingsBtn->setText(T("设置"));
+    homeSettingsBtn->setAutoRaise(true);
+    homeSettingsBtn->setCursor(Qt::PointingHandCursor);
+    homeSettingsBtn->setAccessibleName(T("设置"));
+    homeSettingsBtn->setStyleSheet(QStringLiteral("QToolButton { color: %1; background: transparent; border: none; } QToolButton:hover { color: %2; }").arg(Tok::qs(Tok::TextSecondary), Tok::qs(Tok::Cyan)));
+    hBrandRow->addWidget(homeSettingsBtn, 0, Qt::AlignRight | Qt::AlignVCenter);
     homeLay->addLayout(hBrandRow);
+    QObject::connect(homeSettingsBtn, &QToolButton::clicked, [&] {
+        QDialog dlg(&win);
+        dlg.setWindowTitle(T("设置"));
+        dlg.setMinimumWidth(420);
+        auto *dl = new QVBoxLayout(&dlg);
+        dl->setSpacing(10);
+        dl->setContentsMargins(20, 18, 20, 18);
+        dl->addWidget(mkLabel(T("远程连接（linghud TCP）"), "sub"));
+        auto *connHint = mkLabel(T("JSON-lines，无鉴权——只给受信网络开放。默认 LAN IPv4+IPv6，端口 1053。"), "dim");
+        connHint->setWordWrap(true);
+        dl->addWidget(connHint);
+        auto *tcpOn = new QCheckBox(T("启用 TCP 监听"));
+        dl->addWidget(tcpOn);
+        auto *portRow = new QHBoxLayout;
+        portRow->addWidget(mkLabel(T("端口"), "dim"));
+        auto *portSpin = new QSpinBox;
+        portSpin->setRange(1024, 65535);
+        portRow->addWidget(portSpin);
+        portRow->addStretch(1);
+        dl->addLayout(portRow);
+        auto *scopeRow = new QHBoxLayout;
+        scopeRow->addWidget(mkLabel(T("监听范围"), "dim"));
+        auto *scopeCombo = new QComboBox;
+        scopeCombo->addItem(T("仅本机（127.0.0.1）"), QStringLiteral("loopback"));
+        scopeCombo->addItem(T("仅 USB4（169.254.20.3）"), QStringLiteral("usb4"));
+        scopeCombo->addItem(T("LAN · IPv4+IPv6"), QStringLiteral("lan"));
+        scopeRow->addWidget(scopeCombo, 1);
+        dl->addLayout(scopeRow);
+        auto *connState = mkLabel(QString(), "dim");
+        dl->addWidget(connState);
+        dl->addWidget(mkLabel(T("启动"), "sub"));
+        auto *autoOn = new QCheckBox(T("登录时自动启动玲狐（托盘）"));
+        dl->addWidget(autoOn);
+        dl->addWidget(mkLabel(T("通知"), "sub"));
+        auto *notifyConn = new QCheckBox(T("DSH 插件连接时通知"));
+        auto *notifyAct = new QCheckBox(T("DSH 插件操作时通知"));
+        dl->addWidget(notifyConn);
+        dl->addWidget(notifyAct);
+        auto *status = mkLabel(QString(), "dim");
+        status->setWordWrap(true);
+        dl->addWidget(status);
+        auto *btnRow = new QHBoxLayout;
+        auto *cancelBtn = new QPushButton(T("关闭"));
+        auto *saveBtn = new QPushButton(T("保存"));
+        btnRow->addStretch(1);
+        btnRow->addWidget(cancelBtn);
+        btnRow->addWidget(saveBtn);
+        dl->addLayout(btnRow);
+
+        auto autostartPath = [&] { return QDir::homePath() + QStringLiteral("/.config/autostart/linglong-qt.desktop"); };
+        auto autostartEnabled = [&] {
+            QFile f(autostartPath());
+            if (!f.exists()) return true;   // 没有用户覆盖时，系统级 /etc/xdg/autostart/linglong-qt.desktop 生效
+            if (!f.open(QIODevice::ReadOnly)) return false;
+            return !QString::fromUtf8(f.readAll()).contains(QStringLiteral("Hidden=true"));
+        };
+        auto loadSettings = [&] {
+            const QJsonObject r = callDaemon(QStringLiteral("settings.get"));
+            if (!r.value("ok").toBool()) {
+                status->setText(T("读取设置失败：") + r.value("error").toString());
+                return;
+            }
+            const QJsonObject res = r.value("result").toObject();
+            const QJsonObject tcp = res.value("tcp").toObject();
+            const QJsonObject nt = res.value("notify").toObject();
+            tcpOn->setChecked(tcp.value("enabled").toBool());
+            portSpin->setValue(tcp.value("port").toInt(1053));
+            const int si = scopeCombo->findData(tcp.value("scope").toString(QStringLiteral("lan")));
+            if (si >= 0) scopeCombo->setCurrentIndex(si);
+            connState->setText(tcp.value("listening").toBool()
+                ? T("正在监听：") + tcp.value("bound").toString() : T("未监听"));
+            notifyConn->setChecked(nt.value("connect").toBool());
+            notifyAct->setChecked(nt.value("action").toBool());
+            autoOn->setChecked(autostartEnabled());
+            status->setText(QString());
+        };
+        QObject::connect(saveBtn, &QPushButton::clicked, [&] {
+            QJsonObject p;
+            p.insert(QStringLiteral("tcp_enabled"), tcpOn->isChecked());
+            p.insert(QStringLiteral("tcp_port"), portSpin->value());
+            p.insert(QStringLiteral("tcp_scope"), scopeCombo->currentData().toString());
+            p.insert(QStringLiteral("notify_connect"), notifyConn->isChecked());
+            p.insert(QStringLiteral("notify_action"), notifyAct->isChecked());
+            const QJsonObject r = callDaemon(QStringLiteral("settings.set"), p);
+            if (!r.value("ok").toBool()) {
+                status->setText(T("保存失败：") + r.value("error").toString());
+                return;
+            }
+            QFile af(autostartPath());
+            if (autoOn->isChecked()) {
+                if (af.exists()) af.remove();  // 回到系统级自启
+            } else {
+                QDir().mkpath(QDir::homePath() + QStringLiteral("/.config/autostart"));
+                if (!af.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                    status->setText(T("自启设置写入失败"));
+                    return;
+                }
+                af.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=玲狐\nExec=/run/current-system/sw/bin/linghu-qt --tray\nHidden=true\n").toUtf8());
+                af.close();
+            }
+            status->setText(T("已保存"));
+            loadSettings();
+        });
+        QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+        loadSettings();
+        dlg.exec();
+    });
 
     auto *hTop = new QGridLayout;
     auto *hCard = new QFrame;
@@ -7261,6 +7375,7 @@ btModeStatus->setVisible(true);
     castV4lTimer->start(100);
 
     qint64 lastEvSeq = -1;
+    QSystemTrayIcon *trayPtr = nullptr;
     auto *hkTimer = new QTimer(&win);
     QObject::connect(hkTimer, &QTimer::timeout, [&] {
         QJsonObject r = callDaemon("events.get");
@@ -7279,7 +7394,10 @@ btModeStatus->setVisible(true);
             const QString kind = e.value("kind").toString();
             const QString key = e.value("key").toString();
             const QString action = e.value("action").toString();
-            if (kind == "cast_fullscreen_enter") {
+            if (kind == "notify") {
+                if (trayPtr && trayPtr->isVisible())
+                    trayPtr->showMessage(key, e.value("msg").toString(), QSystemTrayIcon::Information, 5000);
+            } else if (kind == "cast_fullscreen_enter") {
                 fsWin->showFullScreen();
                 fsWin->raise();
                 fsWin->activateWindow();
@@ -7529,6 +7647,7 @@ btModeStatus->setVisible(true);
         QTimer::singleShot(400, &win, [&] { scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum()); });
 
     QSystemTrayIcon tray;
+    trayPtr = &tray;
     tray.setIcon(QIcon(shareFile(QStringLiteral("linghu-mark-app.svg"))));
     tray.setToolTip(T("玲狐"));
     QMenu trayMenu;
