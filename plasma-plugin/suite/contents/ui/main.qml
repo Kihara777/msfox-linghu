@@ -41,6 +41,26 @@ PlasmoidItem {
     }
     function reading(v, unit, digits = 1) { return valid(v) ? v.toFixed(digits) + unit : "—"; }
 
+    function freqText(v) {
+        if (!valid(v)) return "—";
+        return v >= 1000 ? (v / 1000).toFixed(2) + " GHz" : v.toFixed(0) + " MHz";
+    }
+    function elecPair(label, volt, amp) {
+        if (!valid(volt) && !valid(amp)) return "";
+        return label + " " + reading(volt, " V", 2) + " · " + reading(amp, " A", 2);
+    }
+    function elecText() {
+        const s = sensors || {};
+        const parts = [];
+        const g = elecPair("GPU", s.gpu_voltage_v, s.gpu_current_a);
+        if (g) parts.push(g);
+        const c = elecPair("CPU", s.cpu_voltage_v, s.cpu_current_a);
+        if (c) parts.push(c);
+        const b = elecPair("电池", s.battery_voltage_v, s.battery_current_a);
+        if (b) parts.push(b);
+        return parts.join("　　");
+    }
+
     P5Support.DataSource {
         id: exec
         engine: "executable"
@@ -146,6 +166,7 @@ PlasmoidItem {
         required property string title
         required property var load
         required property var temperature
+        required property var frequency
         Layout.fillWidth: true
         implicitHeight: content.implicitHeight + 2 * Kirigami.Units.largeSpacing
         radius: Kirigami.Units.smallSpacing * 2
@@ -158,7 +179,11 @@ PlasmoidItem {
                 PC.Label { text: tile.title; font.bold: true; Layout.fillWidth: true }
                 PC.Label { text: root.reading(tile.temperature, " ℃") }
             }
-            Kirigami.Heading { level: 2; text: root.reading(tile.load, "%") }
+            RowLayout {
+                Layout.fillWidth: true
+                Kirigami.Heading { level: 2; text: root.reading(tile.load, "%") }
+                PC.Label { text: root.freqText(tile.frequency); Layout.alignment: Qt.AlignBaseline }
+            }
             PC.ProgressBar {
                 Layout.fillWidth: true
                 Accessible.name: tile.title + " 利用率"
@@ -204,29 +229,35 @@ PlasmoidItem {
             Kirigami.Heading { level: 2; text: "主机性能" }
             RowLayout {
                 Layout.fillWidth: true
-                LoadTile { title: "CPU"; load: root.sensors.cpu_usage_pct; temperature: root.sensors.cpu_temp_c }
-                LoadTile { title: "GPU"; load: root.sensors.gpu_usage_pct; temperature: root.sensors.gpu_temp_c }
+                LoadTile { title: "CPU"; load: root.sensors.cpu_usage_pct; temperature: root.sensors.cpu_temp_c; frequency: root.sensors.cpu_freq_mhz }
+                LoadTile { title: "GPU"; load: root.sensors.gpu_usage_pct; temperature: root.sensors.gpu_temp_c; frequency: root.sensors.gpu_freq_mhz }
             }
             RowLayout {
-                PC.Label { text: "功耗  " + root.reading(root.sensors.cpu_power_w, " W"); Layout.fillWidth: true }
-                PC.Label { text: "风扇  " + root.reading(root.sensors.fan_rpm, " RPM", 0) }
+                PC.Label { text: "功耗 · CPU 封装  " + root.reading(root.sensors.cpu_power_w, " W"); Layout.fillWidth: true }
+                PC.Label { text: "GPU  " + root.reading(root.sensors.gpu_power_w, " W") }
+            }
+            RowLayout {
+                PC.Label { text: "风扇  " + root.reading(root.sensors.fan_rpm, " RPM", 0); Layout.fillWidth: true }
+            }
+            PC.Label {
+                Layout.fillWidth: true
+                visible: root.elecText() !== ""
+                text: "电压 / 电流  " + root.elecText()
+                wrapMode: Text.Wrap
             }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
-                PC.Label { Layout.fillWidth: true; text: "内存  " + root.pairText(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
+                PC.Label {
+                    Layout.fillWidth: true
+                    text: "内存  " + root.pairText(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes)
+                          + (root.valid(root.sensors.gtt_used_bytes) && root.valid(root.sensors.gtt_total_bytes)
+                             ? " · GTT  " + root.pairText(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) : "")
+                }
                 Rectangle {
                     Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
                     Rectangle { height: parent.height; radius: 4; color: "#65DFFF"; width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) }
-                }
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 2
-                PC.Label { Layout.fillWidth: true; text: "共享显存 GTT  " + root.pairText(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
-                Rectangle {
-                    Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
-                    Rectangle { height: parent.height; radius: 4; color: "#B998FF"; width: parent.width * root.ratio(root.sensors.gtt_used_bytes, root.sensors.gtt_total_bytes) }
+                    Rectangle { height: parent.height; radius: 4; color: "#B998FF"; width: parent.width * root.ratio(root.sensors.gtt_used_bytes, root.sensors.mem_total_bytes) }
                 }
             }
             Kirigami.Heading { level: 3; text: "性能模式" }
