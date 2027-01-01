@@ -907,14 +907,15 @@ private:
 // 保留 QProgressBar 的数值与无障碍语义；-1（reset）与实测 0 分开画。
 // 内存与 GTT 单槽（Qt 主页）：青 = 内存已用（分母 mem_total），紫 = GTT 占用
 // （分母 mem_used —— GTT 是已用内存里的那一块，嵌在青色已用段内，矮条让青色上下仍露出完整长度）。
+// 绿 = zram 压缩后的物理占用，从已用段右端向左（仅在 zram 启用且有用量时画）。
 class UmaMemoryBar final : public QWidget {
 public:
     explicit UmaMemoryBar(QWidget *parent = nullptr) : QWidget(parent) {
         setFixedHeight(12);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
-    void setData(double memUsed, double memTotal, double gttUsed) {
-        m_memUsed = memUsed; m_memTotal = memTotal; m_gttUsed = gttUsed;
+    void setData(double memUsed, double memTotal, double gttUsed, double zramMem) {
+        m_memUsed = memUsed; m_memTotal = memTotal; m_gttUsed = gttUsed; m_zramMem = zramMem;
         update();
     }
 protected:
@@ -932,17 +933,26 @@ protected:
             p.setBrush(QColor(Tok::qs(Tok::Cyan)));
             p.drawRoundedRect(QRectF(r.left(), r.top(), frac(m_memUsed) * r.width(), r.height()), rad, rad);
         }
-        if (m_gttUsed <= 0 || m_memUsed <= 0) return;
-        // GTT 占用的分母是「内存已用」：它是已用内存里面的那一块
+        if (m_memUsed <= 0) return;
         const double memW = frac(m_memUsed) * r.width();
-        const double gttW = memW * qBound(0.0, m_gttUsed / m_memUsed, 1.0);
-        const double inset = 2.0;
-        const double h = std::max(2.0, r.height() - 2 * inset);
-        p.setBrush(QColor(Tok::qs(Tok::Violet)));
-        p.drawRoundedRect(QRectF(r.left(), r.top() + inset, gttW, h), h / 2.0, h / 2.0);
+        if (m_gttUsed > 0) {
+            // GTT 占用的分母是「内存已用」：它是已用内存里面的那一块
+            const double gttW = memW * qBound(0.0, m_gttUsed / m_memUsed, 1.0);
+            const double inset = 2.0;
+            const double h = std::max(2.0, r.height() - 2 * inset);
+            p.setBrush(QColor(Tok::qs(Tok::Violet)));
+            p.drawRoundedRect(QRectF(r.left(), r.top() + inset, gttW, h), h / 2.0, h / 2.0);
+        }
+        if (m_zramMem > 0) {
+            // zram 压缩后的物理占用：从「内存已用」右端向左填（分母也是 mem_used）。
+            // 前提：GTT 不会被 zram 压缩，所以两者在上机数据里不重叠；重叠时绿段盖在紫段上。
+            const double zW = memW * qBound(0.0, m_zramMem / m_memUsed, 1.0);
+            p.setBrush(QColor(QStringLiteral("#65E2AD")));
+            p.drawRoundedRect(QRectF(r.left() + memW - zW, r.top(), zW, r.height()), rad, rad);
+        }
     }
 private:
-    double m_memUsed = -1, m_memTotal = -1, m_gttUsed = -1;
+    double m_memUsed = -1, m_memTotal = -1, m_gttUsed = -1, m_zramMem = -1;
 };
 
 class LoadRing final : public QProgressBar {
@@ -6771,7 +6781,8 @@ vStatus->setVisible(true);
                 // 内存与 GTT 一条槽：底 = 总内存，青 = 已用，紫 = GTT 占用（同一分母 mem_total）
                 const double memU = s.value("mem_used_bytes").toDouble(-1), memT = s.value("mem_total_bytes").toDouble(-1);
                 const double gttU = s.value("gtt_used_bytes").toDouble(-1), gttT = s.value("gtt_total_bytes").toDouble(-1);
-                homeMemBar->setData(memU, memT, gttU);
+                const bool zramOn = s.value("zram_enabled").toBool();
+                homeMemBar->setData(memU, memT, gttU, zramOn ? s.value("zram_mem_bytes").toDouble(-1) : -1);
                 if (memU < 0 || memT <= 0) {
                     homeMemText->setText(T("暂无读数"));
                 } else {

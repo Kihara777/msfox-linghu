@@ -78,6 +78,11 @@ PlasmoidItem {
         return false;
     }
     function zramOn() { return sensors && sensors.zram_enabled === true && !zramOff(); }
+    function zramInMem() {
+        const s = sensors || {};
+        return zramOn() && valid(s.zram_mem_bytes) && s.zram_mem_bytes > 0
+            && valid(s.mem_used_bytes) && s.mem_used_bytes > 0;
+    }
     function zramUnknown() {
         return sensors && sensors.cpu_temp_c !== undefined && typeof sensors.zram_enabled !== "boolean";
     }
@@ -290,6 +295,14 @@ PlasmoidItem {
                     color: "#B998FF"
                     width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes)
                            * root.ratio(root.sensors.gtt_used_bytes, root.sensors.mem_used_bytes)
+                }
+                Rectangle {
+                    // zram 压缩后的物理占用：从「内存已用」右端向左填（分母也是 mem_used）
+                    visible: root.zramInMem()
+                    x: Math.max(0, parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes) - width)
+                    width: parent.width * root.ratio(root.sensors.mem_used_bytes, root.sensors.mem_total_bytes)
+                           * root.ratio(root.sensors.zram_mem_bytes, root.sensors.mem_used_bytes)
+                    height: parent.height; radius: 5; color: "#65E2AD"
                 }
             }
         }
