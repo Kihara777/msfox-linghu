@@ -815,5 +815,18 @@
   "正在开启…": "Enabling…",
   "○ 已关闭": "○ Off",
   "启动时未检测到物理显示器，玲狐已自动开启虚拟显示器。": "No physical display was detected at startup, so Linghu enabled the virtual display automatically.",
-  "暂时无法关闭虚拟显示器：当前没有其他可用的显示输出，KDE 不允许关闭最后一个显示输出，因此虚拟显示器仍在运行。请先接入并启用物理显示器。": "Cannot turn off the virtual display: there is no other active display output and KDE does not allow disabling the last one, so the virtual display is still running. Connect and enable a physical display first."
+  "暂时无法关闭虚拟显示器：当前没有其他可用的显示输出，KDE 不允许关闭最后一个显示输出，因此虚拟显示器仍在运行。请先接入并启用物理显示器。": "Cannot turn off the virtual display: there is no other active display output and KDE does not allow disabling the last one, so the virtual display is still running. Connect and enable a physical display first.",
+  "Miracast 输出 · 设备查找": "Miracast output · Device discovery",
+  "将玲珑的桌面无线投送到支持 Miracast 的电视或显示器。当前版本可以查找附近的 Miracast 设备；连接与画面投送尚未实现。": "Wirelessly cast the Linglong desktop to a Miracast-capable TV or monitor. This version can discover nearby Miracast devices; connection and display casting are not implemented yet.",
+  "查找设备": "Find devices",
+  "已停止查找": "Search stopped",
+  "Wi-Fi 正被 LinghuCast 输入占用，请先在「输入」页停止服务。": "Wi-Fi is in use by LinghuCast input. Stop the input service first.",
+  "查找失败：": "Discovery failed: ",
+  "正在查找附近的 Miracast 设备…": "Searching for nearby Miracast devices…",
+  "停止查找": "Stop search",
+  "查找出错：": "Discovery error: ",
+  "未在查找": "Not searching",
+  "（未命名设备）": "(Unnamed device)",
+  "正在查找…": "Searching…",
+  "附近没有发现支持 Miracast 的设备。": "No Miracast-capable devices were found nearby."
 }

@@ -3249,20 +3249,57 @@ btModeStatus->setVisible(true);
     }
     castStack->addWidget(sunPage);
 
-    // Miracast 页（后端还没做：诚实写「开发中」）
+    // Miracast 页（后端：P2P 发现可用；连接与画面投送尚未实现）
+    bool mirScanning = false;
+    QStringList mirPeerKeys;
     auto *mirPage = new QWidget;
     auto *ml2 = new QVBoxLayout(mirPage);
     ml2->setContentsMargins(0, 0, 0, 0);
     ml2->setSpacing(8);
-    ml2->addWidget(mkLabel(T("Miracast 输出 · 开发中"), "sub"));
-    auto *mirDesc = mkLabel(T("将玲珑的桌面无线投送到支持 Miracast 的电视或显示器。当前版本暂不提供设备搜索和连接功能。"), "dim");
+    ml2->addWidget(mkLabel(T("Miracast 输出 · 设备查找"), "sub"));
+    auto *mirDesc = mkLabel(T("将玲珑的桌面无线投送到支持 Miracast 的电视或显示器。当前版本可以查找附近的 Miracast 设备；连接与画面投送尚未实现。"), "dim");
     mirDesc->setWordWrap(true);
     ml2->addWidget(mirDesc);
+    auto *mirScanRow = new QHBoxLayout;
+    auto *mirScanBtn = new QPushButton(T("查找设备"));
+    auto *mirStateLbl = mkLabel("", "dim");
+    mirStateLbl->setWordWrap(true);
+    mirScanRow->addWidget(mirScanBtn);
+    mirScanRow->addWidget(mirStateLbl, 1);
+    ml2->addLayout(mirScanRow);
+    auto *mirPeersBox = new QVBoxLayout;
+    mirPeersBox->setSpacing(4);
+    ml2->addLayout(mirPeersBox);
+    auto *mirEmpty = mkLabel("", "dim");
+    mirEmpty->setWordWrap(true);
+    mirEmpty->setVisible(false);
+    ml2->addWidget(mirEmpty);
     ml2->addWidget(mkLabel(T("HDCP 内容保护：尚未验证"), "dim"));
     auto *hdcpNote = mkLabel(T("Miracast 协议具备 HDCP 内容保护机制。玲狐的相关支持仍在评估中，尚未通过真机验证，不保证受保护内容可正常投送。"), "dim");
     hdcpNote->setWordWrap(true);
     ml2->addWidget(hdcpNote);
     castStack->addWidget(mirPage);
+    QObject::connect(mirScanBtn, &QPushButton::clicked, [&] {
+        if (mirScanning) {
+            callDaemon(QStringLiteral("castout.scan.stop"));
+            mirStateLbl->setText(T("已停止查找"));
+            mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
+            return;
+        }
+        const QJsonObject sr2 = callDaemon(QStringLiteral("castout.scan.start"));
+        if (!sr2.value("ok").toBool()) {
+            const QString e = sr2.value("error").toString();
+            mirStateLbl->setText(e.contains(QStringLiteral("busy"))
+                ? T("Wi-Fi 正被 LinghuCast 输入占用，请先在「输入」页停止服务。")
+                : T("查找失败：") + e);
+            mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+        } else {
+            mirStateLbl->setText(T("正在查找附近的 Miracast 设备…"));
+            mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)));
+            mirScanBtn->setText(T("停止查找"));
+            mirScanning = true;
+        }
+    });
     QObject::connect(segGroup, &QButtonGroup::idToggled, [castStack](int id, bool on) {
         if (on) castStack->setCurrentIndex(id);
     });
@@ -7254,6 +7291,56 @@ vStatus->setVisible(true);
             vdBlocked->setVisible(blocked);
             if (blocked) vdBlocked->setText(T("暂时无法关闭虚拟显示器：当前没有其他可用的显示输出，KDE 不允许关闭最后一个显示输出，因此虚拟显示器仍在运行。请先接入并启用物理显示器。"));
         }
+        const QJsonObject co = d.value("castout.get").toObject();
+        if (co.value("ok").toBool()) {
+            const QJsonObject cr = co.value("result").toObject();
+            const QString cst = cr.value("state").toString();
+            const bool scanning = cst == QLatin1String("scanning");
+            mirScanning = scanning;
+            mirScanBtn->setText(scanning ? T("停止查找") : T("查找设备"));
+            if (scanning) {
+                mirStateLbl->setText(T("正在查找附近的 Miracast 设备…"));
+                mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Cyan)));
+            } else if (cst == QLatin1String("error")) {
+                mirStateLbl->setText(T("查找出错：") + cr.value("error").toString());
+                mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::Error)));
+            } else {
+                mirStateLbl->setText(T("未在查找"));
+                mirStateLbl->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextSecondary)));
+            }
+        }
+        const QJsonObject po = d.value("castout.peers").toObject();
+        if (po.value("ok").toBool()) {
+            const QJsonArray arr = po.value("result").toArray();
+            QStringList keys;
+            for (const QJsonValue &v : arr) {
+                const QJsonObject p = v.toObject();
+                keys << p.value("mac").toString() + QLatin1Char('|') + p.value("name").toString()
+                        + QLatin1Char('|') + (p.value("wfd").toBool() ? QStringLiteral("1") : QStringLiteral("0"));
+            }
+            if (keys != mirPeerKeys) {
+                mirPeerKeys = keys;
+                while (QLayoutItem *it = mirPeersBox->takeAt(0)) {
+                    if (QWidget *w = it->widget()) w->deleteLater();
+                    delete it;
+                }
+                for (const QJsonValue &v : arr) {
+                    const QJsonObject p = v.toObject();
+                    const QString nm = p.value("name").toString();
+                    auto *row = mkLabel(nm.isEmpty() ? T("（未命名设备）") : nm, "dim");
+                    row->setWordWrap(true);
+                    row->setText(row->text() + QStringLiteral(" · ") + p.value("mac").toString()
+                                 + (p.value("wfd").toBool() ? QStringLiteral(" · Wi-Fi Display") : QString()));
+                    mirPeersBox->addWidget(row);
+                }
+            }
+            if (arr.isEmpty()) {
+                mirEmpty->setText(mirScanning ? T("正在查找…") : T("附近没有发现支持 Miracast 的设备。"));
+                mirEmpty->setVisible(true);
+            } else {
+                mirEmpty->setVisible(false);
+            }
+        }
         const QJsonObject sr = d.value("sunshine.get").toObject();
         if (sr.value("ok").toBool()) {
             const QJsonObject srr = sr.value("result").toObject();
@@ -7328,7 +7415,8 @@ btModeStatus->setVisible(true);
         QThreadPool::globalInstance()->start(QRunnable::create([&]() {
             QJsonObject d;
             const char *ms[] = {"state.get", "profiles.get", "calibrate.status", "gpu.get",
-                                "hotspot.get", "vdisplay.get", "sunshine.get", "btkeyboard.get", "touchpad.get"};
+                                "hotspot.get", "vdisplay.get", "sunshine.get", "btkeyboard.get", "touchpad.get",
+                                "castout.get", "castout.peers"};
             for (const char *m : ms) d.insert(QString::fromLatin1(m), callDaemon(QString::fromLatin1(m)));
             QMetaObject::invokeMethod(&win, [&, d]() {
                 refreshBusy.store(false);

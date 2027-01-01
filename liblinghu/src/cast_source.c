@@ -170,7 +170,18 @@ static void castout_kill_wpa(void)
 {
   if (g_wpa_pid > 0) {
     kill(g_wpa_pid, SIGTERM);
-    waitpid(g_wpa_pid, NULL, 0);
+    bool gone = false;
+    for (int i = 0; i < 20; i++) {
+      int st = 0;
+      pid_t r = waitpid(g_wpa_pid, &st, WNOHANG);
+      if (r == g_wpa_pid || r < 0) { gone = true; break; }
+      usleep(100000);
+    }
+    if (!gone) {
+      kill(g_wpa_pid, SIGKILL);
+      int st = 0;
+      waitpid(g_wpa_pid, &st, 0);
+    }
     g_wpa_pid = -1;
   }
 }
@@ -303,8 +314,7 @@ int ll_castout_get(struct ll_castout_status *out)
   out->state = g_state;
   out->peers = g_npeers;
   snprintf(out->error, sizeof out->error, "%s", g_error);
-  if (g_state == LL_CASTOUT_SCANNING && g_scan_started_ms && castout_now_ms() - g_scan_started_ms > 60000)
-    out->scanning = true;
+  out->scanning = (g_state == LL_CASTOUT_SCANNING);
   pthread_mutex_unlock(&g_lock);
   return LL_OK;
 }
