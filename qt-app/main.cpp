@@ -5894,6 +5894,7 @@ vStatus->setVisible(true);
                         if (!rs->started) { rs->started = true; pendingRow->setText(QString()); }
                         pendingRow->appendText(cc);
                     }
+                    if (!rc.isEmpty() || !cc.isEmpty()) scrollToLatest();   /* 流式输出期间滚动显示 */
                 }
             });
             QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
