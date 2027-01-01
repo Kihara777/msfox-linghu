@@ -1624,19 +1624,11 @@ public:
         m_result->setText(T("结果  ") + shown);
         m_failed = (status == T("失败") || status == T("已拒绝"));
         m_toggle->setVisible(true);
-        if (m_failed) {
-            // v4：失败/拒绝不折叠，要让人看得见
-            m_args->setVisible(true);
-            m_result->setVisible(true);
-            m_toggle->setText(T("收起 ▾"));
-            m_toggle->setAccessibleName(T("收起工具详情"));
-        } else {
-            // 完成后自动折叠为一行摘要（工具名 + 状态），仍可点开看参数/结果。
-            m_args->setVisible(false);
-            m_result->setVisible(false);
-            m_toggle->setText(T("展开 ▸"));
-            m_toggle->setAccessibleName(T("展开工具详情"));
-        }
+        // 完成后也不折叠：直接显示参数与结果（手动收起/展开仍可）
+        m_args->setVisible(true);
+        m_result->setVisible(true);
+        m_toggle->setText(T("收起 ▾"));
+        m_toggle->setAccessibleName(T("收起工具详情"));
     }
     bool failed() const { return m_failed; }
 private:
@@ -1666,17 +1658,17 @@ public:
         nm->setFont(nf);
         nm->setStyleSheet(QStringLiteral("color: %1; border: none; background: transparent;").arg(Tok::qs(Tok::TextPrimary)));
         h->addWidget(nm, 1);
-        m_toggle = new QPushButton(T("展开 ▸"));
+        m_toggle = new QPushButton(T("收起 ▾"));
         m_toggle->setFlat(true);
         m_toggle->setStyleSheet(QStringLiteral("border: none; background: transparent; color: %1;").arg(Tok::qs(Tok::TextMuted)));
-        m_toggle->setAccessibleName(T("展开工具过程"));
+        m_toggle->setAccessibleName(T("收起工具过程"));
         h->addWidget(m_toggle);
         v->addLayout(h);
         m_body = new QWidget;
         m_bodyLay = new QVBoxLayout(m_body);
         m_bodyLay->setContentsMargins(0, 0, 0, 0);
         m_bodyLay->setSpacing(6);
-        m_body->setVisible(false);
+        m_body->setVisible(true);   /* 默认展开：执行/完成时都能看到详情 */
         v->addWidget(m_body);
         QObject::connect(m_toggle, &QPushButton::clicked, [this]() {
             const bool show = !m_body->isVisible();
@@ -3731,6 +3723,18 @@ vStatus->setVisible(true);
     assistMode->addItems({T("自由对话"), T("翻译助手"), T("文本续写"), T("文件解读"), T("会议纪要"), T("周报助手"), T("PC 助手")});
     assistToolRow->addWidget(assistMode);
     asl->addLayout(assistToolRow);
+    auto *assistAutoApprove = new QCheckBox(T("自动批准工具调用"));
+    assistAutoApprove->setToolTip(T("勾选后，玲狐小姐调用工具（shell_exec、文件写入等）时直接执行，不再弹出确认框。"));
+    assistAutoApprove->setAccessibleDescription(T("勾选后工具调用不再弹出确认框，直接执行"));
+    {
+        QSettings st(QStringLiteral("linghu"), QStringLiteral("linghu-qt"));
+        assistAutoApprove->setChecked(st.value(QStringLiteral("assist_auto_approve"), false).toBool());
+    }
+    QObject::connect(assistAutoApprove, &QCheckBox::toggled, [](bool on) {
+        QSettings st(QStringLiteral("linghu"), QStringLiteral("linghu-qt"));
+        st.setValue(QStringLiteral("assist_auto_approve"), on);
+    });
+    asl->addWidget(assistAutoApprove, 0, Qt::AlignLeft);
     auto *assistDesc = new QPushButton(T("本地运行 ⓘ"));
     assistDesc->setFlat(true);
     assistDesc->setAutoDefault(false);
@@ -5375,6 +5379,7 @@ vStatus->setVisible(true);
         auto approve = [&](const QString &what) -> bool {
             if (toolApprovalMode == 1) return true;
             if (toolApprovalMode == 2) return false;
+            if (assistAutoApprove->isChecked()) return true;
             const auto ans = QMessageBox::question(&win, T("工具调用审批"),
                 T("玲狐小姐想执行：\n\n%1\n\n允许这一次吗？").arg(what.left(1500)),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
@@ -6598,7 +6603,7 @@ vStatus->setVisible(true);
         auto *list = new QListWidget;
         list->setSelectionMode(QAbstractItemView::NoSelection);
         mv->addWidget(list, 1);
-        auto *hint = new QLabel(T("点击标题切换会话；归档不是删除。"));
+        auto *hint = new QLabel(T("点击标题切换会话；归档不是删除（按住 Shift 点「归档」或归档页的「删除」可删会话）。"));
         hint->setStyleSheet(QStringLiteral("color: %1;").arg(Tok::qs(Tok::TextMuted)));
         mv->addWidget(hint);
         bool showArchived = false;
@@ -6698,7 +6703,17 @@ vStatus->setVisible(true);
                         if (!sf.open(QIODevice::WriteOnly) || sf.write(QJsonDocument(out).toJson(QJsonDocument::Indented)) < 0 || !sf.commit())
                             QMessageBox::warning(dlg, T("会话管理"), T("导出失败：%1").arg(sf.errorString()));
                     });
-                    QObject::connect(ab, &QPushButton::clicked, [&, id]() {
+                    QObject::connect(ab, &QPushButton::clicked, [&, id, title]() {
+                        // 按住 Shift 点「归档」= 删除这个会话（先弹确认框）
+                        if (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier) {
+                            if (QMessageBox::question(dlg, T("删除会话"),
+                                    T("删除会话「%1」？此操作不可撤销。").arg(title),
+                                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+                            if (id == assistSessionId) newSession();
+                            QFile::remove(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
+                            reload();
+                            return;
+                        }
                         // 先保存并切到新会话（newSession 内 saveSession 会重写当前会话文件），
                         // 再给要归档的那份原子打上 archived —— 旧顺序 newSession 会把 archived 顶掉
                         if (id == assistSessionId) newSession();
@@ -6757,6 +6772,16 @@ vStatus->setVisible(true);
                         f.close();
                         so.insert(QStringLiteral("archived"), false);
                         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) { f.write(QJsonDocument(so).toJson(QJsonDocument::Compact)); f.close(); }
+                        reload();
+                    });
+                    auto *delBtn = new QPushButton(T("删除"));
+                    delBtn->setAutoDefault(false);
+                    hl->addWidget(delBtn);
+                    QObject::connect(delBtn, &QPushButton::clicked, [&, id, title]() {
+                        if (QMessageBox::question(dlg, T("删除会话"),
+                                T("删除会话「%1」？此操作不可撤销。").arg(title),
+                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+                        QFile::remove(assistantSessionsDir() + QLatin1Char('/') + id + QStringLiteral(".json"));
                         reload();
                     });
                 }

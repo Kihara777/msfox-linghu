@@ -842,5 +842,12 @@
   "已连接（尚未开始投屏）": "Connected (casting not started)",
   "正在投屏（测试图案——屏幕采集尚未接入）": "Casting (test pattern — screen capture not wired yet)",
   "连接失败：": "Connection failed: ",
-  "正在投屏": "Casting"
+  "正在投屏": "Casting",
+  "自动批准工具调用": "Auto-approve tool calls",
+  "勾选后，玲狐小姐调用工具（shell_exec、文件写入等）时直接执行，不再弹出确认框。": "When checked, tool calls from Linghu-sama (shell_exec, file writes, etc.) run directly without a confirmation dialog.",
+  "勾选后工具调用不再弹出确认框，直接执行": "When checked, tool calls run directly without a confirmation dialog",
+  "删除会话": "Delete session",
+  "删除会话「%1」？此操作不可撤销。": "Delete session \"%1\"? This cannot be undone.",
+  "删除": "Delete",
+  "点击标题切换会话；归档不是删除（按住 Shift 点「归档」或归档页的「删除」可删会话）。": "Click a title to switch sessions; archiving is not deleting (hold Shift and click Archive, or use Delete on the archived page, to delete a session)."
 }
