@@ -2026,6 +2026,13 @@ static bool vdisplay_wayland_ready(void)
 
 static void vdisplay_tick(void)
 {
+  /* 虚拟屏已被别的途径关掉（KDE 自己禁用、会话重启等）→「无屏启动自动开」的理由作废 */
+  if (g_vd_auto_reason) {
+    bool a = false;
+    ll_vdisplay_get_state(&a);
+    if (!a) g_vd_auto_reason = false;
+  }
+
   /* (1) 启动时无屏自动开：每次启动判定一次，等图形会话起来后；不改用户期望开关 */
   if (!g_vd_headless_checked && vdisplay_wayland_ready()) {
     static long long first_ready_ms;
