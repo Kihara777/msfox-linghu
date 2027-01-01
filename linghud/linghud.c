@@ -99,6 +99,85 @@ static char g_hotkey_msg[128] = "";
 /* 上次成功开启的热点参数（Fn+F2 复用） */
 static char g_hs_if[32] = "wlan0", g_hs_ssid[64] = "", g_hs_psk[64] = "";
 
+/* ---- 运行期设置（state 文件；Qt 设置界面读写）----
+   tcp_*: linghud 的 TCP JSON-lines 监听（scope: lan | loopback | usb4）
+   notify_*: DSH 插件连接 / 操作时的桌面通知开关（经 events 队列推给 linghu-qt） */
+static bool g_tcp_enabled = true;
+static unsigned g_tcp_port = 1053;
+static char g_tcp_scope[16] = "lan";
+static bool g_notify_connect = true;
+static bool g_notify_action = true;
+static bool g_tcp_rebind = false;
+static int g_tcp_srv = -1;
+static char g_tcp_bound[96] = "";
+static long long g_last_act_notify_ms = 0;
+
+static bool tcp_scope_valid(const char *v)
+{
+  return v && (strcmp(v, "lan") == 0 || strcmp(v, "loopback") == 0 || strcmp(v, "usb4") == 0);
+}
+
+static int tcp_bind_one(int family, const char *host, unsigned port, bool dualstack)
+{
+  struct addrinfo hints = { .ai_family = family, .ai_socktype = SOCK_STREAM, .ai_flags = AI_PASSIVE };
+  struct addrinfo *res = NULL;
+  char ps[16];
+  snprintf(ps, sizeof ps, "%u", port);
+  if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) return -1;
+  int fd = socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, 0);
+  if (fd >= 0) {
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (family == AF_INET6) {
+      int no = dualstack ? 0 : 1;
+      setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &no, sizeof no);
+    }
+    if (bind(fd, res->ai_addr, res->ai_addrlen) != 0 || listen(fd, 8) != 0) {
+      close(fd);
+      fd = -1;
+    }
+  }
+  freeaddrinfo(res);
+  return fd;
+}
+
+static void tcp_listener_close(void)
+{
+  if (g_tcp_srv >= 0) { close(g_tcp_srv); g_tcp_srv = -1; }
+  g_tcp_bound[0] = 0;
+}
+
+/* 按当前设置（重）开 TCP 监听；失败时保持关闭并在日志里说明原因。 */
+static void tcp_listener_apply(void)
+{
+  tcp_listener_close();
+  if (!g_tcp_enabled) {
+    fprintf(stderr, "linghud: TCP listener off\n");
+    return;
+  }
+  int fd = -1;
+  if (strcmp(g_tcp_scope, "loopback") == 0) {
+    fd = tcp_bind_one(AF_INET, "127.0.0.1", g_tcp_port, false);
+    if (fd >= 0) snprintf(g_tcp_bound, sizeof g_tcp_bound, "127.0.0.1:%u", g_tcp_port);
+  } else if (strcmp(g_tcp_scope, "usb4") == 0) {
+    fd = tcp_bind_one(AF_INET, "169.254.20.3", g_tcp_port, false);
+    if (fd >= 0) snprintf(g_tcp_bound, sizeof g_tcp_bound, "169.254.20.3:%u", g_tcp_port);
+  } else {
+    fd = tcp_bind_one(AF_INET6, "::", g_tcp_port, true);          /* LAN v4/v6（双栈） */
+    if (fd >= 0) snprintf(g_tcp_bound, sizeof g_tcp_bound, "[::]:%u", g_tcp_port);
+    else {
+      fd = tcp_bind_one(AF_INET, "0.0.0.0", g_tcp_port, false);  /* 没 IPv6 时退回 v4 */
+      if (fd >= 0) snprintf(g_tcp_bound, sizeof g_tcp_bound, "0.0.0.0:%u", g_tcp_port);
+    }
+  }
+  if (fd < 0) {
+    fprintf(stderr, "linghud: TCP listener failed on port %u (%s): %s\n", g_tcp_port, g_tcp_scope, strerror(errno));
+    return;
+  }
+  g_tcp_srv = fd;
+  fprintf(stderr, "linghud: TCP listener on %s (%s)\n", g_tcp_bound, g_tcp_scope);
+}
+
 static const char *state_path(void)
 {
   const char *p = getenv("LINGHUD_STATE");
@@ -413,6 +492,11 @@ static void load_state(void)
     else if (strcmp(key, "hs_psk") == 0) snprintf(g_hs_psk, sizeof g_hs_psk, "%.63s", val);
     else if (strcmp(key, "pcap_ac") == 0) sscanf(val, "%u,%u,%d", &g_pcap_min[0], &g_pcap_max[0], &g_pcap_probed[0]);
     else if (strcmp(key, "pcap_dc") == 0) sscanf(val, "%u,%u,%d", &g_pcap_min[1], &g_pcap_max[1], &g_pcap_probed[1]);
+    else if (strcmp(key, "tcp_enabled") == 0) g_tcp_enabled = atoi(val) != 0;
+    else if (strcmp(key, "tcp_port") == 0) { unsigned pp = (unsigned)atoi(val); if (pp >= 1024 && pp <= 65535) g_tcp_port = pp; }
+    else if (strcmp(key, "tcp_scope") == 0) { if (tcp_scope_valid(val)) snprintf(g_tcp_scope, sizeof g_tcp_scope, "%s", val); }
+    else if (strcmp(key, "notify_connect") == 0) g_notify_connect = atoi(val) != 0;
+    else if (strcmp(key, "notify_action") == 0) g_notify_action = atoi(val) != 0;
     else if (strncmp(key, "gpu_", 4) == 0) {
       struct gpu_conf *gc = gpu_conf_by_name(key + 4);
       if (gc) sscanf(val, "%d,%u,%d,%d", &gc->pl, &gc->gtt_pages, &gc->auto_apply, &gc->verified);
@@ -438,6 +522,8 @@ static void save_state(void)
   fprintf(f, "pcap_ac=%u,%u,%d\npcap_dc=%u,%u,%d\n",
     g_pcap_min[0], g_pcap_max[0], g_pcap_probed[0],
     g_pcap_min[1], g_pcap_max[1], g_pcap_probed[1]);
+  fprintf(f, "tcp_enabled=%d\ntcp_port=%u\ntcp_scope=%s\nnotify_connect=%d\nnotify_action=%d\n",
+    g_tcp_enabled ? 1 : 0, g_tcp_port, g_tcp_scope, g_notify_connect ? 1 : 0, g_notify_action ? 1 : 0);
   fprintf(f, "gpu_perf=%d,%u,%d,%d\ngpu_battery=%d,%u,%d,%d\ngpu_quiet=%d,%u,%d,%d\n",
     g_gpu_perf.pl, g_gpu_perf.gtt_pages, g_gpu_perf.auto_apply, g_gpu_perf.verified,
     g_gpu_batt.pl, g_gpu_batt.gtt_pages, g_gpu_batt.auto_apply, g_gpu_batt.verified,
@@ -1383,6 +1469,7 @@ static void sensors_json(char *buf, size_t buflen)
 /* 每个客户端的订阅状态 */
 struct client {
   int fd;
+  bool tcp;      /* 经 TCP 接入（远程 / DSH 插件） */
   int sub_ms;
   long long next_ms;
   char inbuf[LINE_MAX_LEN]; /* 每连接读缓冲：保留半行、一次 read 可含多行 */
@@ -2032,6 +2119,24 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     return;
   }
 
+  /* DSH 插件（TCP）的「操作」通知：只对改变状态的方法发，2s 节流 */
+  if (cl && cl->tcp && g_notify_action) {
+    static const char *const actSuf[] = { ".set", ".apply", ".start", ".stop", ".cancel",
+      ".discard", ".reset", ".probe", ".simulate", NULL };
+    bool act = strcmp(method, "gpu.verify") == 0;
+    for (int i = 0; !act && actSuf[i]; i++) {
+      size_t ml = strlen(method), sl = strlen(actSuf[i]);
+      if (ml > sl && strcmp(method + ml - sl, actSuf[i]) == 0) act = true;
+    }
+    if (act) {
+      long long nowm = now_ms();
+      if (nowm - g_last_act_notify_ms > 2000) {
+        g_last_act_notify_ms = nowm;
+        push_ev("notify", "DSH 插件操作", "", true, method);
+      }
+    }
+  }
+
   if (strcmp(method, "cast.get") == 0) {
     struct ll_cast_status st;
     if (ll_cast_get(&st) != LL_OK) {
@@ -2177,6 +2282,40 @@ static void handle(char *line, char *out, size_t outlen, struct client *cl)
     char buf[2048];
     sensors_json(buf, sizeof buf);
     reply(out, outlen, id, true, buf);
+    return;
+  }
+
+  if (strcmp(method, "settings.get") == 0) {
+    char b[512];
+    snprintf(b, sizeof b,
+      "{\"tcp\":{\"enabled\":%s,\"port\":%u,\"scope\":\"%s\",\"listening\":%s,\"bound\":\"%s\"},"
+      "\"notify\":{\"connect\":%s,\"action\":%s}}",
+      g_tcp_enabled ? "true" : "false", g_tcp_port, g_tcp_scope,
+      g_tcp_srv >= 0 ? "true" : "false", g_tcp_bound,
+      g_notify_connect ? "true" : "false", g_notify_action ? "true" : "false");
+    reply(out, outlen, id, true, b);
+    return;
+  }
+
+  if (strcmp(method, "settings.set") == 0) {
+    bool b = false;
+    long l = 0;
+    char scope[16] = "";
+    bool tcp_changed = false;
+    if (get_bool(line, "tcp_enabled", &b) && b != g_tcp_enabled) { g_tcp_enabled = b; tcp_changed = true; }
+    if (get_long(line, "tcp_port", &l)) {
+      if (l < 1024 || l > 65535) { reply(out, outlen, id, false, "\"invalid tcp_port\""); return; }
+      if ((unsigned)l != g_tcp_port) { g_tcp_port = (unsigned)l; tcp_changed = true; }
+    }
+    if (get_str(line, "tcp_scope", scope, sizeof scope)) {
+      if (!tcp_scope_valid(scope)) { reply(out, outlen, id, false, "\"invalid tcp_scope (lan|loopback|usb4)\""); return; }
+      if (strcmp(scope, g_tcp_scope) != 0) { snprintf(g_tcp_scope, sizeof g_tcp_scope, "%s", scope); tcp_changed = true; }
+    }
+    if (get_bool(line, "notify_connect", &b)) g_notify_connect = b;
+    if (get_bool(line, "notify_action", &b)) g_notify_action = b;
+    save_state();
+    if (tcp_changed) g_tcp_rebind = true;
+    reply(out, outlen, id, true, "{\"ok\":true}");
     return;
   }
 
@@ -3089,42 +3228,33 @@ int main(void)
   chmod(sockpath, 0660);
   if (listen(srv, 8) != 0) { perror("listen"); return 1; }
 
-  /* 可选 TCP 监听（LINGHUD_TCP=host:port，例如 0.0.0.0:7777）。默认关闭；
-     协议无鉴权，只应在受信接口（USB4/thunderbolt0）上开放。 */
-  int tcp_srv = -1;
-  const char *tcpspec = getenv("LINGHUD_TCP");
-  if (tcpspec && *tcpspec) {
-    char host[64] = "127.0.0.1";
-    const char *colon = strrchr(tcpspec, ':');
-    unsigned port = 0;
-    if (colon) {
-      size_t hl = (size_t)(colon - tcpspec);
-      if (hl < sizeof host) { memcpy(host, tcpspec, hl); host[hl] = 0; }
-      port = (unsigned)atoi(colon + 1);
-    }
-    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM };
-    struct addrinfo *res = NULL;
-    char portstr[16];
-    snprintf(portstr, sizeof portstr, "%u", port);
-    if (colon && port > 0 && getaddrinfo(*host ? host : NULL, portstr, &hints, &res) == 0 && res) {
-      tcp_srv = socket(res->ai_family, res->ai_socktype | SOCK_CLOEXEC, 0);
-      if (tcp_srv >= 0) {
-        int one = 1;
-        setsockopt(tcp_srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        if (bind(tcp_srv, res->ai_addr, res->ai_addrlen) != 0 || listen(tcp_srv, 8) != 0) {
-          perror("tcp bind/listen");
-          close(tcp_srv);
-          tcp_srv = -1;
+  /* TCP 监听：以 state 文件里的 tcp_* 设置为准；旧的 LINGHUD_TCP=host:port
+     只在状态文件还没写过 tcp_* 时作为初始默认（开发用）。 */
+  {
+    const char *spec = getenv("LINGHUD_TCP");
+    if (spec && *spec) {
+      const char *colon = strrchr(spec, ':');
+      unsigned port = colon ? (unsigned)atoi(colon + 1) : 0;
+      if (port >= 1024 && port <= 65535) {
+        g_tcp_enabled = true;
+        g_tcp_port = port;
+        if (colon) {
+          size_t hl = (size_t)(colon - spec);
+          char host[64] = "";
+          if (hl < sizeof host) { memcpy(host, spec, hl); host[hl] = 0; }
+          if (strcmp(host, "127.0.0.1") == 0) snprintf(g_tcp_scope, sizeof g_tcp_scope, "loopback");
+          else if (strcmp(host, "169.254.20.3") == 0) snprintf(g_tcp_scope, sizeof g_tcp_scope, "usb4");
+          else snprintf(g_tcp_scope, sizeof g_tcp_scope, "lan");
         }
       }
-      freeaddrinfo(res);
     }
   }
+  load_state();
+  tcp_listener_apply();
 
   struct client clients[MAX_CLIENTS];
-  for (int i = 0; i < MAX_CLIENTS; i++) { clients[i].fd = -1; clients[i].sub_ms = 0; clients[i].next_ms = 0; clients[i].inlen = 0; }
+  for (int i = 0; i < MAX_CLIENTS; i++) { clients[i].fd = -1; clients[i].tcp = false; clients[i].sub_ms = 0; clients[i].next_ms = 0; clients[i].inlen = 0; }
 
-  load_state();
   calib_state_load();
   {
     pthread_t snap_thread;
@@ -3136,14 +3266,12 @@ int main(void)
     fprintf(stderr, "linghud: events unavailable: %s\n", ll_strerror(g_events_fd));
   fprintf(stderr, "linghud %s (liblinghu %s) listening on %s\n",
           LL_VERSION_STRING, ll_version(), sockpath);
-  if (tcp_srv >= 0)
-    fprintf(stderr, "linghud: TCP listener on %s\n", tcpspec);
-
   while (!g_stop) {
+    if (g_tcp_rebind) { g_tcp_rebind = false; tcp_listener_apply(); }
     struct pollfd pfds[MAX_CLIENTS + 3];
     int nfds = 0;
     pfds[nfds++] = (struct pollfd){ .fd = srv, .events = POLLIN };
-    if (tcp_srv >= 0) pfds[nfds++] = (struct pollfd){ .fd = tcp_srv, .events = POLLIN };
+    if (g_tcp_srv >= 0) pfds[nfds++] = (struct pollfd){ .fd = g_tcp_srv, .events = POLLIN };
     if (g_events_fd >= 0) pfds[nfds++] = (struct pollfd){ .fd = g_events_fd, .events = POLLIN };
     for (int i = 0; i < MAX_CLIENTS; i++)
       if (clients[i].fd >= 0) pfds[nfds++] = (struct pollfd){ .fd = clients[i].fd, .events = POLLIN };
@@ -3164,15 +3292,18 @@ int main(void)
       if (!(pfds[k].revents & POLLIN)) continue;
       int fd = pfds[k].fd;
       if (fd == g_events_fd) continue;
-      if (fd == srv || fd == tcp_srv) {
+      if (fd == srv || fd == g_tcp_srv) {
         int c = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
         if (c < 0) continue;
         int slot = -1;
         for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd < 0) { slot = i; break; }
         if (slot < 0) { close(c); continue; }
         clients[slot].fd = c;
+        clients[slot].tcp = (fd == g_tcp_srv);
         clients[slot].sub_ms = 0;
         clients[slot].inlen = 0;
+        if (clients[slot].tcp && g_notify_connect)
+          push_ev("notify", "DSH 插件已连接", "", true, "远程客户端连接到 linghud（TCP）");
         continue;
       }
       struct client *cl = NULL;

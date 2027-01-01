@@ -67,7 +67,7 @@ in
     tcp = lib.mkOption {
       type = lib.types.str;
       default = "";
-      description = "linghud 的 TCP 监听（host:port，例如 \"0.0.0.0:7777\"）；默认关闭。协议是无鉴权的 JSON-lines，只应在受信接口（USB4 的 thunderbolt0 等 trustedInterfaces）上开放。";
+      description = "linghud 的 TCP 监听（host:port，例如 \"0.0.0.0:1053\"）；默认关闭。协议是无鉴权的 JSON-lines，只应在受信接口（USB4 的 thunderbolt0 等 trustedInterfaces）上开放。";
     };
     testTcp = lib.mkOption {
       type = lib.types.str;

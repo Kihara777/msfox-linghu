@@ -154,7 +154,7 @@ function describeTarget(t) {
   return JSON.stringify(t);
 }
 
-const USB4_PORT = 7777;                        // linghud TCP 默认端口（NixOS services.linghu.tcp）
+const USB4_PORT = 1053;                        // linghud TCP 默认端口（NixOS services.linghu.tcp）
 const USB4_PEER_FROM_HOST = '169.254.20.3';   // 主机侧看到的玲珑（设备侧 udev 固定这个地址）
 const USB4_PEER_FROM_DEVICE = '169.254.20.2'; // 玲珑侧看到的主机
 
@@ -415,9 +415,9 @@ export function apply(ctx) {
       'never switch or create a connection on your own. action="set" writes ~/.config/linghu/connection.json; ' +
       'action="test" probes the target and, on success, unlocks the other linghu tools; ' +
       'other linghu tools refuse to run until such a test has succeeded. ' +
-      'The normal remote transport is transport "tcp" (enable services.linghu.tcp on the host, e.g. host 169.254.20.3 port 7777 over USB4). ' +
+      'The normal remote transport is transport "tcp" (enable services.linghu.tcp on the host, e.g. host 169.254.20.3 port 1053 over USB4). ' +
       'transport "ssh" is a development/debug shortcut ONLY and must be used only when the user explicitly asks for ssh. ' +
-      'transport "usb4" talks to the USB4 host-to-host peer (thunderbolt0, default 169.254.20.3 / .2 when this is the Linglong) over linghud TCP (default port 7777). ' +
+      'transport "usb4" talks to the USB4 host-to-host peer (thunderbolt0, default 169.254.20.3 / .2 when this is the Linglong) over linghud TCP (default port 1053). ' +
       'action="clear" removes the config.',
     parameters: {
       action: { type: 'string', required: true, enum: ['status', 'set', 'clear', 'test'], description: 'status: probe and report (no lock); set: write connection config; test: confirm the connection and unlock other tools; clear: delete connection config.' },

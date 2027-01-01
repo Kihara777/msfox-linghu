@@ -25,7 +25,7 @@
 - 本机：linghud 的 unix socket（`/run/linghud.sock`，或 `LINGHUD_SOCKET`）。
 - 远程 TCP（正式）：`LINGHUD_ADDR=host:port`（对端 `LINGHUD_TCP=host:port`，NixOS：`services.linghu.tcp`）。
 - 远程 ssh（仅开发调试，需用户显式要求）：`linghu_connect action="set" transport="ssh" host=… user=… [identityFile=…]` —— 插件起 `ssh -N -L <本地 socket>:/run/linghud.sock`。
-- USB4 host-to-host：`linghu_connect action="set" transport="usb4" [host=…] [port=7777]` —— 默认对端 169.254.20.3（本机是玲珑时 169.254.20.2），走 linghud TCP。
+- USB4 host-to-host：`linghu_connect action="set" transport="usb4" [host=…] [port=1053]` —— 默认对端 169.254.20.3（本机是玲珑时 169.254.20.2），走 linghud TCP。
 - 连接由用户发起：`linghu_connect action="test"` 成功（`confirmed: true`）后其他 linghu 工具才会放行；在此之前返回 `connection not confirmed`。
 
 ## 测试

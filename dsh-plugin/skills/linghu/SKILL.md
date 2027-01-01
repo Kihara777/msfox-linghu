@@ -18,10 +18,10 @@ description: 使用玲狐（Linghu）插件控制口袋玲珑（Linglong Host）
    流程：`linghu_connect action="set"`（需要时）→ `linghu_connect action="test"` 测试建立连接 → 成功（`confirmed: true`）后其他玲珑管理工具才放行。
    在此之前它们返回 `connection not confirmed`——不要用别的办法绕过（不要自己 ssh、不要绕过插件直连）。
    本机不是玲珑（`local.isLinglong=false`）或本机没有 linghud：
-   - **正式方式：端口（TCP）** —— `linghu_connect action="set" transport="tcp" host=<设备IP> port=7777`
-     （对端 linghud 开 TCP：NixOS `services.linghu.tcp = "0.0.0.0:7777"`，或环境 `LINGHUD_TCP=…`；只应在受信接口上开放）。
+   - **正式方式：端口（TCP）** —— `linghu_connect action="set" transport="tcp" host=<设备IP> port=1053`
+     （对端 linghud 开 TCP：NixOS `services.linghu.tcp = "0.0.0.0:1053"`，或环境 `LINGHUD_TCP=…`；只应在受信接口上开放）。
      `linghu_connect action="status"` 会报 `usb4`（thunderbolt 接口 / carrier / IPv4）与 `usb4Peer`。
-   - **USB4 host-to-host（thunderbolt0）** —— `linghu_connect action="set" transport="usb4" [host=<ip>] [port=7777]`
+   - **USB4 host-to-host（thunderbolt0）** —— `linghu_connect action="set" transport="usb4" [host=<ip>] [port=1053]`
      （对端地址默认 169.254.20.3；本机是玲珑时 169.254.20.2；走 linghud TCP）。
    - **ssh 隧道：仅开发/调试用的快捷方式，必须用户明确要求（如「用 ssh」）才可用** ——
      `linghu_connect action="set" transport="ssh" host=<设备IP> user=<user> identityFile=<key>`
