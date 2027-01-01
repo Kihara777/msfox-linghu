@@ -69,6 +69,43 @@ PlasmoidItem {
         const s = sensors || {};
         return valid(s.mem_used_bytes) && s.mem_used_bytes > 0 && valid(s.gtt_used_bytes) && s.gtt_used_bytes > 0;
     }
+    function capText(v) {
+        if (!valid(v)) return "—";
+        if (v === 0) return "0.0 GiB";
+        if (v < 1048576) return "<1 MiB";
+        if (v < 1073741824) return Math.round(v / 1048576) + " MiB";
+        return (v / 1073741824).toFixed(1) + " GiB";
+    }
+    function zramOff() {
+        const s = sensors || {};
+        if (s.zram_enabled === false) return true;
+        if (s.zram_enabled === true && s.zram_total_bytes === 0 && !(s.zram_orig_bytes > 0)) return true;
+        return false;
+    }
+    function zramOn() { return sensors && sensors.zram_enabled === true && !zramOff(); }
+    function zramUnknown() {
+        return sensors && sensors.cpu_temp_c !== undefined && typeof sensors.zram_enabled !== "boolean";
+    }
+    function zramHasBar() {
+        const s = sensors || {};
+        return zramOn() && valid(s.zram_total_bytes) && s.zram_total_bytes > 0 && valid(s.zram_orig_bytes);
+    }
+    function zramPairText() {
+        const s = sensors || {};
+        if (valid(s.zram_total_bytes) && s.zram_total_bytes > 0 && valid(s.zram_orig_bytes))
+            return capText(s.zram_orig_bytes) + " / " + capText(s.zram_total_bytes);
+        return valid(s.zram_orig_bytes) ? capText(s.zram_orig_bytes) : "—";
+    }
+    function zramRatioText() {
+        const s = sensors || {};
+        return (valid(s.zram_orig_bytes) && valid(s.zram_compr_bytes) && s.zram_compr_bytes > 0)
+            ? (s.zram_orig_bytes / s.zram_compr_bytes).toFixed(1) + "×" : "—";
+    }
+    function zramDetailText() {
+        const s = sensors || {};
+        return "实际占用 " + capText(s.zram_mem_bytes) + "　压缩比 " + zramRatioText();
+    }
+
 
     P5Support.DataSource {
         id: exec
@@ -307,6 +344,40 @@ PlasmoidItem {
                                * root.ratio(root.sensors.gtt_used_bytes, root.sensors.mem_used_bytes)
                     }
                 }
+            }
+            ColumnLayout {
+                visible: root.zramOn()
+                Layout.fillWidth: true
+                spacing: 2
+                PC.Label {
+                    Layout.fillWidth: true
+                    text: "zram · 原始  " + root.zramPairText()
+                }
+                Rectangle {
+                    visible: root.zramHasBar()
+                    Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: "#2A3350"
+                    Rectangle {
+                        height: parent.height; radius: 4; color: "#65E2AD"
+                        width: parent.width * root.ratio(root.sensors.zram_orig_bytes, root.sensors.zram_total_bytes)
+                    }
+                }
+                PC.Label {
+                    Layout.fillWidth: true
+                    opacity: 0.85
+                    text: root.zramDetailText()
+                }
+            }
+            PC.Label {
+                visible: root.zramOff()
+                Layout.fillWidth: true
+                opacity: 0.75
+                text: "未启用 zram"
+            }
+            PC.Label {
+                visible: root.zramUnknown()
+                Layout.fillWidth: true
+                opacity: 0.75
+                text: "zram 状态未知"
             }
             Kirigami.Heading { level: 3; text: "性能模式" }
             Choices {
