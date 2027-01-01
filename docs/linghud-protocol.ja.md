@@ -18,8 +18,8 @@
 |---|---|---|
 | `deps.get` | — | `{"deps":[{"id","kind","required","satisfied","features","detail"}...]}` |
 | `sensors.get` | — | `sensors` オブジェクト |
-| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}, vdisplay:{sync_hotplug,auto_headless}}`（scope：`lan`\|`loopback`\|`usb4`） |
-| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`?, `vdisplay_sync_hotplug`?, `vdisplay_auto_headless`? | `{"ok":true}`（TCP の変更は即時にリスンを張り直す。state ファイルに保存） |
+| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}, vdisplay:{sync_hotplug,auto_headless}, hud:{enabled,suppress_menu}}`（scope：`lan`\|`loopback`\|`usb4`） |
+| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`?, `vdisplay_sync_hotplug`?, `vdisplay_auto_headless`?, `hud_enabled`?, `hud_suppress_menu`? | `{"ok":true}`（TCP の変更は即時にリスンを張り直す。state ファイルに保存） |
 | `state.get` | — | `{mode, style, sensors, fan{manual,percent,rpm}, tdp{available,stapm_mw,fast_mw,slow_mw}, policy{last_apply_rc,last_apply_age_ms}}` |
 | `fan.set` | `enable`(bool), `percent`(0-100, `enable` 時は必須) | `{"ok":true}` |
 | `led.set` | `index`(1\|2), `on`(bool) | `{"ok":true}` |

@@ -18,8 +18,8 @@
 |---|---|---|
 | `deps.get` | — | `{"deps":[{"id","kind","required","satisfied","features","detail"}...]}` |
 | `sensors.get` | — | `sensors` 对象 |
-| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}, vdisplay:{sync_hotplug,auto_headless}}`（scope：`lan`\|`loopback`\|`usb4`） |
-| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`?, `vdisplay_sync_hotplug`?, `vdisplay_auto_headless`? | `{"ok":true}`（改 TCP 会立即重绑监听；存 state 文件） |
+| `settings.get` | — | `{tcp:{enabled,port,scope,listening,bound}, notify:{connect,action}, vdisplay:{sync_hotplug,auto_headless}, hud:{enabled,suppress_menu}}`（scope：`lan`\|`loopback`\|`usb4`） |
+| `settings.set` | `tcp_enabled`?, `tcp_port`(1024-65535)?, `tcp_scope`?, `notify_connect`?, `notify_action`?, `vdisplay_sync_hotplug`?, `vdisplay_auto_headless`?, `hud_enabled`?, `hud_suppress_menu`? | `{"ok":true}`（改 TCP 会立即重绑监听；存 state 文件） |
 | `state.get` | — | `{mode, style, sensors, fan{manual,percent,rpm}, tdp{available,stapm_mw,fast_mw,slow_mw}, policy{last_apply_rc,last_apply_age_ms}}` |
 | `fan.set` | `enable`(bool), `percent`(0-100, enable 时必需) | `{"ok":true}` |
 | `led.set` | `index`(1|2), `on`(bool) | `{"ok":true}` |
