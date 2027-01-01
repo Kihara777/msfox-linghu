@@ -171,6 +171,8 @@ struct ll_castout_status {
   int peers;
   bool scanning;
   char error[128];
+  char ip[64];     /* 连接后对端（sink/GO）的 IP */
+  int rtp_port;    /* SETUP 里 sink 通告的 client_port（0 = 未协商） */
 };
 const char *ll_castout_state_name(enum ll_castout_state s);
 int ll_castout_get(struct ll_castout_status *out);
@@ -182,6 +184,11 @@ int ll_castout_rtsp_negotiate(const char *host, int port);
 /* 连接：P2P_CONNECT（异步）→ DHCP → RTSP；需在 SCANNING/PEERS 状态调用 */
 int ll_castout_connect(const char *mac);
 int ll_castout_disconnect(void);
+/* RTP 推流：videotestsrc → x264enc → rtph264pay → udpsink host:port；返回后异步发流 */
+int ll_castout_stream_start(const char *host, int port);
+int ll_castout_stream_stop(void);
+/* 最近一次 RTSP SETUP 里 sink 通告的 client_port（0 = 未协商） */
+int ll_castout_last_rtp_port(void);
 
 const char *ll_cast_state_name(enum ll_cast_state s);
 int ll_cast_get(struct ll_cast_status *out);

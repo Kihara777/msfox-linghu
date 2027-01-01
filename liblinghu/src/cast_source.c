@@ -29,6 +29,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <gst/gst.h>
+
 #include "linghu.h"
 #include "linghu_internal.h"
 
@@ -45,6 +47,8 @@ static char g_error[128] = "";
 static struct ll_castout_peer g_peers[CASTOUT_PEER_MAX];
 static int g_npeers = 0;
 static long long g_scan_started_ms = 0;
+static int g_peer_rtp_port;   /* SETUP 里 sink 通告的 client_port（RTP 目的端口） */
+static char g_conn_ip[64];    /* 连接后对端（sink/GO）的 IP */
 
 static long long castout_now_ms(void)
 {
@@ -317,6 +321,8 @@ int ll_castout_get(struct ll_castout_status *out)
   out->state = g_state;
   out->peers = g_npeers;
   snprintf(out->error, sizeof out->error, "%s", g_error);
+  snprintf(out->ip, sizeof out->ip, "%s", g_conn_ip);
+  out->rtp_port = g_peer_rtp_port;
   out->scanning = (g_state == LL_CASTOUT_SCANNING);
   pthread_mutex_unlock(&g_lock);
   return LL_OK;
@@ -401,7 +407,7 @@ int ll_castout_rtsp_negotiate(const char *host, int port)
   int cseq = 1;
   int rc = LL_OK;
   bool m1_sent = false, m3_sent = false, m5_sent = false, playing = false;
-  int cseq_m1 = 0, cseq_m3 = 0, cseq_m5 = 0;
+  int cseq_m1 = 0, cseq_m3 = 0;
   bool session_set = false;
   char session[64] = "";
   int my_rtp_port = 5004;   /* source 自己的 RTP 发送端口（回复 SETUP 的 server_port） */
@@ -451,7 +457,7 @@ int ll_castout_rtsp_negotiate(const char *host, int port)
           "Content-Type: text/parameters\r\nContent-Length: %d\r\n\r\n%s",
           cseq, bl, body);
         if (castout_send_all(fd, msg, strlen(msg)) != 0) { rc = LL_ERR_IO; break; }
-        cseq_m5 = cseq++;
+        cseq++;
         m5_sent = true;
       }
       /* M5 的 200 等其它响应：继续读，等 sink 发 SETUP/PLAY */
@@ -473,7 +479,10 @@ int ll_castout_rtsp_negotiate(const char *host, int port)
       char tr[256] = "", cp[64] = "";
       castout_hdr(buf, "Transport", tr, sizeof tr);
       char *ccp = strcasestr(tr, "client_port=");
-      if (ccp) snprintf(cp, sizeof cp, "%.24s", ccp + 12);
+      if (ccp) {
+        snprintf(cp, sizeof cp, "%.24s", ccp + 12);
+        g_peer_rtp_port = atoi(cp);
+      }
       snprintf(session, sizeof session, "1%07ld", (long)getpid());
       session_set = true;
       snprintf(msg, sizeof msg,
@@ -511,7 +520,6 @@ static bool g_conn_started;
 static volatile int g_conn_stop;
 static char g_conn_mac[32];
 static char g_conn_iface[IFNAMSIZ];
-static char g_conn_ip[64];
 
 static long castout_log_size(void)
 {
@@ -798,4 +806,99 @@ int ll_castout_disconnect(void)
   g_conn_iface[0] = 0;
   g_conn_ip[0] = 0;
   return LL_OK;
+}
+
+
+/* ================= RTP 推流（GStreamer；当前源是 videotestsrc，ScreenCast 采集未接） ================= */
+
+static GstElement *g_stream_pipe;
+static GMainLoop *g_stream_loop;
+static GThread *g_stream_thread;
+
+static gboolean castout_gst_bus(GstBus *bus, GstMessage *msg, gpointer data)
+{
+  (void)bus;
+  (void)data;
+  if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR) {
+    GError *err = NULL;
+    gchar *dbg = NULL;
+    gst_message_parse_error(msg, &err, &dbg);
+    fprintf(stderr, "[castout] gst error: %s (%s)\n", err ? err->message : "?", dbg ? dbg : "");
+    g_clear_error(&err);
+    g_free(dbg);
+    castout_set_err("stream pipeline error");
+  }
+  return TRUE;
+}
+
+static gpointer castout_stream_loop_thread(gpointer data)
+{
+  (void)data;
+  g_main_loop_run(g_stream_loop);
+  return NULL;
+}
+
+/* 起一条 RTP 推流：videotestsrc(SMPTE) → x264enc → rtph264pay → udpsink host:port。
+   host/port 是 SETUP 里 sink 的 client_port（RTP 目的）。返回 LL_OK 后异步发流。 */
+int ll_castout_stream_start(const char *host, int port)
+{
+  if (!host || !*host || port <= 0) return LL_ERR_INVAL;
+  if (g_stream_pipe) return LL_ERR_BUSY;
+#ifdef GST_PLUGIN_PATH
+  setenv("GST_PLUGIN_SYSTEM_PATH_1_0", GST_PLUGIN_PATH, 1);
+#endif
+  if (!gst_is_initialized()) gst_init(NULL, NULL);
+  char desc[640];
+  snprintf(desc, sizeof desc,
+    "videotestsrc is-live=true pattern=smpte ! "
+    "video/x-raw,width=1280,height=720,framerate=30/1 ! "
+    "videoconvert ! x264enc tune=zerolatency speed-preset=veryfast ! h264parse ! "
+    "rtph264pay pt=96 config-interval=1 ! udpsink host=%s port=%d sync=false async=false",
+    host, port);
+  GError *err = NULL;
+  g_stream_pipe = gst_parse_launch(desc, &err);
+  if (!g_stream_pipe || err) {
+    fprintf(stderr, "[castout] stream parse: %s\n", err ? err->message : "?");
+    g_clear_error(&err);
+    if (g_stream_pipe) gst_object_unref(g_stream_pipe);
+    g_stream_pipe = NULL;
+    return LL_ERR_INTERNAL;
+  }
+  GstBus *bus = gst_element_get_bus(g_stream_pipe);
+  gst_bus_add_watch(bus, castout_gst_bus, NULL);
+  gst_object_unref(bus);
+  gst_element_set_state(g_stream_pipe, GST_STATE_PLAYING);
+  g_stream_loop = g_main_loop_new(NULL, FALSE);
+  g_stream_thread = g_thread_new("castout-gst", castout_stream_loop_thread, NULL);
+  pthread_mutex_lock(&g_lock);
+  if (g_state == LL_CASTOUT_READY || g_state == LL_CASTOUT_NEGOTIATING)
+    g_state = LL_CASTOUT_STREAMING;
+  pthread_mutex_unlock(&g_lock);
+  return LL_OK;
+}
+
+int ll_castout_stream_stop(void)
+{
+  if (!g_stream_pipe) return LL_OK;
+  if (g_stream_loop) g_main_loop_quit(g_stream_loop);
+  if (g_stream_thread) {
+    g_thread_join(g_stream_thread);
+    g_stream_thread = NULL;
+  }
+  if (g_stream_loop) {
+    g_main_loop_unref(g_stream_loop);
+    g_stream_loop = NULL;
+  }
+  gst_element_set_state(g_stream_pipe, GST_STATE_NULL);
+  gst_object_unref(g_stream_pipe);
+  g_stream_pipe = NULL;
+  pthread_mutex_lock(&g_lock);
+  if (g_state == LL_CASTOUT_STREAMING) g_state = LL_CASTOUT_READY;
+  pthread_mutex_unlock(&g_lock);
+  return LL_OK;
+}
+
+int ll_castout_last_rtp_port(void)
+{
+  return g_peer_rtp_port;
 }
