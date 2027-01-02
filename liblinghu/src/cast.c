@@ -1006,6 +1006,7 @@ static void *cast_stream_main(void *arg)
 
     char buf[8192];
     size_t n = 0;
+    if (cast_rtsp_read(fd, buf, sizeof buf, &n) != 0) break;
 
     char cseqs[16];
     cast_hdr(buf, "CSeq", cseqs, sizeof cseqs);
