@@ -377,29 +377,44 @@ static int castout_send_all(int fd, const char *s, size_t n)
   return 0;
 }
 
-/* 读一整条 RTSP 报文（头 + Content-Length 的 body），超时 5s */
-static int castout_read_msg(int fd, char *buf, size_t cap)
+/* 读一整条 RTSP 报文（头 + Content-Length 的 body），超时 5s。
+ * recv 可能一次读进多条（200 OK 紧接 sink 的 SETUP）——剩余字节留在 rb 里，
+ * 下一条由后续调用取出。以前一次全读进 buf、只处理第一条，SETUP 会被丢掉，
+ * 表现为 HDCP2.0 下「SETUP 已发但 source 等 PLAY 超时」的间歇失败（2027-01-02）。 */
+struct castout_rbuf { char buf[16384]; size_t len; };
+
+static int castout_read_msg(int fd, struct castout_rbuf *rb, char *out, size_t cap)
 {
-  size_t used = 0;
-  char *end = NULL;
-  while (used + 1 < cap) {
+  for (;;) {
+    char *end = NULL;
+    if (rb->len) {
+      rb->buf[rb->len] = 0;
+      end = strstr(rb->buf, "\r\n\r\n");
+    }
+    if (end) {
+      size_t hlen = (size_t)(end - rb->buf) + 4;
+      int clen = 0;
+      char *cl = strcasestr(rb->buf, "Content-Length:");
+      if (cl && cl < end) clen = atoi(cl + 15);
+      if (clen < 0) clen = 0;
+      size_t total = hlen + (size_t)clen;
+      if (total <= rb->len) {
+        size_t n = total < cap - 1 ? total : cap - 1;
+        memcpy(out, rb->buf, n);
+        out[n] = 0;
+        memmove(rb->buf, rb->buf + total, rb->len - total);
+        rb->len -= total;
+        return (int)n;
+      }
+    }
+    if (rb->len + 1 >= sizeof rb->buf) return -1;
     struct pollfd p = { .fd = fd, .events = POLLIN };
     int pr = poll(&p, 1, 5000);
     if (pr <= 0) return -1;
-    ssize_t n = recv(fd, buf + used, cap - 1 - used, 0);
+    ssize_t n = recv(fd, rb->buf + rb->len, sizeof rb->buf - 1 - rb->len, 0);
     if (n <= 0) return -1;
-    used += (size_t)n;
-    buf[used] = 0;
-    end = strstr(buf, "\r\n\r\n");
-    if (!end) continue;
-    size_t hlen = (size_t)(end - buf) + 4;
-    int clen = 0;
-    char *cl = strcasestr(buf, "Content-Length:");
-    if (cl && cl < end) clen = atoi(cl + 15);
-    if (clen < 0) clen = 0;
-    if (used >= hlen + (size_t)clen) return (int)used;
+    rb->len += (size_t)n;
   }
-  return -1;
 }
 
 static void castout_hdr(const char *msg, const char *name, char *out, size_t outlen)
@@ -608,6 +623,7 @@ int ll_castout_rtsp_negotiate(const char *host, int port)
   if (connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) { close(fd); return LL_ERR_IO; }
 
   char buf[8192];
+  struct castout_rbuf rb = {{0}, 0};
   char msg[1024];
   int cseq = 1;
   int rc = LL_OK;
@@ -626,7 +642,7 @@ int ll_castout_rtsp_negotiate(const char *host, int port)
   (void)m1_sent;
 
   for (int iter = 0; iter < 64 && !playing; iter++) {
-    int n = castout_read_msg(fd, buf, sizeof buf);
+    int n = castout_read_msg(fd, &rb, buf, sizeof buf);
     if (n <= 0) { rc = LL_ERR_TIMEOUT; break; }
 
     if (strncmp(buf, "RTSP/", 5) == 0) {
