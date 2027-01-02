@@ -35,6 +35,7 @@
 
 #include <gio/gio.h>
 #include <gst/gst.h>
+#include <gst/app/gstappsink.h>
 
 #include <openssl/bn.h>
 #include <openssl/evp.h>
@@ -62,6 +63,19 @@ static int g_npeers = 0;
 static long long g_scan_started_ms = 0;
 static int g_peer_rtp_port;   /* SETUP 里 sink 通告的 client_port（RTP 目的端口） */
 static int g_rtsp_fd = -1;    /* 握手成功后保持的 RTSP 连接（sink 端读到 EOF 会结束流会话） */
+static int g_ts_udp_fd = -1;
+static struct sockaddr_in g_ts_addr;
+static uint16_t g_ts_seq;
+static uint32_t g_ts_ssrc;
+static uint8_t g_ts_cc;        /* video PID 连续计数 */
+static uint8_t g_ts_pat_cc, g_ts_pmt_cc;
+static uint32_t g_pes_stream_ctr;
+static uint64_t g_pes_input_ctr;
+static uint32_t g_pes_pts_seq;
+static bool g_pes_on;
+static unsigned char g_pes_key[16], g_pes_riv[8];
+static unsigned g_ts_au_count;
+
 static char g_conn_ip[64];    /* 连接后对端（sink/GO）的 IP */
 static pid_t g_screen_child = -1;  /* 屏幕采集子进程 pid（-1 = 无） */
 #define CASTOUT_SCREEN_STATUS "/run/linghucast/screen.status"
@@ -508,6 +522,34 @@ static int castout_rsa_oaep_enc(const unsigned char mod[128], const unsigned cha
   return ok ? 0 : -1;
 }
 
+static bool castout_load_lc128(unsigned char out[16])
+{
+  const char *dir = getenv("LINGHU_CAST_HDCP_DIR");
+  if (!dir || !*dir) dir = "/var/lib/linghu/cast/hdcp";
+  char path[512];
+  snprintf(path, sizeof path, "%s/lc128.hex", dir);
+  FILE *f = fopen(path, "r");
+  if (!f) return false;
+  char hex[64] = { 0 };
+  size_t n = fread(hex, 1, sizeof hex - 1, f);
+  fclose(f);
+  if (n < 32) return false;
+  for (int i = 0; i < 16; i++) {
+    unsigned v = 0;
+    for (int k = 0; k < 2; k++) {
+      char c = hex[i * 2 + k];
+      unsigned d;
+      if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+      else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+      else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+      else return false;
+      v = v * 16 + d;
+    }
+    out[i] = (unsigned char)v;
+  }
+  return true;
+}
+
 static int castout_hdcp_tx(const char *host, int port)
 {
   int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -598,6 +640,17 @@ static int castout_hdcp_tx(const char *host, int port)
   memcpy(msg + 17, riv, 8);
   if (castout_send_all(fd, msg, 25) != 0) { close(fd); return LL_ERR_IO; }
   close(fd);
+  /* 内容密钥 = ks XOR lc128；streamCtr/inputCtr 从 0（SKE 后）开始 */
+  unsigned char lc[16];
+  memcpy(g_pes_riv, riv, 8);
+  if (castout_load_lc128(lc)) {
+    for (int i = 0; i < 16; i++) g_pes_key[i] = (unsigned char)(ks[i] ^ lc[i]);
+    g_pes_on = true;
+  } else {
+    g_pes_on = false;
+  }
+  g_pes_stream_ctr = 0;
+  g_pes_input_ctr = 0;
   return LL_OK;
 }
 
@@ -1324,6 +1377,184 @@ static uid_t castout_session_uid(void)
 
 /* 起 RTP 推流：source="test" → videotestsrc 彩条；其余（默认）→ 屏幕采集子进程。
    返回 LL_OK 后异步发流；屏幕模式的成功/失败看 castout.get 的 state（子进程写 status 文件）。 */
+
+/* ================= HDCP PES/TS 加密发送（source；HDCP 认证后） =================
+ * 规范：HDCP IIA 2.1 §3.4–3.6。每个 PES 的 PES_private_data 带 streamCtr/inputCtr，
+ * PES payload（不含 header）按 16 字节块 AES-128-CTR 加密，TS 层用 adaptation 填充对齐 16。 */
+#define TS_VIDEO_PID 0x0100
+#define TS_PMT_PID 0x1000
+
+static uint32_t ts_crc32(const unsigned char *d, size_t n)
+{
+  uint32_t crc = 0xFFFFFFFFu;
+  for (size_t i = 0; i < n; i++) {
+    crc ^= (uint32_t)d[i] << 24;
+    for (int b = 0; b < 8; b++)
+      crc = (crc & 0x80000000u) ? ((crc << 1) ^ 0x04C11DB7u) : (crc << 1);
+  }
+  return crc;
+}
+
+static void ts_rtp_send(const unsigned char *pkt188)
+{
+  if (g_ts_udp_fd < 0) return;
+  unsigned char out[12 + 188];
+  out[0] = 0x80;
+  out[1] = 33;               /* PT=33 (MPEG-2 TS) */
+  out[2] = (unsigned char)(g_ts_seq >> 8);
+  out[3] = (unsigned char)(g_ts_seq & 0xFF);
+  g_ts_seq++;
+  out[4] = (unsigned char)(g_pes_pts_seq >> 24);
+  out[5] = (unsigned char)(g_pes_pts_seq >> 16);
+  out[6] = (unsigned char)(g_pes_pts_seq >> 8);
+  out[7] = (unsigned char)(g_pes_pts_seq & 0xFF);
+  out[8] = (unsigned char)(g_ts_ssrc >> 24);
+  out[9] = (unsigned char)(g_ts_ssrc >> 16);
+  out[10] = (unsigned char)(g_ts_ssrc >> 8);
+  out[11] = (unsigned char)(g_ts_ssrc & 0xFF);
+  memcpy(out + 12, pkt188, 188);
+  sendto(g_ts_udp_fd, out, sizeof out, 0, (struct sockaddr *)&g_ts_addr, sizeof g_ts_addr);
+}
+
+static void ts_send_psi(uint16_t pid, uint8_t *cc, const unsigned char *sec, size_t seclen)
+{
+  unsigned char p[188];
+  memset(p, 0xFF, sizeof p);
+  p[0] = 0x47;
+  p[1] = (unsigned char)(0x40 | ((pid >> 8) & 0x1F));
+  p[2] = (unsigned char)(pid & 0xFF);
+  p[3] = (unsigned char)(0x10 | (*cc & 0x0F));
+  (*cc) = (uint8_t)((*cc + 1) & 0x0F);
+  p[4] = 0x00; /* pointer_field */
+  if (seclen > 183) seclen = 183;
+  memcpy(p + 5, sec, seclen);
+  ts_rtp_send(p);
+}
+
+static void ts_send_pat_pmt(void)
+{
+  /* PAT */
+  unsigned char pat[16];
+  size_t n = 0;
+  pat[n++] = 0x00;
+  pat[n++] = 0xB0; pat[n++] = 13;
+  pat[n++] = 0x00; pat[n++] = 0x01;
+  pat[n++] = 0xC1; pat[n++] = 0x00; pat[n++] = 0x00;
+  pat[n++] = 0x00; pat[n++] = 0x01;
+  pat[n++] = (unsigned char)(0xE0 | ((TS_PMT_PID >> 8) & 0x1F));
+  pat[n++] = (unsigned char)(TS_PMT_PID & 0xFF);
+  uint32_t c = ts_crc32(pat, n);
+  pat[n++] = (unsigned char)(c >> 24); pat[n++] = (unsigned char)(c >> 16);
+  pat[n++] = (unsigned char)(c >> 8); pat[n++] = (unsigned char)c;
+  ts_send_psi(0x0000, &g_ts_pat_cc, pat, n);
+
+  /* PMT：program_info 里带 HDCP registration descriptor（0x05 0x05 'HDCP' 0x20） */
+  unsigned char pmt[40];
+  n = 0;
+  pmt[n++] = 0x02;
+  pmt[n++] = 0xB0; pmt[n++] = 25;
+  pmt[n++] = 0x00; pmt[n++] = 0x01;
+  pmt[n++] = 0xC1; pmt[n++] = 0x00; pmt[n++] = 0x00;
+  pmt[n++] = (unsigned char)(0xE0 | ((TS_VIDEO_PID >> 8) & 0x1F));
+  pmt[n++] = (unsigned char)(TS_VIDEO_PID & 0xFF);
+  pmt[n++] = 0xF0; pmt[n++] = 7; /* program_info_length */
+  pmt[n++] = 0x05; pmt[n++] = 0x05; pmt[n++] = 'H'; pmt[n++] = 'D'; pmt[n++] = 'C'; pmt[n++] = 'P';
+  pmt[n++] = 0x20;
+  pmt[n++] = 0x1B; /* H.264 */
+  pmt[n++] = (unsigned char)(0xE0 | ((TS_VIDEO_PID >> 8) & 0x1F));
+  pmt[n++] = (unsigned char)(TS_VIDEO_PID & 0xFF);
+  pmt[n++] = 0xF0; pmt[n++] = 0;
+  c = ts_crc32(pmt, n);
+  pmt[n++] = (unsigned char)(c >> 24); pmt[n++] = (unsigned char)(c >> 16);
+  pmt[n++] = (unsigned char)(c >> 8); pmt[n++] = (unsigned char)c;
+  ts_send_psi(TS_PMT_PID, &g_ts_pmt_cc, pmt, n);
+}
+
+/* 把 PES 拆成 TS 包并发 RTP；PES header 后的 payload 按 16 字节块对齐（adaptation 填充） */
+static void ts_send_pes(const unsigned char *pes, size_t peslen)
+{
+  size_t off = 0;
+  bool first = true;
+  while (off < peslen) {
+    size_t remain = peslen - off;
+    size_t take = remain;
+    if (first) {
+      if (take > 175) take = 175;   /* 1 pointer + 175 = 176；header 31 后是 144=9*16 */
+    } else {
+      if (take > 176) take = 176;
+    }
+    size_t payload_len = take + (first ? 1 : 0);
+    size_t L = 183 - payload_len;    /* adaptation_field_length；payload_len<=176 → L>=7 */
+    if (payload_len == 184) L = 0;   /* 不会到这（take 限 176），保留 */
+    unsigned char p[188];
+    memset(p, 0xFF, sizeof p);
+    p[0] = 0x47;
+    p[1] = (unsigned char)((first ? 0x40 : 0) | ((TS_VIDEO_PID >> 8) & 0x1F));
+    p[2] = (unsigned char)(TS_VIDEO_PID & 0xFF);
+    p[3] = (unsigned char)(0x30 | (g_ts_cc & 0x0F));  /* adaptation + payload */
+    g_ts_cc = (uint8_t)((g_ts_cc + 1) & 0x0F);
+    p[4] = (unsigned char)L;
+    size_t pos = 5 + L;
+    if (first) p[pos++] = 0x00; /* pointer_field */
+    memcpy(p + pos, pes + off, take);
+    ts_rtp_send(p);
+    off += take;
+    first = false;
+  }
+}
+
+static void castout_send_au(const unsigned char *au, size_t len, uint64_t pts_ns)
+{
+  size_t psize = 31 + len;
+  unsigned char *pes = malloc(psize);
+  if (!pes) return;
+  uint64_t pts = pts_ns ? (pts_ns / 11111ULL) & 0x1FFFFFFFFULL : g_pes_pts_seq;
+  g_pes_pts_seq = (uint32_t)pts;
+  pes[0] = 0; pes[1] = 0; pes[2] = 1; pes[3] = 0xE0;
+  size_t plen = psize - 6;
+  if (plen > 0xFFFF) plen = 0;
+  pes[4] = (unsigned char)(plen >> 8);
+  pes[5] = (unsigned char)(plen & 0xFF);
+  size_t h = 6;
+  pes[h++] = 0x80;   /* flags1: '10' */
+  pes[h++] = 0x81;   /* PTS only + PES_extension_flag */
+  pes[h++] = 22;     /* header_data_length = 5 PTS + 1 ext flags + 16 private */
+  pes[h++] = (unsigned char)(0x21 | ((pts >> 29) & 0x0E));
+  pes[h++] = (unsigned char)((pts >> 22) & 0xFF);
+  pes[h++] = (unsigned char)(0x01 | ((pts >> 14) & 0xFE));
+  pes[h++] = (unsigned char)((pts >> 7) & 0xFF);
+  pes[h++] = (unsigned char)(0x01 | ((pts << 1) & 0xFE));
+  pes[h++] = 0x80;   /* PES_extension_flag: PES_private_data_flag */
+  ll__hdcp_pes_pack_private(pes + h, g_pes_stream_ctr, g_pes_input_ctr);
+  h += 16;
+  memcpy(pes + h, au, len);
+  ll__hdcp_pes_crypt(g_pes_key, g_pes_riv, g_pes_stream_ctr, &g_pes_input_ctr, pes + h, len);
+  g_pes_stream_ctr++;
+  if ((g_ts_au_count % 30) == 0) ts_send_pat_pmt();
+  ts_send_pes(pes, psize);
+  g_ts_au_count++;
+  free(pes);
+}
+
+static GstFlowReturn castout_au_sample(GstAppSink *sink, gpointer data)
+{
+  (void)data;
+  GstSample *sm = gst_app_sink_pull_sample(sink);
+  if (!sm) return GST_FLOW_ERROR;
+  GstBuffer *buf = gst_sample_get_buffer(sm);
+  if (buf) {
+    GstMapInfo map;
+    if (gst_buffer_map(buf, &map, GST_MAP_READ)) {
+      uint64_t pts = GST_BUFFER_PTS(buf);
+      if (pts == GST_CLOCK_TIME_NONE || pts == 0) pts = 0;
+      castout_send_au(map.data, map.size, pts);
+      gst_buffer_unmap(buf, &map);
+    }
+  }
+  gst_sample_unref(sm);
+  return GST_FLOW_OK;
+}
+
 int ll_castout_stream_start(const char *host, int port, const char *source)
 {
   if (!host || !*host || port <= 0) return LL_ERR_INVAL;
@@ -1372,12 +1603,33 @@ int ll_castout_stream_start(const char *host, int port, const char *source)
 #endif
   if (!gst_is_initialized()) gst_init(NULL, NULL);
   char desc[640];
-  snprintf(desc, sizeof desc,
-    "videotestsrc is-live=true pattern=smpte ! "
-    "video/x-raw,width=1280,height=720,framerate=30/1 ! "
-    "videoconvert ! x264enc tune=zerolatency speed-preset=veryfast ! h264parse ! "
-    "rtph264pay pt=96 config-interval=1 ! udpsink host=%s port=%d sync=false async=false",
-    host, port);
+  if (g_pes_on) {
+    /* HDCP：H.264 AU → 自建 PES/TS（带 PES_private_data、payload 加密）→ RTP */
+    if (g_ts_udp_fd < 0) {
+      g_ts_udp_fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+      memset(&g_ts_addr, 0, sizeof g_ts_addr);
+      g_ts_addr.sin_family = AF_INET;
+      inet_pton(AF_INET, host, &g_ts_addr.sin_addr);
+      g_ts_addr.sin_port = htons((uint16_t)port);
+      g_ts_seq = (uint16_t)(rand() & 0xFFFF);
+      g_ts_ssrc = (uint32_t)rand() * 2654435761u;
+      g_pes_stream_ctr = 0;
+      g_pes_input_ctr = 0;
+    }
+    snprintf(desc, sizeof desc,
+      "videotestsrc is-live=true pattern=smpte ! "
+      "video/x-raw,width=1280,height=720,framerate=30/1 ! "
+      "videoconvert ! x264enc tune=zerolatency speed-preset=veryfast ! h264parse ! "
+      "video/x-h264,stream-format=byte-stream,alignment=au ! "
+      "appsink name=au_sink emit-signals=true sync=false max-buffers=8");
+  } else {
+    snprintf(desc, sizeof desc,
+      "videotestsrc is-live=true pattern=smpte ! "
+      "video/x-raw,width=1280,height=720,framerate=30/1 ! "
+      "videoconvert ! x264enc tune=zerolatency speed-preset=veryfast ! h264parse ! "
+      "rtph264pay pt=96 config-interval=1 ! udpsink host=%s port=%d sync=false async=false",
+      host, port);
+  }
   GError *err = NULL;
   g_stream_pipe = gst_parse_launch(desc, &err);
   if (!g_stream_pipe || err) {
@@ -1386,6 +1638,13 @@ int ll_castout_stream_start(const char *host, int port, const char *source)
     if (g_stream_pipe) gst_object_unref(g_stream_pipe);
     g_stream_pipe = NULL;
     return LL_ERR_INTERNAL;
+  }
+  if (g_pes_on) {
+    GstElement *asink = gst_bin_get_by_name(GST_BIN(g_stream_pipe), "au_sink");
+    if (asink) {
+      g_signal_connect(asink, "new-sample", G_CALLBACK(castout_au_sample), NULL);
+      gst_object_unref(asink);
+    }
   }
   GstBus *bus = gst_element_get_bus(g_stream_pipe);
   gst_bus_add_watch(bus, castout_gst_bus, NULL);
@@ -1434,6 +1693,7 @@ int ll_castout_stream_stop(void)
     if (g_state == LL_CASTOUT_STREAMING) g_state = LL_CASTOUT_READY;
     pthread_mutex_unlock(&g_lock);
   }
+  if (g_ts_udp_fd >= 0) { close(g_ts_udp_fd); g_ts_udp_fd = -1; }
   return LL_OK;
 }
 

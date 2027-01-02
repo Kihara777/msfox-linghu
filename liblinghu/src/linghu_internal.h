@@ -23,6 +23,15 @@ void ll__cast_stream_test_stop(void);
 /* 按 hwmon 的 name 找 /sys/class/hwmon/hwmonN；0 = 找到 */
 int ll__hwmon_dir(const char *name, char *dir, size_t dirlen);
 
+/* HDCP 2.x PES 内容加解密（HDCP IIA 2.1 §3.4–3.6） */
+void ll__hdcp_pes_crypt(const unsigned char key[16], const unsigned char riv[8],
+                        uint32_t stream_ctr, uint64_t *input_ctr,
+                        unsigned char *data, size_t len);
+void ll__hdcp_pes_pack_private(unsigned char out[16], uint32_t stream_ctr, uint64_t input_ctr);
+int ll__hdcp_pes_unpack_private(const unsigned char in[16], uint32_t *stream_ctr,
+                                uint64_t *input_ctr);
+bool ll__cast_hdcp_pes_params(unsigned char key[16], unsigned char riv[8]);
+
 /* HDCP 2.x sink（OpenSSL） */
 void ll__hdcp_hmac256(const unsigned char *key, size_t klen,
                       const unsigned char *data, size_t dlen, unsigned char out[32]);

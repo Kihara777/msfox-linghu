@@ -925,12 +925,88 @@ static int cast_rtp_open(int *out_port)
   return fd;
 }
 
+/* ---------- HDCP 2.x PES 内容解密（HDCP IIA 2.1 §3.4–3.6） ---------- */
+struct cast_pes_dec {
+  bool active;
+  uint16_t pid;
+  uint32_t stream_ctr;
+  uint64_t input_ctr;
+};
+static struct cast_pes_dec g_pes_dec;
+
+static void cast_ts_decrypt(unsigned char *buf, size_t len)
+{
+  unsigned char key[16], riv[8];
+  if (!ll__cast_hdcp_pes_params(key, riv)) return;
+  for (size_t off = 0; off + 188 <= len; off += 188) {
+    unsigned char *p = buf + off;
+    if (p[0] != 0x47) continue;
+    int pusi = (p[1] >> 6) & 1;
+    uint16_t pid = (uint16_t)(((p[1] & 0x1F) << 8) | p[2]);
+    int afc = (p[3] >> 4) & 3;
+    if (afc == 2) continue;          /* adaptation only */
+    size_t pos = 4;
+    if (afc == 3) { pos = 5 + (size_t)p[4]; }
+    if (pos >= 188) continue;
+    unsigned char *pl = p + pos;
+    size_t plen = 188 - pos;
+    if (pusi) {
+      size_t ptr = pl[0];
+      if (1 + ptr + 9 > plen) { g_pes_dec.active = false; continue; }
+      unsigned char *pes = pl + 1 + ptr;
+      size_t peslen = plen - 1 - ptr;
+      if (pes[0] != 0 || pes[1] != 0 || pes[2] != 1) { g_pes_dec.active = false; continue; }
+      int f2 = pes[7];
+      int hdrlen = pes[8];
+      size_t q = 9;
+      if (((f2 >> 6) & 3) == 2) q += 5;
+      else if (((f2 >> 6) & 3) == 3) q += 10;
+      if (f2 & 0x20) q += 6;
+      if (f2 & 0x10) q += 3;
+      if (f2 & 0x08) q += 1;
+      if (f2 & 0x04) q += 1;
+      if (f2 & 0x02) q += 2;
+      bool got = false;
+      if ((f2 & 0x01) && q < 9u + (size_t)hdrlen) {
+        unsigned char ef = pes[q++];
+        if (ef & 0x80) {
+          if (q + 16 <= 9u + (size_t)hdrlen) {
+            uint32_t sc = 0;
+            uint64_t ic = 0;
+            if (ll__hdcp_pes_unpack_private(pes + q, &sc, &ic) == 0) {
+              g_pes_dec.stream_ctr = sc;
+              g_pes_dec.input_ctr = ic;
+              g_pes_dec.pid = pid;
+              got = true;
+            }
+          }
+          q += 16;
+        }
+        if (ef & 0x40) q += 1 + pes[q];
+        if (ef & 0x20) q += 2;
+        if (ef & 0x10) q += 2;
+        if (ef & 0x01) q += 1 + pes[q];
+      }
+      g_pes_dec.active = got;
+      if (got) {
+        size_t htot = 9u + (size_t)hdrlen;
+        if (htot < peslen)
+          ll__hdcp_pes_crypt(key, riv, g_pes_dec.stream_ctr, &g_pes_dec.input_ctr,
+                             pes + htot, peslen - htot);
+      }
+    } else if (g_pes_dec.active && pid == g_pes_dec.pid) {
+      ll__hdcp_pes_crypt(key, riv, g_pes_dec.stream_ctr, &g_pes_dec.input_ctr, pl, plen);
+    }
+  }
+}
+
 static void cast_rtp_recv(int fd)
 {
   unsigned char pkt[2048];
   ssize_t n = recv(fd, pkt, sizeof pkt, MSG_DONTWAIT);
   if (n <= 12) return;
   size_t pay = (size_t)n - 12;
+  cast_ts_decrypt(pkt + 12, pay);
   pthread_mutex_lock(&g_lock);
   g_st.rtp_packets++;
   g_st.rtp_bytes += pay;

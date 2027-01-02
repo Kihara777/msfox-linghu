@@ -129,7 +129,7 @@ typedef struct {
   bool started;
   volatile int run;
   volatile int authenticated;
-  unsigned char rtx[8], rrx[8], km[16], kd[32], rn[8], ks[16];
+  unsigned char rtx[8], rrx[8], km[16], kd[32], rn[8], ks[16], riv[8];
   bool have_rtx, have_rn;
   unsigned char content_key[16];
 } hdcp_state_t;
@@ -313,6 +313,7 @@ static void hdcp_session(int fd)
       unsigned char rp[16];
       memset(rp, 0, sizeof rp);
       memcpy(rp + 8, g_hdcp.rrx, 8);
+      memcpy(g_hdcp.riv, msg + 16, 8);   /* SKE_Send_Eks 尾部的 riv */
       for (int i = 0; i < 16; i++)
         g_hdcp.ks[i] = (unsigned char)(msg[i] ^ dkey2[i] ^ rp[i]);
       for (int i = 0; i < 16; i++)
@@ -336,6 +337,14 @@ static void *hdcp_serve(void *arg)
     close(c);
   }
   return NULL;
+}
+
+bool ll__cast_hdcp_pes_params(unsigned char key[16], unsigned char riv[8])
+{
+  if (!g_hdcp.authenticated) return false;
+  memcpy(key, g_hdcp.content_key, 16);
+  memcpy(riv, g_hdcp.riv, 8);
+  return true;
 }
 
 const char *ll__cast_hdcp_version(void)
