@@ -35,6 +35,12 @@
 #include <gio/gio.h>
 #include <gst/gst.h>
 
+#include <openssl/bn.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <openssl/rsa.h>
+#include <openssl/sha.h>
+
 extern char **environ;
 
 #include "linghu.h"
@@ -410,6 +416,175 @@ static void castout_hdr(const char *msg, const char *name, char *out, size_t out
   out[i] = 0;
 }
 
+
+/* ================= HDCP 2.x transmitter（source 侧） =================
+   与 cast_hdcp.c 的 sink（receiver）配对：AKE_Init → AKE_Send_Cert →
+   AKE_No_Stored_km → AKE_Send_rrx/H'/Pairing_Info → LC_Init → LC_Send_L_prime →
+   SKE_Send_Eks。DCP 公钥来自 HDCP IIA 2.3 Table B.1（公开规范）。 */
+static const char *const CASTOUT_DCP_N_HEX =
+  "B0E9AA45F129BA0A1CBE175728EB2B4E8FD0C06AAD79980F8D438D4704B82BF4"
+  "152156190140013BD09190629E89C2278ECFB6DBCE3F721050938C2329837B80"
+  "64A759E861674CBCD858B8F1D4F82C379816260E4EF94EEE24DECCD14B4BC506"
+  "7AFB4965E6C00083481E8E422A53A0F537292B5AF973C59AA1B5B5747C06DC7B"
+  "7CDC6C6E826B4988D41B25E0EED179BD3985FA4F25EC701923C1B9A6D97E3EDA"
+  "48A958E318141E9F307F4CA8AE5322662BBE24CB4766FC83CF5C2D1E3AABAB06"
+  "BE05AA1A9B2DB7A654F3632B97BF93BEC1AF2139490CE93190CCC2BB3C02C4E2"
+  "BDBD2F84639BD2DD783E90C6C5AC16772E696C77FDED8A4D6A8CA3A9256C21FD"
+  "B2940C84AA07292646F79B3A1987E09FEB30A8F564EB07F1E9DBF9AF2C8B697E"
+  "2E67393FF3A6E5CDDA249BA27872F0A227C3E025B4A1046A598027B5DAB4B453"
+  "973B2899ACF496270F7F300C4AAFCB9ED87128243EBC3515BE13EBAF4301BD61"
+  "2454349F733EB5109FC9FC80E84DE332968F88102325F3D33E6E6DBBDC2966EB";
+
+static int castout_recv_exact(int fd, void *buf, size_t n)
+{
+  unsigned char *p = buf;
+  while (n) {
+    ssize_t r = recv(fd, p, n, 0);
+    if (r <= 0) return -1;
+    p += r;
+    n -= (size_t)r;
+  }
+  return 0;
+}
+
+static bool castout_dcp_verify(const unsigned char *body, size_t blen,
+                               const unsigned char *sig, size_t siglen)
+{
+  BIGNUM *n = NULL;
+  if (!BN_hex2bn(&n, CASTOUT_DCP_N_HEX)) return false;
+  BIGNUM *e = BN_new();
+  BN_set_word(e, 3);
+  RSA *rsa = RSA_new();
+  RSA_set0_key(rsa, n, e, NULL);
+  EVP_PKEY *pk = EVP_PKEY_new();
+  EVP_PKEY_assign_RSA(pk, rsa);
+  EVP_MD_CTX *md = EVP_MD_CTX_new();
+  bool ok = false;
+  if (md && EVP_DigestVerifyInit(md, NULL, EVP_sha256(), NULL, pk) > 0 &&
+      EVP_DigestVerifyUpdate(md, body, blen) > 0 &&
+      EVP_DigestVerifyFinal(md, sig, siglen) == 1)
+    ok = true;
+  EVP_MD_CTX_free(md);
+  EVP_PKEY_free(pk);
+  return ok;
+}
+
+static int castout_rsa_oaep_enc(const unsigned char mod[128], const unsigned char exp[3],
+                                const unsigned char in[16], unsigned char out[128])
+{
+  BIGNUM *n = BN_bin2bn(mod, 128, NULL);
+  BIGNUM *e = BN_bin2bn(exp, 3, NULL);
+  RSA *rsa = RSA_new();
+  RSA_set0_key(rsa, n, e, NULL);
+  EVP_PKEY *pk = EVP_PKEY_new();
+  EVP_PKEY_assign_RSA(pk, rsa);
+  EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(pk, NULL);
+  size_t ol = 128;
+  bool ok = false;
+  if (ctx && EVP_PKEY_encrypt_init(ctx) > 0 &&
+      EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) > 0 &&
+      EVP_PKEY_CTX_set_rsa_oaep_md(ctx, EVP_sha256()) > 0 &&
+      EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, EVP_sha256()) > 0 &&
+      EVP_PKEY_encrypt(ctx, out, &ol, in, 16) > 0 && ol == 128)
+    ok = true;
+  EVP_PKEY_CTX_free(ctx);
+  EVP_PKEY_free(pk);
+  return ok ? 0 : -1;
+}
+
+static int castout_hdcp_tx(const char *host, int port)
+{
+  int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return LL_ERR_IO;
+  struct sockaddr_in sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons((uint16_t)port);
+  if (inet_pton(AF_INET, host, &sa.sin_addr) != 1) { close(fd); return LL_ERR_INVAL; }
+  struct timeval tv = { .tv_sec = 5, .tv_usec = 0 };
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  if (connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) { close(fd); return LL_ERR_IO; }
+
+  unsigned char msg[600];
+  unsigned char rtx[8], km[16], rn[8], ks[16], riv[8];
+  unsigned char rrx[8], hprime[32], lprime[32];
+  unsigned char kd[32], dkey2[16], head[32], h[32], key[32], rp[32];
+  if (RAND_bytes(rtx, sizeof rtx) != 1) { close(fd); return LL_ERR_INTERNAL; }
+  msg[0] = 2;
+  memcpy(msg + 1, rtx, 8);
+  if (castout_send_all(fd, msg, 9) != 0) { close(fd); return LL_ERR_IO; }
+
+  if (castout_recv_exact(fd, msg, 524) != 0 || msg[0] != 3) { close(fd); return LL_ERR_IO; }
+  const unsigned char *cert = msg + 2;
+  if (!castout_dcp_verify(cert, 138, cert + 138, 384)) {
+    fprintf(stderr, "[castout] hdcp: receiver cert DCP verify failed\n");
+    close(fd);
+    return LL_ERR_IO;
+  }
+  int pd = cert[136] >> 4;
+
+  if (RAND_bytes(km, sizeof km) != 1) { close(fd); return LL_ERR_INTERNAL; }
+  unsigned char ek[128];
+  if (castout_rsa_oaep_enc(cert + 5, cert + 133, km, ek) != 0) { close(fd); return LL_ERR_INTERNAL; }
+  msg[0] = 4;
+  memcpy(msg + 1, ek, 128);
+  if (castout_send_all(fd, msg, 129) != 0) { close(fd); return LL_ERR_IO; }
+
+  if (castout_recv_exact(fd, msg, 9) != 0 || msg[0] != 6) { close(fd); return LL_ERR_IO; }
+  memcpy(rrx, msg + 1, 8);
+  if (castout_recv_exact(fd, msg, 33) != 0 || msg[0] != 7) { close(fd); return LL_ERR_IO; }
+  memcpy(hprime, msg + 1, 32);
+  if (castout_recv_exact(fd, msg, 17) != 0 || msg[0] != 8) { close(fd); return LL_ERR_IO; }
+
+  unsigned char zeros8[8] = { 0 };
+  ll__hdcp_derive_dkey(km, zeros8, 8, rtx, 0, kd);
+  ll__hdcp_derive_dkey(km, zeros8, 8, rtx, 1, kd + 16);
+  size_t hl = 0;
+  memcpy(head + hl, rtx, 8); hl += 8;
+  if (pd == 1) {
+    head[hl++] = 1; head[hl++] = 0; head[hl++] = 0;
+    head[hl++] = 1; head[hl++] = 0; head[hl++] = 0;
+  }
+  ll__hdcp_hmac256(kd, 32, head, hl, h);
+  if (memcmp(h, hprime, 32) != 0) {
+    fprintf(stderr, "[castout] hdcp: H' mismatch\n");
+    close(fd);
+    return LL_ERR_IO;
+  }
+
+  if (RAND_bytes(rn, sizeof rn) != 1) { close(fd); return LL_ERR_INTERNAL; }
+  msg[0] = 9;
+  memcpy(msg + 1, rn, 8);
+  if (castout_send_all(fd, msg, 9) != 0) { close(fd); return LL_ERR_IO; }
+  if (castout_recv_exact(fd, msg, 33) != 0 || msg[0] != 12) { close(fd); return LL_ERR_IO; }
+  memcpy(lprime, msg + 1, 32);
+  memset(rp, 0, sizeof rp);
+  memcpy(rp + 24, rrx, 8);
+  for (int i = 0; i < 32; i++) key[i] = (unsigned char)(kd[i] ^ rp[i]);
+  ll__hdcp_hmac256(key, 32, rn, 8, h);
+  if (memcmp(h, lprime, 32) != 0) {
+    fprintf(stderr, "[castout] hdcp: L' mismatch\n");
+    close(fd);
+    return LL_ERR_IO;
+  }
+
+  ll__hdcp_derive_dkey(km, rn, 8, rtx, 2, dkey2);
+  if (RAND_bytes(ks, sizeof ks) != 1 || RAND_bytes(riv, sizeof riv) != 1) {
+    close(fd);
+    return LL_ERR_INTERNAL;
+  }
+  memset(rp, 0, sizeof rp);
+  memcpy(rp + 8, rrx, 8);
+  msg[0] = 13;
+  for (int i = 0; i < 16; i++)
+    msg[1 + i] = (unsigned char)(ks[i] ^ dkey2[i] ^ rp[i]);
+  memcpy(msg + 17, riv, 8);
+  if (castout_send_all(fd, msg, 25) != 0) { close(fd); return LL_ERR_IO; }
+  close(fd);
+  return LL_OK;
+}
+
 /* 连到一个 WFD sink 做完整握手（source 侧 RTSP client）：
    M1 OPTIONS →（sink 的 OPTIONS 请求应答）→ M3 GET_PARAMETER → 收到 M4 带 wfd_video_formats
    → M5 SET_PARAMETER(wfd_trigger_method: SETUP) → 应答 sink 的 SETUP（带 Session/Transport）
@@ -475,8 +650,24 @@ int ll_castout_rtsp_negotiate(const char *host, int port)
         cseq_m3 = cseq++;
         m3_sent = true;
       } else if (cs == cseq_m3 || (m3_sent && !m5_sent && strstr(buf, "wfd_video_formats"))) {
-        /* M4：sink 能力。有 wfd_video_formats → 发 M5 触发 SETUP */
+        /* M4：sink 能力。有 wfd_video_formats → (HDCP2) → 发 M5 触发 SETUP */
         if (!strstr(buf, "wfd_video_formats")) { rc = LL_ERR_IO; break; }
+        {
+          char cp[128];
+          castout_hdr(buf, "wfd_content_protection", cp, sizeof cp);
+          char *pp = strstr(cp, "port=");
+          if (pp && (strstr(cp, "HDCP2.1") || strstr(cp, "HDCP2.0"))) {
+            int hport = atoi(pp + 5);
+            if (hport > 0 && hport < 65536) {
+              int hr = castout_hdcp_tx(host, hport);
+              if (hr != LL_OK) {
+                fprintf(stderr, "[castout] hdcp tx failed (%d)\n", hr);
+                rc = hr;
+                break;
+              }
+            }
+          }
+        }
         char body[256];
         int bl = snprintf(body, sizeof body,
           "wfd_presentation_URL: rtsp://%s:%d/wfd1.0/streamid=0 none\r\n"

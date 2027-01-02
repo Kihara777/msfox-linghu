@@ -52,7 +52,7 @@ static int hdcp_msg_len(uint8_t id)
   }
 }
 
-static void hmac256(const unsigned char *key, size_t klen,
+void ll__hdcp_hmac256(const unsigned char *key, size_t klen,
                     const unsigned char *data, size_t dlen,
                     unsigned char out[32])
 {
@@ -73,7 +73,7 @@ static void aes_ctr_keystream(const unsigned char key[16], const unsigned char i
   EVP_CIPHER_CTX_free(ctx);
 }
 
-static void derive_dkey(const unsigned char km[16], const unsigned char *rn, size_t rnlen,
+void ll__hdcp_derive_dkey(const unsigned char km[16], const unsigned char *rn, size_t rnlen,
                         const unsigned char rtx[8], uint64_t ctr,
                         unsigned char out[16])
 {
@@ -253,8 +253,8 @@ static void hdcp_session(int fd)
       memcpy(g_hdcp.km, km, 16);
       if (RAND_bytes(g_hdcp.rrx, 8) != 1) break;
       unsigned char zeros8[8] = { 0 };
-      derive_dkey(g_hdcp.km, zeros8, 8, g_hdcp.rtx, 0, g_hdcp.kd);
-      derive_dkey(g_hdcp.km, zeros8, 8, g_hdcp.rtx, 1, g_hdcp.kd + 16);
+      ll__hdcp_derive_dkey(g_hdcp.km, zeros8, 8, g_hdcp.rtx, 0, g_hdcp.kd);
+      ll__hdcp_derive_dkey(g_hdcp.km, zeros8, 8, g_hdcp.rtx, 1, g_hdcp.kd + 16);
       unsigned char m6[9] = { 6 };
       memcpy(m6 + 1, g_hdcp.rrx, 8);
       if (!send_all(fd, m6, sizeof m6)) break;
@@ -268,7 +268,7 @@ static void hdcp_session(int fd)
         head[hl++] = 1; head[hl++] = 0; head[hl++] = 0;
       }
       unsigned char h[32];
-      hmac256(g_hdcp.kd, 32, head, hl, h);
+      ll__hdcp_hmac256(g_hdcp.kd, 32, head, hl, h);
       unsigned char m7[33] = { 7 };
       memcpy(m7 + 1, h, 32);
       if (!send_all(fd, m7, sizeof m7)) break;
@@ -303,13 +303,13 @@ static void hdcp_session(int fd)
       memcpy(rp + 24, g_hdcp.rrx, 8);
       for (int i = 0; i < 32; i++) key[i] ^= rp[i];
       unsigned char lp[32];
-      hmac256(key, 32, g_hdcp.rn, 8, lp);
+      ll__hdcp_hmac256(key, 32, g_hdcp.rn, 8, lp);
       unsigned char m12[33] = { 12 };
       memcpy(m12 + 1, lp, 32);
       if (!send_all(fd, m12, sizeof m12)) break;
     } else if (id == 13) {
       unsigned char dkey2[16];
-      derive_dkey(g_hdcp.km, g_hdcp.rn, 8, g_hdcp.rtx, 2, dkey2);
+      ll__hdcp_derive_dkey(g_hdcp.km, g_hdcp.rn, 8, g_hdcp.rtx, 2, dkey2);
       unsigned char rp[16];
       memset(rp, 0, sizeof rp);
       memcpy(rp + 8, g_hdcp.rrx, 8);

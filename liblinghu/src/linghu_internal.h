@@ -24,6 +24,10 @@ void ll__cast_stream_test_stop(void);
 int ll__hwmon_dir(const char *name, char *dir, size_t dirlen);
 
 /* HDCP 2.x sink（OpenSSL） */
+void ll__hdcp_hmac256(const unsigned char *key, size_t klen,
+                      const unsigned char *data, size_t dlen, unsigned char out[32]);
+void ll__hdcp_derive_dkey(const unsigned char km[16], const unsigned char *rn, size_t rnlen,
+                          const unsigned char rtx[8], uint64_t ctr, unsigned char out[16]);
 const char *ll__cast_hdcp_version(void);
 int ll__cast_hdcp_start(void);
 void ll__cast_hdcp_stop(void);
