@@ -853,10 +853,9 @@ static void cast_thread_stop(void)
 /* ================= M3：RTSP + RTP + 录制 ================= */
 
 #define CAST_STREAM_PORT 7236
-#define CAST_SOURCE_IP "192.168.49.100"
 
-/* 默认连 DHCP 发给对端的地址；测试入口可改（见 ll__cast_stream_test_start）。 */
-static char g_rtsp_host[64] = CAST_SOURCE_IP;
+/* sink 绑定的监听地址；默认 0.0.0.0（测试入口可改，见 ll__cast_stream_test_start）。 */
+static char g_rtsp_host[64] = "0.0.0.0";
 static int g_rtsp_port = CAST_STREAM_PORT;
 
 static int cast_send_all(int fd, const void *data, size_t n)
@@ -949,20 +948,34 @@ static void cast_rtp_recv(int fd)
 static void *cast_stream_main(void *arg)
 {
   (void)arg;
-  int fd = -1;
-  for (int i = 0; i < 30 && g_stream_run && !g_stop; i++) {
-    fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) break;
-    struct sockaddr_in sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sin_family = AF_INET;
-    sa.sin_port = htons(g_rtsp_port);
+  /* WFD：source 是 RTSP 客户端，主动连 sink 的 7236；sink 是 RTSP 服务端（监听 7236）。
+   * 2027-01-01 更正：此前按「sink 当 client 去 connect source」实现，与 castout(source=client)
+   * 两端都在 connect，真机永远握不上手。 */
+  int lfd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (lfd < 0) return NULL;
+  int one = 1;
+  setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  struct sockaddr_in sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons((uint16_t)g_rtsp_port);
+  sa.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (g_rtsp_host[0] && strcmp(g_rtsp_host, "0.0.0.0") != 0)
     inet_pton(AF_INET, g_rtsp_host, &sa.sin_addr);
-    if (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0) break;
-    close(fd);
-    fd = -1;
-    usleep(500000);
+  if (bind(lfd, (struct sockaddr *)&sa, sizeof sa) != 0 || listen(lfd, 4) != 0) {
+    close(lfd);
+    return NULL;
   }
+  int fd = -1;
+  while (g_stream_run && !g_stop) {
+    struct pollfd pfd = { .fd = lfd, .events = POLLIN };
+    int pr = poll(&pfd, 1, 500);
+    if (pr > 0 && (pfd.revents & POLLIN)) {
+      fd = accept(lfd, NULL, NULL);
+      break;
+    }
+  }
+  close(lfd);
   if (fd < 0) return NULL;
 
   int rtp_port = 0;
@@ -1106,7 +1119,7 @@ static void *cast_stream_main(void *arg)
   return NULL;
 }
 
-/* 测试/调试入口：绕过 P2P 与 wpa_supplicant，让 RTSP/RTP 流线程直连一个假 source。
+/* 测试/调试入口：绕过 P2P 与 wpa_supplicant，让 sink 的 RTSP 服务端在 host:port 上监听等假 source 连进来。
  * 只在验证脚本里用；产品路径仍然是 cast_worker 在 connected 后起流线程。 */
 int ll__cast_stream_test_start(const char *host, int port)
 {
@@ -1130,6 +1143,6 @@ void ll__cast_stream_test_stop(void)
     pthread_join(g_stream_thread, NULL);
     g_stream_started = false;
   }
-  snprintf(g_rtsp_host, sizeof g_rtsp_host, "%s", CAST_SOURCE_IP);
+  snprintf(g_rtsp_host, sizeof g_rtsp_host, "%s", "0.0.0.0");
   g_rtsp_port = CAST_STREAM_PORT;
 }

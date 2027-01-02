@@ -59,7 +59,7 @@ linghucast/
 
 ### 4.2 WFD 会话（RTSP）
 
-**方向（2026-12-31 修正）**：sink 是 **RTSP 客户端**——sink 主动连接 source 的 7236 端口（见 miraclecast `ctl-sink.c`）。同一条 TCP 连接是双向的：source 也会向 sink 发 `OPTIONS` / `GET_PARAMETER` / `SET_PARAMETER`。
+**方向（2027-01-01 更正）**：source 是 **RTSP 客户端**——source 主动连接 sink 的 7236 端口；sink 是 **RTSP 服务端**（`listen`/`accept` 7236）。（2026-12-31 那版把方向写反了：castout 与 cast.c sink 两端都 `connect`，真机上永远握不上手；2027-01-01 已把 cast.c 改回 listen。）同一条 TCP 连接是双向的：sink 也会向 source 发 `SETUP` / `PLAY`。
 
 自测序列（`wfd-selftest`，假 source 驱动，已 PASS）：
 
