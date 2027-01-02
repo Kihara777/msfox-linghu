@@ -54,6 +54,7 @@ static struct ll_castout_peer g_peers[CASTOUT_PEER_MAX];
 static int g_npeers = 0;
 static long long g_scan_started_ms = 0;
 static int g_peer_rtp_port;   /* SETUP 里 sink 通告的 client_port（RTP 目的端口） */
+static int g_rtsp_fd = -1;    /* 握手成功后保持的 RTSP 连接（sink 端读到 EOF 会结束流会话） */
 static char g_conn_ip[64];    /* 连接后对端（sink/GO）的 IP */
 static pid_t g_screen_child = -1;  /* 屏幕采集子进程 pid（-1 = 无） */
 #define CASTOUT_SCREEN_STATUS "/run/linghucast/screen.status"
@@ -417,6 +418,7 @@ static void castout_hdr(const char *msg, const char *name, char *out, size_t out
 int ll_castout_rtsp_negotiate(const char *host, int port)
 {
   if (!host || !*host || port <= 0) return LL_ERR_INVAL;
+  if (g_rtsp_fd >= 0) { close(g_rtsp_fd); g_rtsp_fd = -1; }
   int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return LL_ERR_IO;
   struct sockaddr_in sa;
@@ -532,8 +534,14 @@ int ll_castout_rtsp_negotiate(const char *host, int port)
       break;
     }
   }
+  if (playing) {
+    /* 保持 RTSP 连接：sink 端 poll 到 EOF 就会退出流循环、关掉 RTP 端口。
+       之前在握手完成后立刻 close(fd)，造成真机「sink 进 streaming 但 rtp_packets=0」。 */
+    if (g_rtsp_fd >= 0) close(g_rtsp_fd);
+    g_rtsp_fd = fd;
+    return LL_OK;
+  }
   close(fd);
-  if (playing) return LL_OK;
   return rc;
 }
 
@@ -822,6 +830,8 @@ int ll_castout_connect(const char *mac)
 
 int ll_castout_disconnect(void)
 {
+  if (g_rtsp_fd >= 0) { close(g_rtsp_fd); g_rtsp_fd = -1; }
+  g_peer_rtp_port = 0;
   g_conn_stop = 1;
   if (g_conn_started) { pthread_join(g_conn_thread, NULL); g_conn_started = false; }
   if (g_wpa_pid > 0) {
