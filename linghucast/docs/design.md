@@ -94,6 +94,7 @@ linghucast/
 - 2026-12-10 有 HDCP 2.x 接收端私钥泄露的研究与 PoC（`CberYellowstone/hdcp2-monitor-key-poc`：receiver/transmitter/会话密钥/解密帧）。**密钥材料不入库**：运行时从外部配置读取（如 `/etc/linghucast/hdcp`，0600）。
 - linghucast 适配（`hdcp.py` + `hdcp-selftest`）：**不复制 PoC 代码/密钥**，用 `LINGHUCAST_HDCP_POC`（默认本机研究目录）外挂，跑 PoC 的 `selfcheck.py` → `27 checks, 0 failures` PASS（2026-12-31）。
 - RTSP 侧：sink 的 `wfd_content_protection` 参数支持 `none`/`HDCP2`（`WfdSink(content_protection=...)`），并记录 source 在 SET_PARAMETER 里选的取值；真正的 AKE/LC/SKE 接入尚待（PoC receiver 与 WFD 会话的衔接）。
+- C 实现（2027-01-02）：sink 在 `cast_hdcp.c`（receiver；`LINGHU_CAST_HDCP=HDCP2.1|HDCP2.0` 启用，key 从 `LINGHU_CAST_HDCP_DIR` 读 `hdcp_rx.pem`/`cert.bin`/`lc128.hex`）；source 在 `cast_source.c` 的 `castout_hdcp_tx`（transmitter：DCP 公钥验 receiver 证书 → OAEP → AKE/LC/SKE）。双向真机通过（`verification.md` #23，USB4 纯 IP）。**RTP 内容解密（PES 加密）未做**——目前只到认证层。
 - 许可与合规：这只是让自有设备的兼容性成立的研究性用法；不要把泄露密钥提交进仓库或发行包。
 
 ### 4.5 MICE / 纯 IP（部分可用）

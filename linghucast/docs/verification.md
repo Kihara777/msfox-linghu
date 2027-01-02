@@ -27,6 +27,7 @@
 | 20 | 录制编码选项（转码录制） | 假 source → `ll_cast_record_start(path, "h264"/"hevc")`：appsrc → tsdemux → decodebin → x264enc / x265enc → mpegtsmux → filesink | h264：94752 B，`ffprobe` → `codec_name=h264, 320x240, 10/1`；hevc：161868 B，`codec_name=hevc`；首字节都 `0x47`；`codec="ts"`/空仍走原样 TS 直录（34968 B） |
 | 21 | 系统服务里的 cast.start（部署后） | 玲珑系统 linghud（`nixos-rebuild switch` 之后）经 `/run/linghud.sock`：`cast.start` → `cast.get` | 修 PATH 后 `starting` → **`waiting`**；`p2p-wlan0-0` GO `ssid="DIRECT-A3"`、`192.168.49.1/24`、`WPS-PBC-ACTIVE`。首次部署因 `linghud.service` 的 PATH 缺 `iw`/`ip`（`wpa.log`: `Could not read interface wlan0 flags: No such device`）卡在 `starting`；把 `pkgs.iproute2`/`pkgs.iw` 加进 service path 后才成功 |
 | 22 | castout：Miracast 输出（source）的 RTSP 握手 | `linghucast/tests/mock_wfd_sink.py`：假 WFD sink（127.0.0.1，行为对照 cast.c sink 端）+ ctypes 调 `ll_castout_rtsp_negotiate` | `ll_castout_rtsp_negotiate -> 0`；source 发出 `OPTIONS → GET_PARAMETER → 200(sink OPTIONS) → SET_PARAMETER(trigger:SETUP) → 200 → 200(SETUP) → 200(PLAY)`；断言 M1 带 Require org.wfa.wfd1.0、M3 请求 wfd_video_formats、M5 带 wfd_presentation_URL + trigger SETUP、SETUP 200 带 Session 且回 client_port=5004-5005 与 server_port、PLAY 200 带 Session —— **离线假对端，未真机对 TV 验证** |
+| 23 | 双向真机（主机 ↔ 玲珑，USB4 纯 IP）：RTSP + RTP + HDCP2.1 | `linghucast/tests/cast_bidir.py`（ctypes 驱动 liblinghu，两台机器各跑一侧，绕过 P2P）：一侧 `sink 0.0.0.0 7236`（`LINGHU_CAST_HDCP=HDCP2.1` + `LINGHU_CAST_HDCP_DIR`），另一侧 `source <对端IP> 7236 4 test`；两个方向各跑一遍 | 主机 source→玲珑 sink：`negotiate rc=0`、`rtp_packets=1930`/`rtp_bytes=1081038`、`hdcp=true`（中途 8 次）；玲珑 source→主机 sink：`rtp_packets=1928`/`rtp_bytes=1080937`、`hdcp=true`。双向 RTSP 握手（含 HDCP2.1 AKE/LC/SKE）与 RTP 均通 |
 
 18 顺带抓到一个真 bug：`cast_stream_main` 的 RTSP 响应解析写成了 `atoi(buf + 5)`，对 `"RTSP/1.0 200 OK"` 读到的是版本号 `1` 而不是状态码 200 —— SETUP 之后永远不发 PLAY、`streaming` 进不去。已改为取空格后的状态码；假 source 自测通过后才确认修好。
 
@@ -54,7 +55,7 @@ mice-selftest PASS
 
 ## 未验证 / 已知限制
 
-- **C 实现的真机联调**：玲珑上 `cast.start` 停在 `waiting`（`cast.get` device 为空），手机（vivo X Fold6）没有再点过 Linghu Cast，**connected / streaming / 录制 / 画面监看 都未真机验过**。
+- **C 实现的真机联调**：玲珑上 `cast.start` 停在 `waiting`（`cast.get` device 为空），手机（vivo X Fold6）没有再点过 Linghu Cast，**P2P 发现/连接路径未真机验过**。2027-01-02 用 USB4 纯 IP + 测试入口绕过 P2P，主机↔玲珑双向 RTSP/RTP/HDCP2.1 已真机通过（见 #23）；录制/画面监看仍未真机验。
 - **Qt 输入页监看画面与全屏监看窗**：代码已接 `/dev/video10`，但**没有在真机上看到过画面**，`cast_fullscreen_enter` / `cast_fullscreen_toggle` 事件链路也未真机验。
 - **蓝牙自动切换与 L1~L4 覆盖**：`bt_device_paired`（BlueZ `Name=` 匹配）、`cast_tick` 自动 `btkbd start`、蓝牙模式 L1~L4 覆盖都是代码已实现，**未做自动化测试、也未真机验证**。
 - **真实 Miracast 源**（Windows「投影到此电脑」/ 安卓）——手里没有设备，**未验证**。

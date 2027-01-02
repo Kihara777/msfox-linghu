@@ -1,7 +1,7 @@
 # Miracast 输出后端（玲珑作为 source）设计草案
 
 > 状态：**P2P 发现层 + RTSP client 握手 + 连接（P2P_CONNECT → DHCP → RTSP）已实现**（`cast_source.c`，`castout.*`）；
-> RTP 推流、屏幕采集（PipeWire ScreenCast）、HDCP 未实现。投屏输出页为「设备查找」状态。
+> RTP 推流、屏幕采集（PipeWire ScreenCast）、HDCP2.x transmitter 已实现（2027-01-02 双向真机通过，见 verification.md #23）。P2P 发现/连接到真实对端的完整路径仍未真机验过。
 > 作用：玲珑把桌面无线投送到支持 Miracast 的电视/显示器（Wi-Fi Display source）。
 > 与现有 `linghucast` 的关系：现有是 **sink**（手机 → 玲珑，`liblinghu/src/cast.c`），这里是反向。
 
@@ -12,7 +12,7 @@
 | Wi-Fi P2P | `p2p_go_intent=15`，自建 GO，自带 DHCP server | 连接 TV（P2P client 或 GO，见 §4），DHCP client |
 | RTSP | 监听 7236，应答 M1–M7（server） | 连 TV 的 RTSP，发 M1–M7（client） |
 | 媒体 | 收 RTP → 解码/录制/监看 | 采屏 → 编码 → RTP 发给 TV |
-| HDCP | `cast_hdcp.c`（sink 侧，已实现，自测过） | 协议支持，但**未实现、未验证**（UI 写「尚未验证」） |
+| HDCP | `cast_hdcp.c`（sink 侧 receiver） | `cast_source.c` 的 `castout_hdcp_tx`（transmitter，HDCP2.1，2027-01-02 双向真机通过） |
 
 ## 2. 模块划分（全部在现有 liblinghu / linghud，不新增服务）
 

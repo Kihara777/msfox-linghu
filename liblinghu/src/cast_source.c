@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: LicenseRef-MITNC-1.1
  * Miracast 输出（Wi-Fi Display source）—— P2P 发现层（castout）。
  * 只做：起独立的 wpa_supplicant、p2p_find、列对端（名称 / 是否带 WFD IE）。
- * RTSP client 协商与 RTP 推送在后续里程碑；HDCP 无实现。
+ * 已实现：RTSP client（M1–M7）、RTP 推流（GStreamer / 屏幕采集子进程）、HDCP2.x transmitter（castout_hdcp_tx）。
+ * 2027-01-02：经 USB4 纯 IP 与 sink（cast.c）双向真机对验通过（见 linghucast/docs/verification.md #23）。
  * 与 sink（cast.c）共用 wlan0：sink 不在 STOPPED 时拒绝启动（LL_ERR_BUSY）。
  */
 #define _GNU_SOURCE
